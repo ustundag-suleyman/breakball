@@ -1,0 +1,824 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  DEFAULT_MATCH_SETTINGS,
+  FIXED_DT,
+  FIXED_DT_MS,
+  FORMAT_MAX_PLAYERS,
+  FORMAT_TEAM_CAPACITY,
+  MAX_SPECTATORS_PER_ROOM,
+  VALIDATION,
+  getFieldConfig,
+  normalizeRoomCode,
+  validateChatMessage,
+  validateMatchSettings,
+  validateNickname,
+  validateRoomName,
+  validateRoomPassword,
+  type AckResponse,
+  type ChatMessage,
+  type CreateRoomPayload,
+  type ErrorCode,
+  type FieldConfig,
+  type JoinRoomPayload,
+  type MatchEndSummary,
+  type MatchSettings,
+  type MatchSnapshot,
+  type PlayerInput,
+  type PlayerLobbyState,
+  type PlayerRole,
+  type RoomState,
+  type RoomStatus,
+  type RoomSummary,
+  type TeamId,
+  type UpdateSettingsPayload,
+} from '@breakball/shared';
+import { PhysicsEngine, type MatchParticipant } from '../physics/PhysicsEngine.js';
+import {
+  hashRoomPassword,
+  verifyRoomPassword,
+  type PasswordHash,
+} from '../security/password.js';
+
+export interface RoomManagerHooks {
+  onRoomsChanged?: (rooms: RoomSummary[]) => void;
+  onRoomStateChanged?: (roomCode: string, state: RoomState) => void;
+  onChatMessage?: (roomCode: string, message: ChatMessage) => void;
+  onPlayerKicked?: (playerId: string, roomCode: string, reason: string) => void;
+  onMatchStarted?: (
+    roomCode: string,
+    payload: { field: FieldConfig; settings: MatchSettings; snapshot: MatchSnapshot }
+  ) => void;
+  onMatchSnapshot?: (roomCode: string, snapshot: MatchSnapshot) => void;
+  onMatchEnded?: (roomCode: string, summary: MatchEndSummary) => void;
+}
+
+export interface RoomManagerOptions {
+  hooks?: RoomManagerHooks;
+  /** Disable real wall-clock timers in deterministic unit tests */
+  enableGameLoop?: boolean;
+}
+
+interface InternalRoom {
+  code: string;
+  name: string;
+  passwordHash: PasswordHash | null;
+  status: RoomStatus;
+  hostId: string;
+  settings: MatchSettings;
+  players: Map<string, PlayerLobbyState>;
+  chatHistory: ChatMessage[];
+  createdAt: number;
+  engine: PhysicsEngine | null;
+  loopTimer: ReturnType<typeof setInterval> | null;
+  lastLoopTimestamp: number;
+  accumulatorMs: number;
+}
+
+function fail<T>(code: ErrorCode, message: string): AckResponse<T> {
+  return { ok: false, error: { code, message } };
+}
+
+function ok<T>(data: T): AckResponse<T> {
+  return { ok: true, data };
+}
+
+export class RoomManager {
+  private readonly rooms = new Map<string, InternalRoom>();
+  private readonly playerToRoom = new Map<string, string>();
+  private readonly hooks: RoomManagerHooks;
+  private readonly enableGameLoop: boolean;
+  private joinSequence = 0;
+
+  constructor(options: RoomManagerOptions = {}) {
+    this.hooks = options.hooks ?? {};
+    this.enableGameLoop = options.enableGameLoop ?? true;
+  }
+
+  public getRoomCount(): number {
+    return this.rooms.size;
+  }
+
+  public listRooms(): RoomSummary[] {
+    const list: RoomSummary[] = [];
+    for (const room of this.rooms.values()) {
+      list.push(this.toRoomSummary(room));
+    }
+    return list.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  public getRoomSummary(rawCode: string): RoomSummary | null {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.rooms.get(code);
+    return room ? this.toRoomSummary(room) : null;
+  }
+
+  public getRoomState(rawCode: string): RoomState | null {
+    const code = normalizeRoomCode(rawCode);
+    const room = this.rooms.get(code);
+    return room ? this.toRoomState(room) : null;
+  }
+
+  public getPlayerRoomCode(playerId: string): string | null {
+    return this.playerToRoom.get(playerId) ?? null;
+  }
+
+  public createRoom(
+    playerId: string,
+    nicknameInput: string,
+    payload: CreateRoomPayload
+  ): AckResponse<{ room: RoomState; playerId: string }> {
+    const nickCheck = validateNickname(nicknameInput);
+    if (!nickCheck.valid) {
+      return fail('INVALID_NICKNAME', nickCheck.error ?? 'Geçersiz kullanıcı adı.');
+    }
+
+    const nameCheck = validateRoomName(payload.name);
+    if (!nameCheck.valid) {
+      return fail('INVALID_ROOM_NAME', nameCheck.error ?? 'Geçersiz oda adı.');
+    }
+
+    const passwordCheck = validateRoomPassword(payload.password);
+    if (!passwordCheck.valid) {
+      return fail('INVALID_PASSWORD', passwordCheck.error ?? 'Geçersiz oda şifresi.');
+    }
+
+    const settingsCheck = validateMatchSettings(
+      {
+        format: payload.format,
+        durationSeconds: payload.durationSeconds,
+        scoreLimit: payload.scoreLimit,
+      },
+      DEFAULT_MATCH_SETTINGS
+    );
+    if (!settingsCheck.valid) {
+      return fail('INVALID_SETTINGS', settingsCheck.error ?? 'Geçersiz maç ayarları.');
+    }
+
+    // Leave any previous room cleanly before creating a new one
+    if (this.playerToRoom.has(playerId)) {
+      this.leaveRoom(playerId);
+    }
+
+    const code = this.generateUniqueRoomCode();
+    const now = Date.now();
+    const hostPlayer: PlayerLobbyState = {
+      id: playerId,
+      nickname: nickCheck.value,
+      role: 'A',
+      isHost: true,
+      ping: 0,
+      joinedAt: ++this.joinSequence,
+    };
+
+    const room: InternalRoom = {
+      code,
+      name: nameCheck.value,
+      passwordHash: passwordCheck.value ? hashRoomPassword(passwordCheck.value) : null,
+      status: 'waiting',
+      hostId: playerId,
+      settings: settingsCheck.value,
+      players: new Map([[playerId, hostPlayer]]),
+      chatHistory: [],
+      createdAt: now,
+      engine: null,
+      loopTimer: null,
+      lastLoopTimestamp: 0,
+      accumulatorMs: 0,
+    };
+
+    this.rooms.set(code, room);
+    this.playerToRoom.set(playerId, code);
+
+    this.pushSystemMessage(room, `${hostPlayer.nickname} odayı oluşturdu.`);
+    this.emitRoomsChanged();
+
+    return ok({ room: this.toRoomState(room), playerId });
+  }
+
+  public joinRoom(
+    playerId: string,
+    nicknameInput: string,
+    payload: JoinRoomPayload
+  ): AckResponse<{ room: RoomState; playerId: string; snapshot?: MatchSnapshot }> {
+    const nickCheck = validateNickname(nicknameInput);
+    if (!nickCheck.valid) {
+      return fail('INVALID_NICKNAME', nickCheck.error ?? 'Geçersiz kullanıcı adı.');
+    }
+
+    const code = normalizeRoomCode(payload.code);
+    const room = this.rooms.get(code);
+    if (!room) {
+      return fail('ROOM_NOT_FOUND', 'Oda bulunamadı.');
+    }
+
+    // Idempotent re-join if already in the same room
+    if (room.players.has(playerId)) {
+      return ok({
+        room: this.toRoomState(room),
+        playerId,
+        snapshot: room.engine ? room.engine.getSnapshot() : undefined,
+      });
+    }
+
+    // Verify room password strictly on the server before mutating any state
+    if (room.passwordHash) {
+      const validPassword = verifyRoomPassword(payload.password, room.passwordHash);
+      if (!validPassword) {
+        return fail('INVALID_PASSWORD', 'Oda şifresi hatalı.');
+      }
+    }
+
+    const assignedRole = this.pickJoinRole(room);
+    if (!assignedRole) {
+      return fail('ROOM_FULL', 'Oda kapasitesi dolu.');
+    }
+
+    // Leave any other room the player was previously in
+    if (this.playerToRoom.has(playerId)) {
+      this.leaveRoom(playerId);
+    }
+
+    const player: PlayerLobbyState = {
+      id: playerId,
+      nickname: nickCheck.value,
+      role: assignedRole,
+      isHost: false,
+      ping: 0,
+      joinedAt: ++this.joinSequence,
+    };
+
+    room.players.set(playerId, player);
+    this.playerToRoom.set(playerId, code);
+
+    this.pushSystemMessage(room, `${player.nickname} odaya katıldı.`);
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return ok({
+      room: this.toRoomState(room),
+      playerId,
+      snapshot: room.engine ? room.engine.getSnapshot() : undefined,
+    });
+  }
+
+  public leaveRoom(playerId: string): { left: boolean; roomCode: string | null; roomDeleted: boolean } {
+    const code = this.playerToRoom.get(playerId);
+    if (!code) {
+      return { left: false, roomCode: null, roomDeleted: false };
+    }
+
+    this.playerToRoom.delete(playerId);
+    const room = this.rooms.get(code);
+    if (!room) {
+      return { left: false, roomCode: code, roomDeleted: false };
+    }
+
+    const leavingPlayer = room.players.get(playerId);
+    room.players.delete(playerId);
+
+    if (room.engine) {
+      room.engine.removePlayer(playerId);
+    }
+
+    // Auto-delete empty rooms immediately
+    if (room.players.size === 0) {
+      this.stopMatchLoop(room);
+      this.rooms.delete(code);
+      this.emitRoomsChanged();
+      return { left: true, roomCode: code, roomDeleted: true };
+    }
+
+    if (leavingPlayer) {
+      this.pushSystemMessage(room, `${leavingPlayer.nickname} odadan ayrıldı.`);
+    }
+
+    // Auto-transfer host to next earliest-joined participant if host left
+    if (room.hostId === playerId) {
+      const nextHost = this.findNextHost(room);
+      if (nextHost) {
+        room.hostId = nextHost.id;
+        nextHost.isHost = true;
+        this.pushSystemMessage(room, `${nextHost.nickname} yeni oda yöneticisi oldu.`);
+      }
+    }
+
+    // If an active match now has an empty team, conclude via forfeit
+    this.checkForfeitAfterRemoval(room);
+
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return { left: true, roomCode: code, roomDeleted: false };
+  }
+
+  public switchRole(playerId: string, role: PlayerRole): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken takım değiştirilemez.');
+    }
+
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('PLAYER_NOT_FOUND', 'Oyuncu bulunamadı.');
+    }
+
+    return this.applyRoleChange(room, player, role);
+  }
+
+  public assignRole(
+    hostId: string,
+    targetPlayerId: string,
+    role: PlayerRole
+  ): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.hostId !== hostId) {
+      return fail('NOT_HOST', 'Bu işlem yalnızca oda yöneticisi tarafından yapılabilir.');
+    }
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken oyuncu takımı değiştirilemez.');
+    }
+
+    const target = room.players.get(targetPlayerId);
+    if (!target) {
+      return fail('PLAYER_NOT_FOUND', 'Hedef oyuncu odada bulunamadı.');
+    }
+
+    return this.applyRoleChange(room, target, role);
+  }
+
+  public updateSettings(
+    hostId: string,
+    payload: UpdateSettingsPayload
+  ): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.hostId !== hostId) {
+      return fail('NOT_HOST', 'Ayarları yalnızca oda yöneticisi güncelleyebilir.');
+    }
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken ayarlar değiştirilemez.');
+    }
+
+    let nextName = room.name;
+    if (payload.name !== undefined) {
+      const nameCheck = validateRoomName(payload.name);
+      if (!nameCheck.valid) {
+        return fail('INVALID_ROOM_NAME', nameCheck.error ?? 'Geçersiz oda adı.');
+      }
+      nextName = nameCheck.value;
+    }
+
+    const settingsCheck = validateMatchSettings(
+      {
+        format: payload.format,
+        durationSeconds: payload.durationSeconds,
+        scoreLimit: payload.scoreLimit,
+      },
+      room.settings
+    );
+    if (!settingsCheck.valid) {
+      return fail('INVALID_SETTINGS', settingsCheck.error ?? 'Geçersiz maç ayarları.');
+    }
+
+    room.name = nextName;
+    room.settings = settingsCheck.value;
+
+    // Enforce team capacity limits if format was reduced (e.g. 3v3 -> 1v1)
+    this.enforceTeamCapacities(room);
+
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return ok({ ok: true });
+  }
+
+  public kickPlayer(hostId: string, targetPlayerId: string): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.hostId !== hostId) {
+      return fail('NOT_HOST', 'Oyuncu çıkarma yetkisi yalnızca oda yöneticisindedir.');
+    }
+    if (hostId === targetPlayerId) {
+      return fail('CANNOT_KICK_SELF', 'Kendinizi odadan çıkaramazsınız.');
+    }
+
+    const target = room.players.get(targetPlayerId);
+    if (!target) {
+      return fail('PLAYER_NOT_FOUND', 'Hedef oyuncu odada bulunamadı.');
+    }
+
+    room.players.delete(targetPlayerId);
+    this.playerToRoom.delete(targetPlayerId);
+
+    if (room.engine) {
+      room.engine.removePlayer(targetPlayerId);
+    }
+
+    const reason = 'Oda yöneticisi tarafından odadan çıkarıldınız.';
+    this.pushSystemMessage(room, `${target.nickname} odadan çıkarıldı.`);
+    this.hooks.onPlayerKicked?.(targetPlayerId, room.code, reason);
+
+    this.checkForfeitAfterRemoval(room);
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return ok({ ok: true });
+  }
+
+  public startMatch(hostId: string): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.hostId !== hostId) {
+      return fail('NOT_HOST', 'Maçı yalnızca oda yöneticisi başlatabilir.');
+    }
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç zaten devam ediyor.');
+    }
+
+    const teamA = this.getPlayersByRole(room, 'A');
+    const teamB = this.getPlayersByRole(room, 'B');
+    if (teamA.length === 0 || teamB.length === 0) {
+      return fail('TEAMS_NOT_READY', 'Maçın başlaması için her iki takımda en az 1 oyuncu olmalıdır.');
+    }
+
+    const participants: MatchParticipant[] = [
+      ...teamA.map((p) => ({ id: p.id, nickname: p.nickname, team: 'A' as const })),
+      ...teamB.map((p) => ({ id: p.id, nickname: p.nickname, team: 'B' as const })),
+    ];
+
+    room.status = 'playing';
+    room.engine = new PhysicsEngine(room.settings, participants);
+
+    const initialSnapshot = room.engine.getSnapshot();
+    this.hooks.onMatchStarted?.(room.code, {
+      field: room.engine.field,
+      settings: { ...room.settings },
+      snapshot: initialSnapshot,
+    });
+
+    if (this.enableGameLoop) {
+      this.startMatchLoop(room);
+    }
+
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return ok({ ok: true });
+  }
+
+  public returnToLobby(hostId: string): AckResponse<{ ok: true }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    if (room.hostId !== hostId) {
+      return fail('NOT_HOST', 'Lobiye dönüşü yalnızca oda yöneticisi başlatabilir.');
+    }
+    if (room.status !== 'playing') {
+      return fail('MATCH_NOT_ACTIVE', 'Aktif veya bitmiş bir maç bulunmuyor.');
+    }
+
+    this.stopMatchLoop(room);
+    room.engine = null;
+    room.status = 'waiting';
+
+    this.pushSystemMessage(room, 'Maç sona erdi, lobiye dönüldü.');
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+
+    return ok({ ok: true });
+  }
+
+  public handlePlayerInput(playerId: string, input: PlayerInput): void {
+    const room = this.getPlayerRoom(playerId);
+    if (!room || room.status !== 'playing' || !room.engine) return;
+    room.engine.setPlayerInput(playerId, input);
+  }
+
+  public sendChatMessage(playerId: string, rawText: string): AckResponse<{ message: ChatMessage }> {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Sohbet için bir odada olmalısınız.');
+    }
+
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('PLAYER_NOT_FOUND', 'Oyuncu bulunamadı.');
+    }
+
+    const msgCheck = validateChatMessage(rawText);
+    if (!msgCheck.valid) {
+      return fail('INVALID_MESSAGE', msgCheck.error ?? 'Geçersiz mesaj.');
+    }
+
+    const message: ChatMessage = {
+      id: randomUUID(),
+      senderId: player.id,
+      senderNickname: player.nickname,
+      senderRole: player.role,
+      text: msgCheck.value,
+      timestamp: Date.now(),
+    };
+
+    room.chatHistory.push(message);
+    if (room.chatHistory.length > VALIDATION.chatHistoryLimit) {
+      room.chatHistory.splice(0, room.chatHistory.length - VALIDATION.chatHistoryLimit);
+    }
+
+    this.hooks.onChatMessage?.(room.code, message);
+    return ok({ message });
+  }
+
+  public updatePlayerPing(playerId: string, pingMs: number): void {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) return;
+    const player = room.players.get(playerId);
+    if (!player) return;
+
+    const clamped = Number.isFinite(pingMs) ? Math.max(0, Math.min(9999, Math.round(pingMs))) : 0;
+    if (player.ping !== clamped) {
+      player.ping = clamped;
+      this.emitRoomStateChanged(room);
+    }
+  }
+
+  /**
+   * Stops all active simulation loops (called during graceful server shutdown or test teardown).
+   */
+  public dispose(): void {
+    for (const room of this.rooms.values()) {
+      this.stopMatchLoop(room);
+    }
+    this.rooms.clear();
+    this.playerToRoom.clear();
+  }
+
+  /**
+   * Testing helper to step a room's engine directly when enableGameLoop is false.
+   */
+  public getRoomEngine(rawCode: string): PhysicsEngine | null {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    return room?.engine ?? null;
+  }
+
+  private getPlayerRoom(playerId: string): InternalRoom | null {
+    const code = this.playerToRoom.get(playerId);
+    if (!code) return null;
+    return this.rooms.get(code) ?? null;
+  }
+
+  private applyRoleChange(
+    room: InternalRoom,
+    player: PlayerLobbyState,
+    role: PlayerRole
+  ): AckResponse<{ ok: true }> {
+    if (role !== 'A' && role !== 'B' && role !== 'spectator') {
+      return fail('INVALID_SETTINGS', 'Geçersiz rol.');
+    }
+
+    if (player.role === role) {
+      return ok({ ok: true });
+    }
+
+    if (role === 'A' || role === 'B') {
+      const cap = FORMAT_TEAM_CAPACITY[room.settings.format];
+      const currentCount = this.countRole(room, role);
+      if (currentCount >= cap) {
+        return fail('TEAM_FULL', `Takım ${role} kapasitesi dolu (${cap}/${cap}).`);
+      }
+    } else {
+      const specCount = this.countRole(room, 'spectator');
+      if (specCount >= MAX_SPECTATORS_PER_ROOM) {
+        return fail('ROOM_FULL', 'İzleyici kapasitesi dolu.');
+      }
+    }
+
+    player.role = role;
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+    return ok({ ok: true });
+  }
+
+  private enforceTeamCapacities(room: InternalRoom): void {
+    const cap = FORMAT_TEAM_CAPACITY[room.settings.format];
+    for (const team of ['A', 'B'] as const) {
+      const members = this.getPlayersByRole(room, team).sort((a, b) => {
+        // Keep host on their team when possible; demote most recently joined first
+        if (a.id === room.hostId) return -1;
+        if (b.id === room.hostId) return 1;
+        return a.joinedAt - b.joinedAt;
+      });
+      while (members.length > cap) {
+        const demoted = members.pop();
+        if (demoted) {
+          demoted.role = 'spectator';
+        }
+      }
+    }
+  }
+
+  private pickJoinRole(room: InternalRoom): PlayerRole | null {
+    const specCount = this.countRole(room, 'spectator');
+
+    if (room.status === 'playing') {
+      return specCount < MAX_SPECTATORS_PER_ROOM ? 'spectator' : null;
+    }
+
+    const cap = FORMAT_TEAM_CAPACITY[room.settings.format];
+    const countA = this.countRole(room, 'A');
+    const countB = this.countRole(room, 'B');
+
+    if (countA < cap && countA <= countB) {
+      return 'A';
+    }
+    if (countB < cap) {
+      return 'B';
+    }
+    if (specCount < MAX_SPECTATORS_PER_ROOM) {
+      return 'spectator';
+    }
+    return null;
+  }
+
+  private countRole(room: InternalRoom, role: PlayerRole): number {
+    let count = 0;
+    for (const p of room.players.values()) {
+      if (p.role === role) count++;
+    }
+    return count;
+  }
+
+  private getPlayersByRole(room: InternalRoom, role: PlayerRole): PlayerLobbyState[] {
+    const result: PlayerLobbyState[] = [];
+    for (const p of room.players.values()) {
+      if (p.role === role) result.push(p);
+    }
+    return result;
+  }
+
+  private findNextHost(room: InternalRoom): PlayerLobbyState | null {
+    let earliest: PlayerLobbyState | null = null;
+    for (const player of room.players.values()) {
+      if (!earliest || player.joinedAt < earliest.joinedAt) {
+        earliest = player;
+      }
+    }
+    return earliest;
+  }
+
+  private checkForfeitAfterRemoval(room: InternalRoom): void {
+    if (room.status !== 'playing' || !room.engine || room.engine.isFinished()) {
+      return;
+    }
+
+    const countA = room.engine.getTeamCount('A');
+    const countB = room.engine.getTeamCount('B');
+    if (countA === 0 || countB === 0) {
+      const winner: TeamId | null = countA > 0 ? 'A' : countB > 0 ? 'B' : null;
+      const summary = room.engine.forceFinish(winner, 'forfeit');
+      this.stopMatchLoop(room);
+      this.hooks.onMatchSnapshot?.(room.code, room.engine.getSnapshot());
+      this.hooks.onMatchEnded?.(room.code, summary);
+    }
+  }
+
+  private startMatchLoop(room: InternalRoom): void {
+    this.stopMatchLoop(room);
+    room.lastLoopTimestamp = performance.now();
+    room.accumulatorMs = 0;
+
+    // 8ms interval + fixed 16.6667ms (60Hz) accumulator prevents timer jitter & drift
+    room.loopTimer = setInterval(() => {
+      if (!room.engine || room.status !== 'playing') {
+        this.stopMatchLoop(room);
+        return;
+      }
+
+      const now = performance.now();
+      const deltaMs = Math.min(50, Math.max(0, now - room.lastLoopTimestamp));
+      room.lastLoopTimestamp = now;
+      room.accumulatorMs += deltaMs;
+
+      let stepped = false;
+      let latestSnapshot: MatchSnapshot | null = null;
+
+      while (room.accumulatorMs >= FIXED_DT_MS) {
+        room.accumulatorMs -= FIXED_DT_MS;
+        latestSnapshot = room.engine.step(FIXED_DT, Date.now());
+        stepped = true;
+
+        const summary = room.engine.consumeEndSummaryIfFinished();
+        if (summary) {
+          this.stopMatchLoop(room);
+          this.hooks.onMatchSnapshot?.(room.code, latestSnapshot);
+          this.hooks.onMatchEnded?.(room.code, summary);
+          return;
+        }
+      }
+
+      if (stepped && latestSnapshot) {
+        this.hooks.onMatchSnapshot?.(room.code, latestSnapshot);
+      }
+    }, 8);
+  }
+
+  private stopMatchLoop(room: InternalRoom): void {
+    if (room.loopTimer !== null) {
+      clearInterval(room.loopTimer);
+      room.loopTimer = null;
+    }
+  }
+
+  private pushSystemMessage(room: InternalRoom, text: string): void {
+    const message: ChatMessage = {
+      id: randomUUID(),
+      senderId: null,
+      senderNickname: 'Sistem',
+      senderRole: 'system',
+      text,
+      timestamp: Date.now(),
+    };
+    room.chatHistory.push(message);
+    if (room.chatHistory.length > VALIDATION.chatHistoryLimit) {
+      room.chatHistory.splice(0, room.chatHistory.length - VALIDATION.chatHistoryLimit);
+    }
+    this.hooks.onChatMessage?.(room.code, message);
+  }
+
+  private generateUniqueRoomCode(): string {
+    const alphabet = VALIDATION.roomCodeAlphabet;
+    const len = VALIDATION.roomCodeLength;
+
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const bytes = randomBytes(len);
+      let code = '';
+      for (let i = 0; i < len; i++) {
+        code += alphabet[bytes[i] % alphabet.length];
+      }
+      if (!this.rooms.has(code)) {
+        return code;
+      }
+    }
+
+    throw new Error('Failed to generate unique room code.');
+  }
+
+  private toRoomSummary(room: InternalRoom): RoomSummary {
+    const host = room.players.get(room.hostId);
+    const playerCount = this.countRole(room, 'A') + this.countRole(room, 'B');
+    const spectatorCount = this.countRole(room, 'spectator');
+
+    return {
+      code: room.code,
+      name: room.name,
+      format: room.settings.format,
+      hasPassword: room.passwordHash !== null,
+      status: room.status,
+      playerCount,
+      maxPlayers: FORMAT_MAX_PLAYERS[room.settings.format],
+      spectatorCount,
+      hostNickname: host?.nickname ?? '',
+      settings: { ...room.settings },
+      createdAt: room.createdAt,
+    };
+  }
+
+  private toRoomState(room: InternalRoom): RoomState {
+    const players = Array.from(room.players.values())
+      .map((p) => ({ ...p, isHost: p.id === room.hostId }))
+      .sort((a, b) => a.joinedAt - b.joinedAt);
+
+    return {
+      code: room.code,
+      name: room.name,
+      hasPassword: room.passwordHash !== null,
+      status: room.status,
+      hostId: room.hostId,
+      settings: { ...room.settings },
+      field: getFieldConfig(room.settings.format),
+      players,
+      chatHistory: room.chatHistory.map((m) => ({ ...m })),
+      createdAt: room.createdAt,
+    };
+  }
+
+  private emitRoomStateChanged(room: InternalRoom): void {
+    this.hooks.onRoomStateChanged?.(room.code, this.toRoomState(room));
+  }
+
+  private emitRoomsChanged(): void {
+    this.hooks.onRoomsChanged?.(this.listRooms());
+  }
+}

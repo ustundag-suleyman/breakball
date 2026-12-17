@@ -1,0 +1,185 @@
+import type {
+  FieldConfig,
+  MatchDurationOption,
+  MatchFormat,
+  MatchSettings,
+  ScoreLimitOption,
+  TeamId,
+} from './types.js';
+
+export const DEFAULT_SERVER_PORT = 3001;
+
+/** Authoritative server simulation tick rate (Hz) */
+export const TICK_RATE = 60;
+export const FIXED_DT = 1 / TICK_RATE;
+export const FIXED_DT_MS = 1000 / TICK_RATE;
+
+/** Server-to-client snapshot broadcast rate (Hz) */
+export const SNAPSHOT_RATE = 60;
+
+export const MATCH_FORMATS: readonly MatchFormat[] = ['1v1', '2v2', '3v3'] as const;
+
+export const FORMAT_TEAM_CAPACITY: Record<MatchFormat, number> = {
+  '1v1': 1,
+  '2v2': 2,
+  '3v3': 3,
+};
+
+export const FORMAT_MAX_PLAYERS: Record<MatchFormat, number> = {
+  '1v1': 2,
+  '2v2': 4,
+  '3v3': 6,
+};
+
+export const MAX_SPECTATORS_PER_ROOM = 8;
+
+export const DURATION_OPTIONS: readonly MatchDurationOption[] = [120, 180, 300] as const;
+export const SCORE_LIMIT_OPTIONS: readonly ScoreLimitOption[] = [3, 5, 0] as const;
+
+export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
+  format: '2v2',
+  durationSeconds: 180,
+  scoreLimit: 3,
+};
+
+/** Duration of post-goal celebration before resetting for kickoff (seconds) */
+export const GOAL_CELEBRATION_SECONDS = 1.5;
+
+/** Kickoff countdown before play starts or resumes after a goal (seconds) */
+export const KICKOFF_COUNTDOWN_SECONDS = 3;
+
+export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
+  '1v1': {
+    format: '1v1',
+    width: 960,
+    height: 540,
+    goalWidth: 168,
+    goalDepth: 48,
+    cornerRadius: 56,
+    postRadius: 9,
+    centerCircleRadius: 72,
+    penaltyAreaWidth: 130,
+    penaltyAreaHeight: 270,
+  },
+  '2v2': {
+    format: '2v2',
+    width: 1180,
+    height: 660,
+    goalWidth: 196,
+    goalDepth: 52,
+    cornerRadius: 68,
+    postRadius: 10,
+    centerCircleRadius: 88,
+    penaltyAreaWidth: 160,
+    penaltyAreaHeight: 330,
+  },
+  '3v3': {
+    format: '3v3',
+    width: 1400,
+    height: 780,
+    goalWidth: 224,
+    goalDepth: 56,
+    cornerRadius: 80,
+    postRadius: 11,
+    centerCircleRadius: 104,
+    penaltyAreaWidth: 190,
+    penaltyAreaHeight: 390,
+  },
+};
+
+export const PHYSICS = {
+  playerRadius: 20,
+  ballRadius: 13,
+  playerMass: 2.2,
+  ballMass: 1.0,
+
+  /** Player movement acceleration (px/s^2) */
+  playerAcceleration: 2100,
+  /** Normal movement top speed (px/s) */
+  playerMaxSpeed: 315,
+  /** Slight speed factor while holding kick ring */
+  kickHoldSpeedFactor: 0.9,
+  /** Per-60Hz-tick velocity damping for players */
+  playerDamping: 0.9,
+  /** Per-60Hz-tick velocity damping for the ball */
+  ballDamping: 0.986,
+  /** Maximum ball speed clamp (px/s) */
+  ballMaxSpeed: 980,
+
+  /** Restitution (bounciness) coefficients */
+  playerPlayerRestitution: 0.55,
+  playerBallRestitution: 0.78,
+  ballWallRestitution: 0.82,
+  ballPostRestitution: 0.88,
+  ballNetRestitution: 0.25,
+  playerWallRestitution: 0.2,
+
+  /** Kick (Shoot / Pass) parameters */
+  /** Max center-to-center distance between player and ball for a kick to connect */
+  kickRange: 44,
+  /** Base shot speed applied along (ball - player) vector (px/s) */
+  kickImpulse: 620,
+  /** Fraction of player's own velocity added to the shot */
+  kickPlayerVelocityFactor: 0.25,
+  /** Cooldown between kicks (ms) */
+  kickCooldownMs: 280,
+
+  /** Dash (Atılma) parameters: 3 charges, 5s recharge per charge */
+  dashMaxCharges: 3,
+  dashRechargeMs: 5000,
+  /** Instantaneous dash burst speed (px/s) */
+  dashImpulse: 580,
+  /** Active dash burst window (ms) */
+  dashDurationMs: 180,
+  /** Minimum delay between consecutive dash activations (ms) */
+  dashCooldownMs: 260,
+  /** Speed cap during active dash burst (px/s) */
+  dashMaxSpeed: 680,
+
+  /** Number of collision solver sub-iterations per 60Hz tick */
+  collisionIterations: 2,
+} as const;
+
+export const VALIDATION = {
+  nicknameMinLength: 2,
+  nicknameMaxLength: 16,
+  roomNameMinLength: 2,
+  roomNameMaxLength: 32,
+  roomPasswordMaxLength: 32,
+  roomCodeLength: 6,
+  roomCodeAlphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+  chatMaxLength: 200,
+  chatHistoryLimit: 50,
+} as const;
+
+export const RATE_LIMITS = {
+  /** Input packet limit per second (supports 60Hz + network jitter) */
+  inputMaxPerSecond: 95,
+  inputBurst: 35,
+  /** Chat anti-spam limits */
+  chatMaxPerWindow: 5,
+  chatWindowMs: 10_000,
+  chatMinIntervalMs: 600,
+  /** Room & lobby management action limits */
+  actionMaxPerWindow: 25,
+  actionWindowMs: 10_000,
+  /** Minimum interval between accepted ping:report updates per client (ms) */
+  pingReportMinIntervalMs: 1_000,
+} as const;
+
+export const TEAM_COLORS: Record<TeamId, { name: string; primary: string; glow: string }> = {
+  A: {
+    name: 'Takım A',
+    primary: '#a78bfa',
+    glow: 'rgba(167, 139, 250, 0.35)',
+  },
+  B: {
+    name: 'Takım B',
+    primary: '#fb923c',
+    glow: 'rgba(251, 146, 60, 0.35)',
+  },
+};
+
+export function getFieldConfig(format: MatchFormat): FieldConfig {
+  return FIELD_PRESETS[format];
+}

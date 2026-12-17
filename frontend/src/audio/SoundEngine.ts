@@ -1,0 +1,313 @@
+import type { GameSoundEvent, GameSoundEventType } from '@breakball/shared';
+
+/**
+ * Lightweight zero-asset Web Audio API synthesizer for breakball.
+ * Matches the audio design matrix in design/HANDOFF_FRONTEND.md.
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private muted: boolean;
+
+  constructor(initialMuted = false) {
+    this.muted = initialMuted;
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  public unlock(): void {
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  public playEvent(event: GameSoundEvent): void {
+    if (this.muted) return;
+    this.play(event.type, event.intensity ?? 1);
+  }
+
+  public play(type: GameSoundEventType, intensity = 1): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const clampedIntensity = Math.max(0.2, Math.min(1, Number.isFinite(intensity) ? intensity : 1));
+    const now = ctx.currentTime;
+
+    switch (type) {
+      case 'kick':
+        this.playKick(ctx, now);
+        break;
+      case 'bounce_wall':
+      case 'bounce_player':
+        this.playBounce(ctx, now, clampedIntensity, type === 'bounce_player');
+        break;
+      case 'bounce_post':
+        this.playPost(ctx, now);
+        break;
+      case 'dash':
+        this.playDash(ctx, now);
+        break;
+      case 'whistle_start':
+        this.playWhistle(ctx, now, false);
+        break;
+      case 'whistle_end':
+        this.playWhistle(ctx, now, true);
+        break;
+      case 'countdown_tick':
+        this.playCountdownTick(ctx, now);
+        break;
+      case 'overtime_start':
+        this.playOvertimeStart(ctx, now);
+        break;
+      case 'goal':
+        this.playGoal(ctx, now);
+        break;
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        return null;
+      }
+    }
+    return this.ctx;
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const length = Math.floor(ctx.sampleRate * 0.6);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  private playKick(ctx: AudioContext, now: number): void {
+    // Low triangle/sine thump (170Hz -> 55Hz) + short band-pass noise punch
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(175, now);
+    osc.frequency.exponentialRampToValueAtTime(54, now + 0.09);
+
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.Q.setValueAtTime(1.4, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.11, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.05);
+  }
+
+  private playBounce(
+    ctx: AudioContext,
+    now: number,
+    intensity: number,
+    isPlayer: boolean
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const startFreq = isPlayer ? 200 : 230;
+    const endFreq = isPlayer ? 110 : 125;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.055);
+
+    const vol = 0.07 + intensity * 0.11;
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.065);
+  }
+
+  private playPost(ctx: AudioContext, now: number): void {
+    // Metallic clang: 680Hz + 1040Hz rapid decay
+    const freqs = [680, 1040];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.96, now + 0.24);
+
+      gain.gain.setValueAtTime(idx === 0 ? 0.18 : 0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    });
+  }
+
+  private playDash(ctx: AudioContext, now: number): void {
+    // High-pass filtered noise sweep 800Hz -> 2400Hz
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(800, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.13);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.135);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.14);
+  }
+
+  private playWhistleBurst(ctx: AudioContext, start: number, duration: number, volume = 0.16): void {
+    const freqs = [2680, 2740];
+    freqs.forEach((f) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(volume * 0.55, start + 0.015);
+      gain.gain.setValueAtTime(volume * 0.5, start + Math.max(0.02, duration - 0.03));
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration + 0.01);
+    });
+  }
+
+  private playWhistle(ctx: AudioContext, now: number, isEnd: boolean): void {
+    if (!isEnd) {
+      this.playWhistleBurst(ctx, now, 0.22, 0.2);
+      return;
+    }
+    // Short - Short - Long triple whistle
+    this.playWhistleBurst(ctx, now, 0.12, 0.18);
+    this.playWhistleBurst(ctx, now + 0.17, 0.12, 0.18);
+    this.playWhistleBurst(ctx, now + 0.34, 0.32, 0.2);
+  }
+
+  private playCountdownTick(ctx: AudioContext, now: number): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now);
+
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  private playOvertimeStart(ctx: AudioContext, now: number): void {
+    const freqs = [180, 360];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.92, now + 0.42);
+
+      gain.gain.setValueAtTime(idx === 0 ? 0.22 : 0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.44);
+    });
+    this.playWhistleBurst(ctx, now + 0.08, 0.18, 0.15);
+  }
+
+  private playGoal(ctx: AudioContext, now: number): void {
+    // Rising major arpeggio C5 -> E5 -> G5 -> C6 + stadium swell
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const start = now + i * 0.075;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+
+    // Short filtered crowd noise swell
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(650, now);
+    filter.frequency.linearRampToValueAtTime(1100, now + 0.28);
+    filter.Q.setValueAtTime(0.8, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.12, now + 0.15);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.56);
+  }
+}

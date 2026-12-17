@@ -1,0 +1,21 @@
+{
+  "name": "breakball",
+  "version": "1.0.0",
+  "private": true,
+  "description": "breakball - Tarayici tabanli 2D gercek zamanli cok oyunculu futbol oyunu",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:backend": "npm run build --workspace=@breakball/shared && npm run dev --workspace=@breakball/backend",
+    "build": "node scripts/run-workspaces.mjs build",
+    "test": "node scripts/run-workspaces.mjs test",
+    "typecheck": "node scripts/run-workspaces.mjs typecheck"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,203 @@
+import {
+  DURATION_OPTIONS,
+  MATCH_FORMATS,
+  SCORE_LIMIT_OPTIONS,
+  VALIDATION,
+} from './constants.js';
+import type {
+  MatchDurationOption,
+  MatchFormat,
+  MatchSettings,
+  ScoreLimitOption,
+} from './types.js';
+
+/** Matches control characters (C0, DEL, C1) and bidi override characters */
+const UNSAFE_CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** Strips <script>...</script> / <style>...</style> blocks completely */
+const SCRIPT_STYLE_BLOCK_RE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
+/** Strips remaining HTML tags */
+const HTML_TAG_RE = /<\/?[a-zA-Z][^>]*>/g;
+
+/** Allowed nickname characters: Unicode letters (incl. Turkish), digits, underscore, hyphen, space */
+const NICKNAME_ALLOWED_RE = /^[\p{L}\p{N}_\- ]+$/u;
+
+export interface ValidationResult<T = string> {
+  valid: boolean;
+  value: T;
+  error?: string;
+}
+
+/**
+ * Strips dangerous HTML/script payloads and control characters while keeping normal punctuation.
+ */
+export function sanitizePlainText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(UNSAFE_CONTROL_CHARS_RE, '')
+    .replace(SCRIPT_STYLE_BLOCK_RE, '')
+    .replace(HTML_TAG_RE, '')
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function validateNickname(raw: unknown): ValidationResult<string> {
+  if (typeof raw !== 'string') {
+    return { valid: false, value: '', error: 'Kullanıcı adı metin olmalıdır.' };
+  }
+
+  const cleaned = raw.replace(UNSAFE_CONTROL_CHARS_RE, '').replace(/\s+/g, ' ').trim();
+
+  if (cleaned.length < VALIDATION.nicknameMinLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Kullanıcı adı en az ${VALIDATION.nicknameMinLength} karakter olmalıdır.`,
+    };
+  }
+
+  if (cleaned.length > VALIDATION.nicknameMaxLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Kullanıcı adı en fazla ${VALIDATION.nicknameMaxLength} karakter olabilir.`,
+    };
+  }
+
+  if (!NICKNAME_ALLOWED_RE.test(cleaned)) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: 'Kullanıcı adı yalnızca harf, rakam, boşluk, "_" ve "-" içerebilir.',
+    };
+  }
+
+  return { valid: true, value: cleaned };
+}
+
+export function validateRoomName(raw: unknown): ValidationResult<string> {
+  const cleaned = sanitizePlainText(raw);
+
+  if (cleaned.length < VALIDATION.roomNameMinLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Oda adı en az ${VALIDATION.roomNameMinLength} karakter olmalıdır.`,
+    };
+  }
+
+  if (cleaned.length > VALIDATION.roomNameMaxLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Oda adı en fazla ${VALIDATION.roomNameMaxLength} karakter olabilir.`,
+    };
+  }
+
+  return { valid: true, value: cleaned };
+}
+
+export function validateRoomPassword(raw: unknown): ValidationResult<string | null> {
+  if (raw === undefined || raw === null || raw === '') {
+    return { valid: true, value: null };
+  }
+  if (typeof raw !== 'string') {
+    return { valid: false, value: null, error: 'Geçersiz oda şifresi.' };
+  }
+  const trimmed = raw.replace(UNSAFE_CONTROL_CHARS_RE, '').trim();
+  if (trimmed.length === 0) {
+    return { valid: true, value: null };
+  }
+  if (trimmed.length > VALIDATION.roomPasswordMaxLength) {
+    return {
+      valid: false,
+      value: null,
+      error: `Oda şifresi en fazla ${VALIDATION.roomPasswordMaxLength} karakter olabilir.`,
+    };
+  }
+  return { valid: true, value: trimmed };
+}
+
+export function normalizeRoomCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function validateChatMessage(raw: unknown): ValidationResult<string> {
+  const cleaned = sanitizePlainText(raw);
+
+  if (cleaned.length === 0) {
+    return { valid: false, value: '', error: 'Mesaj boş olamaz.' };
+  }
+
+  if (cleaned.length > VALIDATION.chatMaxLength) {
+    return {
+      valid: false,
+      value: cleaned.slice(0, VALIDATION.chatMaxLength),
+      error: `Mesaj en fazla ${VALIDATION.chatMaxLength} karakter olabilir.`,
+    };
+  }
+
+  return { valid: true, value: cleaned };
+}
+
+export function isValidMatchFormat(value: unknown): value is MatchFormat {
+  return typeof value === 'string' && (MATCH_FORMATS as readonly string[]).includes(value);
+}
+
+export function isValidDurationOption(value: unknown): value is MatchDurationOption {
+  return (
+    typeof value === 'number' &&
+    (DURATION_OPTIONS as readonly number[]).includes(value)
+  );
+}
+
+export function isValidScoreLimitOption(value: unknown): value is ScoreLimitOption {
+  return (
+    typeof value === 'number' &&
+    (SCORE_LIMIT_OPTIONS as readonly number[]).includes(value)
+  );
+}
+
+export function validateMatchSettings(
+  partial: Partial<MatchSettings>,
+  fallback: MatchSettings
+): ValidationResult<MatchSettings> {
+  const format = partial.format !== undefined ? partial.format : fallback.format;
+  const durationSeconds =
+    partial.durationSeconds !== undefined
+      ? partial.durationSeconds
+      : fallback.durationSeconds;
+  const scoreLimit =
+    partial.scoreLimit !== undefined ? partial.scoreLimit : fallback.scoreLimit;
+
+  if (!isValidMatchFormat(format)) {
+    return { valid: false, value: fallback, error: 'Geçersiz maç formatı.' };
+  }
+  if (!isValidDurationOption(durationSeconds)) {
+    return { valid: false, value: fallback, error: 'Geçersiz maç süresi.' };
+  }
+  if (!isValidScoreLimitOption(scoreLimit)) {
+    return { valid: false, value: fallback, error: 'Geçersiz gol limiti.' };
+  }
+
+  return {
+    valid: true,
+    value: {
+      format,
+      durationSeconds,
+      scoreLimit,
+    },
+  };
+}

@@ -1,0 +1,953 @@
+import {
+  FIXED_DT,
+  GOAL_CELEBRATION_SECONDS,
+  KICKOFF_COUNTDOWN_SECONDS,
+  PHYSICS,
+  TICK_RATE,
+  getFieldConfig,
+  type BallState,
+  type FieldConfig,
+  type GameSoundEvent,
+  type GoalRecord,
+  type MatchEndReason,
+  type MatchEndSummary,
+  type MatchPhase,
+  type MatchSettings,
+  type MatchSnapshot,
+  type PlayerInput,
+  type PlayerPhysicsState,
+  type TeamId,
+} from '@breakball/shared';
+
+export interface MatchParticipant {
+  id: string;
+  nickname: string;
+  team: TeamId;
+}
+
+interface InternalPlayer {
+  id: string;
+  nickname: string;
+  team: TeamId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facingX: number;
+  facingY: number;
+  kickActive: boolean;
+  kickTriggered: boolean;
+  kickCooldownMs: number;
+  dashCharges: number;
+  dashRechargeMs: number;
+  dashTimerMs: number;
+  dashCooldownMs: number;
+  dashTriggered: boolean;
+  prevDashPressed: boolean;
+  input: NormalizedInput;
+}
+
+interface NormalizedInput {
+  moveX: number;
+  moveY: number;
+  kick: boolean;
+  dash: boolean;
+}
+
+const DEFAULT_INPUT: NormalizedInput = {
+  moveX: 0,
+  moveY: 0,
+  kick: false,
+  dash: false,
+};
+
+const TIMER_EPSILON_MS = 1e-4;
+
+/**
+ * Deterministic 60 Hz server-authoritative 2D arena football physics engine.
+ */
+export class PhysicsEngine {
+  public readonly field: FieldConfig;
+  public readonly settings: MatchSettings;
+
+  private tick = 0;
+  private phase: MatchPhase = 'countdown';
+  private timeRemaining: number;
+  private overtimeElapsed = 0;
+  private countdownRemaining = KICKOFF_COUNTDOWN_SECONDS;
+  private celebrationRemaining = 0;
+  private lastCountdownSecond = Math.ceil(KICKOFF_COUNTDOWN_SECONDS);
+  private durationPlayedSeconds = 0;
+
+  private score: { A: number; B: number } = { A: 0, B: 0 };
+  private goals: GoalRecord[] = [];
+  private lastGoal: GoalRecord | null = null;
+  private winner: TeamId | null = null;
+  private endReason: MatchEndReason | null = null;
+  private pendingEndReason: MatchEndReason | null = null;
+  private finishedEmitted = false;
+
+  private ball: BallState;
+  private players: Map<string, InternalPlayer> = new Map();
+  private tickEvents: GameSoundEvent[] = [];
+
+  constructor(settings: MatchSettings, participants: MatchParticipant[]) {
+    this.settings = { ...settings };
+    this.field = getFieldConfig(settings.format);
+    this.timeRemaining = settings.durationSeconds;
+    this.ball = this.createCenterBall();
+
+    for (const participant of participants) {
+      this.players.set(participant.id, {
+        id: participant.id,
+        nickname: participant.nickname,
+        team: participant.team,
+        x: this.field.width / 2,
+        y: this.field.height / 2,
+        vx: 0,
+        vy: 0,
+        facingX: participant.team === 'A' ? 1 : -1,
+        facingY: 0,
+        kickActive: false,
+        kickTriggered: false,
+        kickCooldownMs: 0,
+        dashCharges: PHYSICS.dashMaxCharges,
+        dashRechargeMs: 0,
+        dashTimerMs: 0,
+        dashCooldownMs: 0,
+        dashTriggered: false,
+        prevDashPressed: false,
+        input: { ...DEFAULT_INPUT },
+      });
+    }
+
+    this.resetKickoffPositions();
+  }
+
+  private createCenterBall(): BallState {
+    return {
+      x: this.field.width / 2,
+      y: this.field.height / 2,
+      vx: 0,
+      vy: 0,
+      lastTouchedBy: null,
+      lastTouchedTeam: null,
+    };
+  }
+
+  /**
+   * Resets ball and active players into balanced kickoff formations for 1v1 / 2v2 / 3v3.
+   */
+  public resetKickoffPositions(): void {
+    this.ball = this.createCenterBall();
+
+    const teamA = this.getPlayersByTeam('A');
+    const teamB = this.getPlayersByTeam('B');
+
+    this.placeTeamForKickoff(teamA, 'A');
+    this.placeTeamForKickoff(teamB, 'B');
+  }
+
+  private placeTeamForKickoff(teamPlayers: InternalPlayer[], team: TeamId): void {
+    const w = this.field.width;
+    const h = this.field.height;
+    const count = teamPlayers.length;
+
+    const relativePositions: Array<{ rx: number; ry: number }> =
+      count <= 1
+        ? [{ rx: 0.28, ry: 0.5 }]
+        : count === 2
+          ? [
+              { rx: 0.28, ry: 0.35 },
+              { rx: 0.28, ry: 0.65 },
+            ]
+          : [
+              { rx: 0.34, ry: 0.5 },
+              { rx: 0.22, ry: 0.3 },
+              { rx: 0.22, ry: 0.7 },
+            ];
+
+    teamPlayers.forEach((player, index) => {
+      const slot = relativePositions[index] ?? {
+        rx: 0.2,
+        ry: ((index + 1) / (count + 1)),
+      };
+      player.x = team === 'A' ? w * slot.rx : w * (1 - slot.rx);
+      player.y = h * slot.ry;
+      player.vx = 0;
+      player.vy = 0;
+      player.facingX = team === 'A' ? 1 : -1;
+      player.facingY = 0;
+      player.dashTimerMs = 0;
+      player.kickActive = false;
+      player.kickTriggered = false;
+      player.dashTriggered = false;
+    });
+  }
+
+  private getPlayersByTeam(team: TeamId): InternalPlayer[] {
+    const list: InternalPlayer[] = [];
+    for (const player of this.players.values()) {
+      if (player.team === team) list.push(player);
+    }
+    return list;
+  }
+
+  public setPlayerInput(playerId: string, rawInput: PlayerInput): void {
+    const player = this.players.get(playerId);
+    if (!player) return;
+
+    let moveX = Number.isFinite(rawInput.moveX) ? Math.max(-1, Math.min(1, rawInput.moveX)) : 0;
+    let moveY = Number.isFinite(rawInput.moveY) ? Math.max(-1, Math.min(1, rawInput.moveY)) : 0;
+
+    const mag = Math.hypot(moveX, moveY);
+    if (mag > 1) {
+      moveX /= mag;
+      moveY /= mag;
+    }
+
+    const combo = Boolean(rawInput.combo);
+    player.input = {
+      moveX,
+      moveY,
+      kick: Boolean(rawInput.kick) || combo,
+      dash: Boolean(rawInput.dash) || combo,
+    };
+  }
+
+  public removePlayer(playerId: string): void {
+    this.players.delete(playerId);
+  }
+
+  public getTeamCount(team: TeamId): number {
+    let count = 0;
+    for (const player of this.players.values()) {
+      if (player.team === team) count++;
+    }
+    return count;
+  }
+
+  public forceFinish(winner: TeamId | null, reason: MatchEndReason): MatchEndSummary {
+    this.phase = 'finished';
+    this.winner = winner;
+    this.endReason = reason;
+    this.finishedEmitted = true;
+    this.tickEvents.push({ type: 'whistle_end' });
+    return this.getEndSummary();
+  }
+
+  public isFinished(): boolean {
+    return this.phase === 'finished';
+  }
+
+  public consumeEndSummaryIfFinished(): MatchEndSummary | null {
+    if (this.phase !== 'finished' || this.finishedEmitted) {
+      return null;
+    }
+    this.finishedEmitted = true;
+    return this.getEndSummary();
+  }
+
+  public getEndSummary(): MatchEndSummary {
+    return {
+      winner: this.winner,
+      score: { ...this.score },
+      wasOvertime: this.overtimeElapsed > 0 || this.endReason === 'golden_goal',
+      durationPlayedSeconds: Math.round(this.durationPlayedSeconds * 10) / 10,
+      goals: this.goals.map((g) => ({ ...g })),
+      reason: this.endReason ?? 'time_up',
+    };
+  }
+
+  /**
+   * Testing / debug helper to inspect or place entities deterministically in unit tests.
+   */
+  public getDebugState(): {
+    ball: BallState;
+    players: Map<string, InternalPlayer>;
+    phase: MatchPhase;
+  } {
+    return {
+      ball: this.ball,
+      players: this.players,
+      phase: this.phase,
+    };
+  }
+
+  /**
+   * Advances simulation by one fixed step (default 1/60s).
+   */
+  public step(dt: number = FIXED_DT, serverTime: number = Date.now()): MatchSnapshot {
+    this.tick += 1;
+    this.tickEvents = [];
+
+    const dtMs = dt * 1000;
+
+    // Reset per-tick edge triggers
+    for (const player of this.players.values()) {
+      player.kickTriggered = false;
+      player.dashTriggered = false;
+    }
+
+    if (this.phase === 'finished') {
+      return this.buildSnapshot(serverTime);
+    }
+
+    // Dash recharge & cooldowns progress during active match phases
+    this.updatePlayerTimers(dtMs);
+
+    if (this.phase === 'countdown') {
+      this.stepCountdown(dt);
+      return this.buildSnapshot(serverTime);
+    }
+
+    if (this.phase === 'goal_scored') {
+      this.stepGoalCelebration(dt);
+      return this.buildSnapshot(serverTime);
+    }
+
+    // Active play: 'playing' or 'overtime'
+    this.durationPlayedSeconds += dt;
+    this.stepActivePhysics(dt);
+    this.checkGoalScored();
+
+    if (this.phase === 'playing') {
+      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+      if (this.timeRemaining <= 1e-6) {
+        this.timeRemaining = 0;
+        if (this.score.A !== this.score.B) {
+          this.phase = 'finished';
+          this.winner = this.score.A > this.score.B ? 'A' : 'B';
+          this.endReason = 'time_up';
+          this.tickEvents.push({ type: 'whistle_end' });
+        } else {
+          this.phase = 'overtime';
+          this.tickEvents.push({ type: 'overtime_start' });
+        }
+      }
+    } else if (this.phase === 'overtime') {
+      this.overtimeElapsed += dt;
+    }
+
+    return this.buildSnapshot(serverTime);
+  }
+
+  private updatePlayerTimers(dtMs: number): void {
+    for (const player of this.players.values()) {
+      if (player.kickCooldownMs > 0) {
+        player.kickCooldownMs = Math.max(0, player.kickCooldownMs - dtMs);
+      }
+      if (player.dashCooldownMs > 0) {
+        player.dashCooldownMs = Math.max(0, player.dashCooldownMs - dtMs);
+      }
+      if (player.dashTimerMs > 0) {
+        player.dashTimerMs = Math.max(0, player.dashTimerMs - dtMs);
+      }
+
+      if (player.dashCharges < PHYSICS.dashMaxCharges) {
+        player.dashRechargeMs += dtMs;
+        while (
+          player.dashRechargeMs + TIMER_EPSILON_MS >= PHYSICS.dashRechargeMs &&
+          player.dashCharges < PHYSICS.dashMaxCharges
+        ) {
+          player.dashCharges += 1;
+          player.dashRechargeMs = Math.max(0, player.dashRechargeMs - PHYSICS.dashRechargeMs);
+        }
+        if (player.dashCharges >= PHYSICS.dashMaxCharges) {
+          player.dashRechargeMs = 0;
+        }
+      } else {
+        player.dashRechargeMs = 0;
+      }
+    }
+  }
+
+  private stepCountdown(dt: number): void {
+    const currentWhole = Math.ceil(this.countdownRemaining);
+    if (currentWhole !== this.lastCountdownSecond && currentWhole > 0) {
+      this.lastCountdownSecond = currentWhole;
+      this.tickEvents.push({ type: 'countdown_tick' });
+    }
+
+    this.countdownRemaining = Math.max(0, this.countdownRemaining - dt);
+
+    // Sync prevDashPressed so holding dash during countdown does not misfire on kickoff
+    for (const player of this.players.values()) {
+      player.kickActive = false;
+      player.prevDashPressed = player.input.dash;
+    }
+
+    if (this.countdownRemaining <= 1e-6) {
+      this.countdownRemaining = 0;
+      this.phase = 'playing';
+      this.tickEvents.push({ type: 'whistle_start' });
+    }
+  }
+
+  private stepGoalCelebration(dt: number): void {
+    // Allow players and ball to coast naturally during short celebration
+    this.stepActivePhysics(dt, false);
+
+    this.celebrationRemaining = Math.max(0, this.celebrationRemaining - dt);
+    if (this.celebrationRemaining <= 1e-6) {
+      this.celebrationRemaining = 0;
+
+      if (this.pendingEndReason) {
+        this.phase = 'finished';
+        this.endReason = this.pendingEndReason;
+        this.pendingEndReason = null;
+        this.tickEvents.push({ type: 'whistle_end' });
+        return;
+      }
+
+      this.resetKickoffPositions();
+      this.countdownRemaining = KICKOFF_COUNTDOWN_SECONDS;
+      this.lastCountdownSecond = Math.ceil(KICKOFF_COUNTDOWN_SECONDS);
+      this.phase = 'countdown';
+    }
+  }
+
+  private stepActivePhysics(dt: number, allowActions: boolean = true): void {
+    const playerList = Array.from(this.players.values());
+    const playerDamping = Math.pow(PHYSICS.playerDamping, dt * TICK_RATE);
+    const dashDamping = Math.pow(0.955, dt * TICK_RATE);
+    const ballDamping = Math.pow(PHYSICS.ballDamping, dt * TICK_RATE);
+
+    // 1. Apply player input, dash burst, acceleration, and damping
+    for (const player of playerList) {
+      const { moveX, moveY, kick, dash } = player.input;
+      const isMoving = Math.hypot(moveX, moveY) > 0.01;
+
+      if (isMoving) {
+        const len = Math.hypot(moveX, moveY);
+        player.facingX = moveX / len;
+        player.facingY = moveY / len;
+      }
+
+      player.kickActive = allowActions && kick;
+
+      // Dash rising-edge trigger (3 charges, 5s recharge)
+      if (
+        allowActions &&
+        dash &&
+        !player.prevDashPressed &&
+        player.dashCharges > 0 &&
+        player.dashCooldownMs <= 0
+      ) {
+        player.dashCharges -= 1;
+        player.dashTimerMs = PHYSICS.dashDurationMs;
+        player.dashCooldownMs = PHYSICS.dashCooldownMs;
+        player.dashTriggered = true;
+
+        const dirX = isMoving ? moveX / Math.hypot(moveX, moveY) : player.facingX;
+        const dirY = isMoving ? moveY / Math.hypot(moveX, moveY) : player.facingY;
+
+        player.vx = dirX * PHYSICS.dashImpulse;
+        player.vy = dirY * PHYSICS.dashImpulse;
+
+        this.tickEvents.push({
+          type: 'dash',
+          x: player.x,
+          y: player.y,
+          team: player.team,
+        });
+      }
+      player.prevDashPressed = dash;
+
+      // Acceleration
+      if (isMoving) {
+        const speedFactor = player.kickActive ? PHYSICS.kickHoldSpeedFactor : 1;
+        player.vx += moveX * PHYSICS.playerAcceleration * speedFactor * dt;
+        player.vy += moveY * PHYSICS.playerAcceleration * speedFactor * dt;
+      }
+
+      // Damping
+      const damp = player.dashTimerMs > 0 ? dashDamping : playerDamping;
+      player.vx *= damp;
+      player.vy *= damp;
+
+      // Speed cap (soft during normal play, hard cap at dashMaxSpeed)
+      const speed = Math.hypot(player.vx, player.vy);
+      const maxSpeed =
+        player.dashTimerMs > 0
+          ? PHYSICS.dashMaxSpeed
+          : Math.max(PHYSICS.playerMaxSpeed, speed);
+      const hardCap = Math.min(maxSpeed, PHYSICS.dashMaxSpeed);
+      if (speed > hardCap && speed > 0) {
+        const scale = hardCap / speed;
+        player.vx *= scale;
+        player.vy *= scale;
+      }
+
+      if (Math.abs(player.vx) < 0.05) player.vx = 0;
+      if (Math.abs(player.vy) < 0.05) player.vy = 0;
+
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+    }
+
+    // 2. Integrate ball position & damping
+    this.ball.vx *= ballDamping;
+    this.ball.vy *= ballDamping;
+
+    const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+    if (ballSpeed > PHYSICS.ballMaxSpeed) {
+      const scale = PHYSICS.ballMaxSpeed / ballSpeed;
+      this.ball.vx *= scale;
+      this.ball.vy *= scale;
+    }
+    if (Math.abs(this.ball.vx) < 0.05) this.ball.vx = 0;
+    if (Math.abs(this.ball.vy) < 0.05) this.ball.vy = 0;
+
+    this.ball.x += this.ball.vx * dt;
+    this.ball.y += this.ball.vy * dt;
+
+    // 3. Process kicks (before final separation so close dribbles connect crisply)
+    if (allowActions) {
+      for (const player of playerList) {
+        if (!player.kickActive || player.kickCooldownMs > 0) continue;
+
+        const dx = this.ball.x - player.x;
+        const dy = this.ball.y - player.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist <= PHYSICS.kickRange) {
+          const nx = dist > 1e-6 ? dx / dist : player.facingX;
+          const ny = dist > 1e-6 ? dy / dist : player.facingY;
+
+          this.ball.vx =
+            nx * PHYSICS.kickImpulse + player.vx * PHYSICS.kickPlayerVelocityFactor;
+          this.ball.vy =
+            ny * PHYSICS.kickImpulse + player.vy * PHYSICS.kickPlayerVelocityFactor;
+
+          const kickedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+          if (kickedSpeed > PHYSICS.ballMaxSpeed) {
+            const scale = PHYSICS.ballMaxSpeed / kickedSpeed;
+            this.ball.vx *= scale;
+            this.ball.vy *= scale;
+          }
+
+          this.ball.lastTouchedBy = player.id;
+          this.ball.lastTouchedTeam = player.team;
+          player.kickCooldownMs = PHYSICS.kickCooldownMs;
+          player.kickTriggered = true;
+
+          this.tickEvents.push({
+            type: 'kick',
+            x: this.ball.x,
+            y: this.ball.y,
+            intensity: Math.min(1, kickedSpeed / PHYSICS.ballMaxSpeed),
+            team: player.team,
+          });
+        }
+      }
+    }
+
+    // 4. Resolve collisions with multiple iterations for stability
+    for (let iter = 0; iter < PHYSICS.collisionIterations; iter++) {
+      const emitSounds = iter === 0;
+
+      // Player-Player collisions
+      for (let i = 0; i < playerList.length; i++) {
+        for (let j = i + 1; j < playerList.length; j++) {
+          this.resolveCircleCircle(
+            playerList[i],
+            PHYSICS.playerRadius,
+            PHYSICS.playerMass,
+            playerList[j],
+            PHYSICS.playerRadius,
+            PHYSICS.playerMass,
+            PHYSICS.playerPlayerRestitution
+          );
+        }
+      }
+
+      // Player-Ball collisions
+      for (const player of playerList) {
+        const collided = this.resolveCircleCircle(
+          player,
+          PHYSICS.playerRadius,
+          PHYSICS.playerMass,
+          this.ball,
+          PHYSICS.ballRadius,
+          PHYSICS.ballMass,
+          PHYSICS.playerBallRestitution
+        );
+
+        if (collided) {
+          this.ball.lastTouchedBy = player.id;
+          this.ball.lastTouchedTeam = player.team;
+          if (emitSounds) {
+            const impactSpeed = Math.hypot(this.ball.vx - player.vx, this.ball.vy - player.vy);
+            if (impactSpeed > 90) {
+              this.tickEvents.push({
+                type: 'bounce_player',
+                x: this.ball.x,
+                y: this.ball.y,
+                intensity: Math.min(1, impactSpeed / 500),
+              });
+            }
+          }
+        }
+      }
+
+      // World boundaries (walls, rounded corners, goal posts, goal nets)
+      for (const player of playerList) {
+        this.resolveWorldBounds(player, PHYSICS.playerRadius, false, false);
+      }
+      this.resolveWorldBounds(this.ball, PHYSICS.ballRadius, true, emitSounds);
+    }
+  }
+
+  private resolveCircleCircle(
+    a: { x: number; y: number; vx: number; vy: number },
+    radiusA: number,
+    massA: number,
+    b: { x: number; y: number; vx: number; vy: number },
+    radiusB: number,
+    massB: number,
+    restitution: number
+  ): boolean {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const minDist = radiusA + radiusB;
+    const distSq = dx * dx + dy * dy;
+
+    if (distSq >= minDist * minDist) {
+      return false;
+    }
+
+    const dist = Math.sqrt(distSq);
+    const nx = dist > 1e-6 ? dx / dist : 1;
+    const ny = dist > 1e-6 ? dy / dist : 0;
+    const overlap = minDist - dist;
+
+    const invMassA = 1 / massA;
+    const invMassB = 1 / massB;
+    const invMassSum = invMassA + invMassB;
+
+    // Positional separation
+    a.x -= nx * overlap * (invMassA / invMassSum);
+    a.y -= ny * overlap * (invMassA / invMassSum);
+    b.x += nx * overlap * (invMassB / invMassSum);
+    b.y += ny * overlap * (invMassB / invMassSum);
+
+    // Relative velocity along collision normal
+    const rvx = b.vx - a.vx;
+    const rvy = b.vy - a.vy;
+    const velAlongNormal = rvx * nx + rvy * ny;
+
+    if (velAlongNormal < 0) {
+      const impulse = (-(1 + restitution) * velAlongNormal) / invMassSum;
+      a.vx -= impulse * invMassA * nx;
+      a.vy -= impulse * invMassA * ny;
+      b.vx += impulse * invMassB * nx;
+      b.vy += impulse * invMassB * ny;
+    }
+
+    return true;
+  }
+
+  private resolveWorldBounds(
+    body: { x: number; y: number; vx: number; vy: number },
+    radius: number,
+    isBall: boolean,
+    emitSounds: boolean
+  ): void {
+    const { width, height, goalWidth, goalDepth, cornerRadius, postRadius } = this.field;
+    const goalTop = (height - goalWidth) / 2;
+    const goalBottom = (height + goalWidth) / 2;
+
+    const wallRestitution = isBall ? PHYSICS.ballWallRestitution : PHYSICS.playerWallRestitution;
+    const postRestitution = isBall ? PHYSICS.ballPostRestitution : PHYSICS.playerWallRestitution;
+    const netRestitution = isBall ? PHYSICS.ballNetRestitution : 0.1;
+
+    // 1. Goal pocket nets when past x = 0 or x = width
+    if (body.x < 0 || body.x > width) {
+      if (body.x < -goalDepth + radius) {
+        body.x = -goalDepth + radius;
+        if (body.vx < 0) body.vx = -body.vx * netRestitution;
+      }
+      if (body.x > width + goalDepth - radius) {
+        body.x = width + goalDepth - radius;
+        if (body.vx > 0) body.vx = -body.vx * netRestitution;
+      }
+      if (body.y < goalTop + radius) {
+        body.y = goalTop + radius;
+        if (body.vy < 0) body.vy = -body.vy * netRestitution;
+      }
+      if (body.y > goalBottom - radius) {
+        body.y = goalBottom - radius;
+        if (body.vy > 0) body.vy = -body.vy * netRestitution;
+      }
+    } else {
+      // 2. Top & bottom sidelines
+      if (body.y < radius) {
+        const impact = Math.abs(body.vy);
+        body.y = radius;
+        if (body.vy < 0) {
+          body.vy = -body.vy * wallRestitution;
+          if (emitSounds && isBall && impact > 80) {
+            this.tickEvents.push({
+              type: 'bounce_wall',
+              x: body.x,
+              y: 0,
+              intensity: Math.min(1, impact / 600),
+            });
+          }
+        }
+      } else if (body.y > height - radius) {
+        const impact = Math.abs(body.vy);
+        body.y = height - radius;
+        if (body.vy > 0) {
+          body.vy = -body.vy * wallRestitution;
+          if (emitSounds && isBall && impact > 80) {
+            this.tickEvents.push({
+              type: 'bounce_wall',
+              x: body.x,
+              y: height,
+              intensity: Math.min(1, impact / 600),
+            });
+          }
+        }
+      }
+
+      // 3. Left & right goal-line walls (outside the goal mouth)
+      const inGoalOpening = body.y >= goalTop && body.y <= goalBottom;
+      if (!inGoalOpening) {
+        if (body.x < radius) {
+          const impact = Math.abs(body.vx);
+          body.x = radius;
+          if (body.vx < 0) {
+            body.vx = -body.vx * wallRestitution;
+            if (emitSounds && isBall && impact > 80) {
+              this.tickEvents.push({
+                type: 'bounce_wall',
+                x: 0,
+                y: body.y,
+                intensity: Math.min(1, impact / 600),
+              });
+            }
+          }
+        } else if (body.x > width - radius) {
+          const impact = Math.abs(body.vx);
+          body.x = width - radius;
+          if (body.vx > 0) {
+            body.vx = -body.vx * wallRestitution;
+            if (emitSounds && isBall && impact > 80) {
+              this.tickEvents.push({
+                type: 'bounce_wall',
+                x: width,
+                y: body.y,
+                intensity: Math.min(1, impact / 600),
+              });
+            }
+          }
+        }
+      }
+
+      // 4. Rounded inner stadium corners
+      const rCorner = cornerRadius;
+      const maxCornerDist = rCorner - radius;
+      if (maxCornerDist > 0) {
+        let cx: number | null = null;
+        let cy: number | null = null;
+
+        if (body.x < rCorner && body.y < rCorner) {
+          cx = rCorner;
+          cy = rCorner;
+        } else if (body.x > width - rCorner && body.y < rCorner) {
+          cx = width - rCorner;
+          cy = rCorner;
+        } else if (body.x < rCorner && body.y > height - rCorner) {
+          cx = rCorner;
+          cy = height - rCorner;
+        } else if (body.x > width - rCorner && body.y > height - rCorner) {
+          cx = width - rCorner;
+          cy = height - rCorner;
+        }
+
+        if (cx !== null && cy !== null) {
+          const dx = body.x - cx;
+          const dy = body.y - cy;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist > maxCornerDist && dist > 1e-6) {
+            // Normal pointing inward toward pitch interior
+            const nx = -dx / dist;
+            const ny = -dy / dist;
+
+            body.x = cx + (dx / dist) * maxCornerDist;
+            body.y = cy + (dy / dist) * maxCornerDist;
+
+            const velDotNormal = body.vx * nx + body.vy * ny;
+            if (velDotNormal < 0) {
+              const impact = Math.abs(velDotNormal);
+              body.vx -= (1 + wallRestitution) * velDotNormal * nx;
+              body.vy -= (1 + wallRestitution) * velDotNormal * ny;
+              if (emitSounds && isBall && impact > 80) {
+                this.tickEvents.push({
+                  type: 'bounce_wall',
+                  x: body.x,
+                  y: body.y,
+                  intensity: Math.min(1, impact / 600),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Four solid circular goal posts
+    const posts: ReadonlyArray<{ x: number; y: number }> = [
+      { x: 0, y: goalTop },
+      { x: 0, y: goalBottom },
+      { x: width, y: goalTop },
+      { x: width, y: goalBottom },
+    ];
+
+    const minPostDist = radius + postRadius;
+    for (const post of posts) {
+      const dx = body.x - post.x;
+      const dy = body.y - post.y;
+      const distSq = dx * dx + dy * dy;
+
+      if (distSq < minPostDist * minPostDist) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-6 ? dx / dist : 1;
+        const ny = dist > 1e-6 ? dy / dist : 0;
+
+        body.x = post.x + nx * minPostDist;
+        body.y = post.y + ny * minPostDist;
+
+        const velAlongNormal = body.vx * nx + body.vy * ny;
+        if (velAlongNormal < 0) {
+          const impact = Math.abs(velAlongNormal);
+          body.vx -= (1 + postRestitution) * velAlongNormal * nx;
+          body.vy -= (1 + postRestitution) * velAlongNormal * ny;
+          if (emitSounds && isBall && impact > 70) {
+            this.tickEvents.push({
+              type: 'bounce_post',
+              x: post.x,
+              y: post.y,
+              intensity: Math.min(1, impact / 600),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private checkGoalScored(): void {
+    if (this.phase !== 'playing' && this.phase !== 'overtime') return;
+
+    const goalTop = (this.field.height - this.field.goalWidth) / 2;
+    const goalBottom = (this.field.height + this.field.goalWidth) / 2;
+
+    if (this.ball.y <= goalTop || this.ball.y >= goalBottom) {
+      return;
+    }
+
+    let scoringTeam: TeamId | null = null;
+    if (this.ball.x + PHYSICS.ballRadius <= 0) {
+      // Entered left goal (Team A's net) => Team B scores
+      scoringTeam = 'B';
+    } else if (this.ball.x - PHYSICS.ballRadius >= this.field.width) {
+      // Entered right goal (Team B's net) => Team A scores
+      scoringTeam = 'A';
+    }
+
+    if (!scoringTeam) return;
+
+    const wasOvertime = this.phase === 'overtime';
+    this.score[scoringTeam] += 1;
+
+    const scorer = this.ball.lastTouchedBy ? this.players.get(this.ball.lastTouchedBy) : null;
+    const isOwnGoal =
+      this.ball.lastTouchedTeam !== null && this.ball.lastTouchedTeam !== scoringTeam;
+
+    const record: GoalRecord = {
+      scoringTeam,
+      scorerId: scorer?.id ?? this.ball.lastTouchedBy,
+      scorerNickname: scorer?.nickname ?? null,
+      isOwnGoal,
+      matchTimeSeconds: Math.round(this.durationPlayedSeconds * 10) / 10,
+      isOvertime: wasOvertime,
+    };
+
+    this.goals.push(record);
+    this.lastGoal = record;
+    this.tickEvents.push({
+      type: 'goal',
+      x: this.ball.x,
+      y: this.ball.y,
+      team: scoringTeam,
+    });
+
+    if (wasOvertime) {
+      this.winner = scoringTeam;
+      this.pendingEndReason = 'golden_goal';
+    } else if (this.settings.scoreLimit > 0 && this.score[scoringTeam] >= this.settings.scoreLimit) {
+      this.winner = scoringTeam;
+      this.pendingEndReason = 'score_limit';
+    }
+
+    this.phase = 'goal_scored';
+    this.celebrationRemaining = GOAL_CELEBRATION_SECONDS;
+  }
+
+  public getSnapshot(serverTime: number = Date.now()): MatchSnapshot {
+    return this.buildSnapshot(serverTime);
+  }
+
+  private buildSnapshot(serverTime: number): MatchSnapshot {
+    const players: PlayerPhysicsState[] = [];
+    for (const p of this.players.values()) {
+      const rechargeProgress =
+        p.dashCharges >= PHYSICS.dashMaxCharges
+          ? 1
+          : Math.min(1, p.dashRechargeMs / PHYSICS.dashRechargeMs);
+
+      players.push({
+        id: p.id,
+        nickname: p.nickname,
+        team: p.team,
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100,
+        vx: Math.round(p.vx * 100) / 100,
+        vy: Math.round(p.vy * 100) / 100,
+        facingX: Math.round(p.facingX * 1000) / 1000,
+        facingY: Math.round(p.facingY * 1000) / 1000,
+        kickActive: p.kickActive,
+        kickTriggered: p.kickTriggered,
+        dashCharges: p.dashCharges,
+        dashRechargeProgress: Math.round(rechargeProgress * 1000) / 1000,
+        isDashing: p.dashTimerMs > 0,
+        dashTriggered: p.dashTriggered,
+      });
+    }
+
+    return {
+      tick: this.tick,
+      serverTime,
+      phase: this.phase,
+      timeRemaining: Math.round(this.timeRemaining * 100) / 100,
+      overtimeElapsed: Math.round(this.overtimeElapsed * 100) / 100,
+      countdownRemaining: Math.round(this.countdownRemaining * 100) / 100,
+      score: { ...this.score },
+      lastGoal: this.lastGoal ? { ...this.lastGoal } : null,
+      winner: this.winner,
+      ball: {
+        x: Math.round(this.ball.x * 100) / 100,
+        y: Math.round(this.ball.y * 100) / 100,
+        vx: Math.round(this.ball.vx * 100) / 100,
+        vy: Math.round(this.ball.vy * 100) / 100,
+        lastTouchedBy: this.ball.lastTouchedBy,
+        lastTouchedTeam: this.ball.lastTouchedTeam,
+      },
+      players,
+      events: this.tickEvents.slice(),
+    };
+  }
+}

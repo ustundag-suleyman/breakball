@@ -1,0 +1,252 @@
+export type TeamId = 'A' | 'B';
+export type PlayerRole = TeamId | 'spectator';
+export type MatchFormat = '1v1' | '2v2' | '3v3';
+export type MatchDurationOption = 120 | 180 | 300;
+export type ScoreLimitOption = 0 | 3 | 5;
+export type RoomStatus = 'waiting' | 'playing';
+export type MatchPhase =
+  | 'waiting'
+  | 'countdown'
+  | 'playing'
+  | 'goal_scored'
+  | 'overtime'
+  | 'finished';
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface FieldConfig {
+  format: MatchFormat;
+  /** Playable pitch width in world pixels (x: 0..width) */
+  width: number;
+  /** Playable pitch height in world pixels (y: 0..height) */
+  height: number;
+  /** Vertical opening size of each goal centered at height / 2 */
+  goalWidth: number;
+  /** Goal pocket depth extending outside x = 0 and x = width */
+  goalDepth: number;
+  /** Rounded inner corner radius */
+  cornerRadius: number;
+  /** Solid goalpost circle radius */
+  postRadius: number;
+  /** Center kickoff circle radius (visual reference) */
+  centerCircleRadius: number;
+  /** Penalty box width (visual reference) */
+  penaltyAreaWidth: number;
+  /** Penalty box height (visual reference) */
+  penaltyAreaHeight: number;
+}
+
+export interface MatchSettings {
+  format: MatchFormat;
+  durationSeconds: MatchDurationOption;
+  /** 0 means unlimited (Limitsiz) */
+  scoreLimit: ScoreLimitOption;
+}
+
+export interface PlayerInput {
+  /** Monotonically increasing client sequence number */
+  seq: number;
+  /** Horizontal movement axis in [-1, 1] */
+  moveX: number;
+  /** Vertical movement axis in [-1, 1] */
+  moveY: number;
+  /** Kick / shoot / pass held (Space or Mouse Left) */
+  kick: boolean;
+  /** Dash triggered (Shift, B, or Mouse Right; rising-edge triggered on server) */
+  dash: boolean;
+  /** Combined dash + kick action (Mouse Middle) */
+  combo?: boolean;
+}
+
+export interface PlayerLobbyState {
+  id: string;
+  nickname: string;
+  role: PlayerRole;
+  isHost: boolean;
+  ping: number;
+  joinedAt: number;
+}
+
+export interface PlayerPhysicsState {
+  id: string;
+  nickname: string;
+  team: TeamId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facingX: number;
+  facingY: number;
+  /** True while holding kick (renders kick halo ring around player) */
+  kickActive: boolean;
+  /** True on the tick the player struck the ball */
+  kickTriggered: boolean;
+  /** Remaining dash charges (0..3) */
+  dashCharges: number;
+  /** Recharge progress towards next charge in [0, 1] */
+  dashRechargeProgress: number;
+  /** True while player is in active dash burst window */
+  isDashing: boolean;
+  /** True on the tick the player triggered a dash */
+  dashTriggered: boolean;
+}
+
+export interface BallState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  lastTouchedBy: string | null;
+  lastTouchedTeam: TeamId | null;
+}
+
+export type GameSoundEventType =
+  | 'kick'
+  | 'dash'
+  | 'bounce_wall'
+  | 'bounce_post'
+  | 'bounce_player'
+  | 'goal'
+  | 'whistle_start'
+  | 'whistle_end'
+  | 'countdown_tick'
+  | 'overtime_start';
+
+export interface GameSoundEvent {
+  type: GameSoundEventType;
+  /** Optional world coordinates for spatial/visual effects */
+  x?: number;
+  y?: number;
+  /** Optional normalized intensity 0..1 */
+  intensity?: number;
+  /** Optional team associated with the event (e.g. goal) */
+  team?: TeamId;
+}
+
+export interface GoalRecord {
+  scoringTeam: TeamId;
+  scorerId: string | null;
+  scorerNickname: string | null;
+  isOwnGoal: boolean;
+  matchTimeSeconds: number;
+  isOvertime: boolean;
+}
+
+export interface MatchSnapshot {
+  tick: number;
+  serverTime: number;
+  phase: MatchPhase;
+  /** Remaining regulation time in seconds */
+  timeRemaining: number;
+  /** Elapsed overtime seconds during Golden Goal */
+  overtimeElapsed: number;
+  /** Remaining kickoff/post-goal countdown seconds */
+  countdownRemaining: number;
+  score: {
+    A: number;
+    B: number;
+  };
+  lastGoal: GoalRecord | null;
+  winner: TeamId | null;
+  ball: BallState;
+  players: PlayerPhysicsState[];
+  events: GameSoundEvent[];
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string | null;
+  senderNickname: string;
+  senderRole: PlayerRole | 'system';
+  text: string;
+  timestamp: number;
+}
+
+/** Public summary for lobby browser and /room/:code preview (NEVER contains password) */
+export interface RoomSummary {
+  code: string;
+  name: string;
+  format: MatchFormat;
+  hasPassword: boolean;
+  status: RoomStatus;
+  /** Active players on Team A + Team B */
+  playerCount: number;
+  /** Format player capacity (2, 4, or 6) */
+  maxPlayers: number;
+  spectatorCount: number;
+  hostNickname: string;
+  settings: MatchSettings;
+  createdAt: number;
+}
+
+/** Full room state sent to joined room members (NEVER contains password) */
+export interface RoomState {
+  code: string;
+  name: string;
+  hasPassword: boolean;
+  status: RoomStatus;
+  hostId: string;
+  settings: MatchSettings;
+  field: FieldConfig;
+  players: PlayerLobbyState[];
+  chatHistory: ChatMessage[];
+  createdAt: number;
+}
+
+export type MatchEndReason =
+  | 'score_limit'
+  | 'time_up'
+  | 'golden_goal'
+  | 'forfeit'
+  | 'host_ended';
+
+export interface MatchEndSummary {
+  winner: TeamId | null;
+  score: {
+    A: number;
+    B: number;
+  };
+  wasOvertime: boolean;
+  durationPlayedSeconds: number;
+  goals: GoalRecord[];
+  reason: MatchEndReason;
+}
+
+export type ErrorCode =
+  | 'INVALID_NICKNAME'
+  | 'INVALID_ROOM_NAME'
+  | 'INVALID_PASSWORD'
+  | 'INVALID_SETTINGS'
+  | 'INVALID_MESSAGE'
+  | 'ROOM_NOT_FOUND'
+  | 'ROOM_FULL'
+  | 'TEAM_FULL'
+  | 'ALREADY_IN_ROOM'
+  | 'NOT_IN_ROOM'
+  | 'NOT_HOST'
+  | 'MATCH_IN_PROGRESS'
+  | 'MATCH_NOT_ACTIVE'
+  | 'TEAMS_NOT_READY'
+  | 'PLAYER_NOT_FOUND'
+  | 'CANNOT_KICK_SELF'
+  | 'RATE_LIMITED'
+  | 'INTERNAL_ERROR';
+
+export interface AckSuccess<T = Record<string, unknown>> {
+  ok: true;
+  data: T;
+}
+
+export interface AckError {
+  ok: false;
+  error: {
+    code: ErrorCode;
+    message: string;
+  };
+}
+
+export type AckResponse<T = Record<string, unknown>> = AckSuccess<T> | AckError;
+export type AckCallback<T = Record<string, unknown>> = (response: AckResponse<T>) => void;

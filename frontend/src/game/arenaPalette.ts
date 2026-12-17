@@ -1,0 +1,48 @@
+export const ARENA_PALETTE = {
+  voidBg: '#0a100f',
+  wallBg: '#12201d',
+  wallBorder: '#243b36',
+  turfA: '#162724',
+  turfB: '#1a2e2a',
+  line: 'rgba(236, 247, 244, 0.34)',
+  lineStrong: 'rgba(236, 247, 244, 0.54)',
+  floodlightCenter: 'rgba(217, 249, 109, 0.06)',
+  floodlightEdge: 'rgba(217, 249, 109, 0)',
+
+  teamA: {
+    fill: '#a78bfa',
+    stroke: '#ddd6fe',
+    deep: '#5b21b6',
+    goalBg: 'rgba(167, 139, 250, 0.12)',
+    goalNet: 'rgba(167, 139, 250, 0.24)',
+    glow: 'rgba(167, 139, 250, 0.28)',
+  },
+  teamB: {
+    fill: '#fb923c',
+    stroke: '#fed7aa',
+    deep: '#9a3412',
+    goalBg: 'rgba(251, 146, 60, 0.12)',
+    goalNet: 'rgba(251, 146, 60, 0.24)',
+    glow: 'rgba(251, 146, 60, 0.28)',
+  },
+
+  localRing: '#d9f96d',
+  kickRingActive: 'rgba(217, 249, 109, 0.85)',
+  kickRingFill: 'rgba(217, 249, 109, 0.08)',
+  kickShockwave: 'rgba(217, 249, 109, 0.70)',
+
+  dashFull: '#d9f96d',
+  dashFullOther: '#f3f7f6',
+  dashRecharging: 'rgba(217, 249, 109, 0.55)',
+  dashEmpty: 'rgba(236, 247, 244, 0.18)',
+  dashTrackStroke: 'rgba(10, 16, 15, 0.75)',
+
+  ballFill: '#f8fafc',
+  ballStroke: '#1e293b',
+  ballHighlight: 'rgba(255, 255, 255, 0.85)',
+  shadow: 'rgba(0, 0, 0, 0.38)',
+  goalpost: '#e2ecea',
+  goalpostStroke: '#0f1716',
+  nameText: '#f3f7f6',
+  nameShadow: 'rgba(10, 16, 15, 0.85)',
+} as const;

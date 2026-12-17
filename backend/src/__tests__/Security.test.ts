@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { RATE_LIMITS, sanitizePlainText, validateNickname, validateRoomName } from '@breakball/shared';
+import { hashRoomPassword, verifyRoomPassword } from '../security/password.js';
+import { ClientRateLimiter } from '../security/rateLimiter.js';
+
+describe('Security utilities (password hashing, XSS sanitization, rate limiting)', () => {
+  it('hashes room passwords with random salts and verifies in constant time', () => {
+    const h1 = hashRoomPassword('TopSecret99');
+    const h2 = hashRoomPassword('TopSecret99');
+
+    expect(h1.salt).not.toBe(h2.salt);
+    expect(h1.derivedKeyHex).not.toBe(h2.derivedKeyHex);
+    expect(verifyRoomPassword('TopSecret99', h1)).toBe(true);
+    expect(verifyRoomPassword('TopSecret99', h2)).toBe(true);
+    expect(verifyRoomPassword('WrongPass', h1)).toBe(false);
+    expect(verifyRoomPassword('', h1)).toBe(false);
+    expect(verifyRoomPassword(undefined, h1)).toBe(false);
+  });
+
+  it('sanitizes XSS payloads and control characters from text inputs', () => {
+    expect(sanitizePlainText('<script>alert(1)</script>Merhaba')).toBe('Merhaba');
+    expect(sanitizePlainText('<b>Selam</b>\u0000\u202E dünya')).toBe('Selam dünya');
+    expect(validateNickname('Çağrı-99').valid).toBe(true);
+    expect(validateNickname('A').valid).toBe(false);
+    expect(validateNickname('ÇokUzunBirKullaniciAdi12345').valid).toBe(false);
+    expect(validateNickname('hack<script>').valid).toBe(false);
+    expect(validateRoomName('<b>Arena</b> 2026').value).toBe('Arena 2026');
+  });
+
+  it('enforces chat spam interval and sliding window limits', () => {
+    const limiter = new ClientRateLimiter();
+    let t = 10_000;
+
+    // First message allowed, immediate duplicate within 600ms blocked
+    expect(limiter.allowChat('s1', t)).toBe(true);
+    expect(limiter.allowChat('s1', t + 100)).toBe(false);
+
+    // Remaining messages up to chatMaxPerWindow (5) spaced >600ms allowed
+    for (let i = 1; i < RATE_LIMITS.chatMaxPerWindow; i++) {
+      t += RATE_LIMITS.chatMinIntervalMs + 50;
+      expect(limiter.allowChat('s1', t)).toBe(true);
+    }
+
+    // 6th message within 10s window blocked
+    t += RATE_LIMITS.chatMinIntervalMs + 50;
+    expect(limiter.allowChat('s1', t)).toBe(false);
+
+    // After window passes, allowed again
+    expect(limiter.allowChat('s1', 10_000 + RATE_LIMITS.chatWindowMs + 100)).toBe(true);
+  });
+
+  it('enforces high-frequency input packet rate limit without dropping normal 60Hz streams', () => {
+    const limiter = new ClientRateLimiter();
+    let t = 1_000;
+
+    // Steady 60Hz stream (every ~16.67ms) for 2 seconds (120 packets) must all pass
+    let allowed60Hz = 0;
+    for (let i = 0; i < 120; i++) {
+      if (limiter.allowInput('s1', t)) allowed60Hz++;
+      t += 16.67;
+    }
+    expect(allowed60Hz).toBe(120);
+
+    // Sudden burst of 200 packets at the exact same millisecond must be throttled
+    let allowedBurst = 0;
+    for (let i = 0; i < 200; i++) {
+      if (limiter.allowInput('s2', 5_000)) allowedBurst++;
+    }
+    expect(allowedBurst).toBe(RATE_LIMITS.inputBurst);
+  });
+
+  it('throttles ping:report updates to at most once per configured interval', () => {
+    const limiter = new ClientRateLimiter();
+    const start = 10_000;
+
+    expect(limiter.allowPingReport('s1', start)).toBe(true);
+    expect(limiter.allowPingReport('s1', start + 1)).toBe(false);
+    expect(limiter.allowPingReport('s1', start + RATE_LIMITS.pingReportMinIntervalMs - 1)).toBe(false);
+    expect(limiter.allowPingReport('s1', start + RATE_LIMITS.pingReportMinIntervalMs)).toBe(true);
+
+    // Other clients are tracked independently
+    expect(limiter.allowPingReport('s2', start + 50)).toBe(true);
+
+    // Cleanup resets client state
+    limiter.removeClient('s1');
+    expect(limiter.allowPingReport('s1', start + RATE_LIMITS.pingReportMinIntervalMs + 10)).toBe(true);
+  });
+});
