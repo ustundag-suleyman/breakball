@@ -1,41 +1,42 @@
 :root {
-  /* === Yüzey & Arka Plan === */
-  --bg-canvas-void: #0a100f;
-  --bg-primary: #0f1716;
-  --bg-surface: #131b1a;
-  --bg-elevated: #192422;
-  --bg-interactive: #202e2c;
-  --bg-interactive-active: #273836;
-  --bg-glass: rgba(19, 27, 26, 0.78);
-  --bg-backdrop: rgba(7, 12, 11, 0.76);
+  /* === Yüzey & Arka Plan (Yeşil Gece Stadyumu) === */
+  --bg-canvas-void: #070d07;
+  --bg-primary: #0c130b;
+  --bg-surface: #121b10;
+  --bg-elevated: #182416;
+  --bg-interactive: #20301d;
+  --bg-interactive-active: #283b24;
+  --bg-glass: rgba(18, 27, 16, 0.80);
+  --bg-backdrop: rgba(6, 11, 5, 0.78);
 
   /* === Kenarlıklar === */
-  --border-subtle: rgba(235, 247, 244, 0.08);
-  --border-default: rgba(235, 247, 244, 0.14);
-  --border-strong: rgba(235, 247, 244, 0.26);
-  --border-accent: rgba(217, 249, 109, 0.55);
+  --border-subtle: rgba(232, 247, 228, 0.08);
+  --border-default: rgba(232, 247, 228, 0.14);
+  --border-strong: rgba(232, 247, 228, 0.26);
+  --border-accent: rgba(89, 179, 0, 0.62);
 
-  /* === Ana Aksiyon (Neon Lime) === */
-  --accent-primary: #d9f96d;
-  --accent-hover: #e4fc8c;
-  --accent-active: #c2e54b;
-  --accent-tint: rgba(217, 249, 109, 0.14);
-  --accent-glow: rgba(217, 249, 109, 0.28);
-  --text-on-accent: #0c1312;
+  /* === Ana Marka & Aksiyon (#59B300) === */
+  --accent-primary: #59B300;
+  --accent-hover: #69cc07;
+  --accent-active: #4b9600;
+  --accent-text: #7ce01b;
+  --accent-tint: rgba(89, 179, 0, 0.16);
+  --accent-glow: rgba(89, 179, 0, 0.32);
+  --text-on-accent: #081105; /* #59B300 üzerinde 7.20:1 AAA — asla beyaz kullanma */
 
-  /* === Takım A (Lila / Mor) === */
+  /* === Dinamik Takım A Varsayılanı (violet / Lila — lobi seçiminde runtime güncellenir) === */
   --team-a: #a78bfa;
   --team-a-bright: #c4b5fd;
   --team-a-deep: #6d28d9;
   --team-a-tint: rgba(167, 139, 250, 0.14);
-  --team-a-border: rgba(167, 139, 250, 0.42);
+  --team-a-border: rgba(167, 139, 250, 0.44);
 
-  /* === Takım B (Mercan / Turuncu) === */
+  /* === Dinamik Takım B Varsayılanı (orange / Mercan — lobi seçiminde runtime güncellenir) === */
   --team-b: #fb923c;
   --team-b-bright: #fdba74;
   --team-b-deep: #c2410c;
   --team-b-tint: rgba(251, 146, 60, 0.14);
-  --team-b-border: rgba(251, 146, 60, 0.42);
+  --team-b-border: rgba(251, 146, 60, 0.44);
 
   /* === İzleyici === */
   --spectator: #94a3b8;
@@ -44,18 +45,18 @@
   --spectator-border: rgba(148, 163, 184, 0.30);
 
   /* === Metin === */
-  --text-primary: #f3f7f6;
-  --text-secondary: #a6b5b2;
-  --text-muted: #748783;
-  --text-disabled: #4c5c59;
+  --text-primary: #f2f7f0;
+  --text-secondary: #a5b6a1;
+  --text-muted: #7d9179;
+  --text-disabled: #4e5e4b;
 
-  /* === Durum Renkleri === */
-  --status-success: #34d399;
-  --status-success-tint: rgba(52, 211, 153, 0.14);
-  --status-success-border: rgba(52, 211, 153, 0.38);
+  /* === Anlamsal Durum Renkleri === */
+  --status-success: #4ade80;
+  --status-success-tint: rgba(74, 222, 128, 0.14);
+  --status-success-border: rgba(74, 222, 128, 0.38);
 
   --status-warning: #fbbf24;
-  --status-warning-tint: rgba(251, 191, 36, 0.15);
+  --status-warning-tint: rgba(251, 191, 36, 0.14);
   --status-warning-border: rgba(251, 191, 36, 0.45);
 
   --status-danger: #f87171;
@@ -66,13 +67,15 @@
   --status-info-tint: rgba(56, 189, 248, 0.14);
   --status-info-border: rgba(56, 189, 248, 0.38);
 
-  /* === Saha Renkleri === */
-  --pitch-turf-a: #162724;
-  --pitch-turf-b: #1a2e2a;
-  --pitch-wall: #243b36;
-  --pitch-line: rgba(236, 247, 244, 0.34);
-  --pitch-line-strong: rgba(236, 247, 244, 0.52);
-  --pitch-post: #e2ecea;
+  /* === Saha Renkleri (#59B300 Uyumlu Gece Çimi) === */
+  --pitch-turf-a: #152814;
+  --pitch-turf-b: #1a3118;
+  --pitch-wall: #101d0f;
+  --pitch-border-wall: #264223;
+  --pitch-line: rgba(238, 249, 235, 0.34);
+  --pitch-line-strong: rgba(238, 249, 235, 0.56);
+  --pitch-floodlight: rgba(89, 179, 0, 0.08);
+  --pitch-post: #e4eee2;
 
   /* === Tipografi === */
   --font-display: 'Space Grotesk', 'Inter', system-ui, -apple-system, sans-serif;
@@ -98,16 +101,18 @@
   --radius-full: 9999px;
 
   /* === Gölge & Bulanıklık === */
-  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.32);
-  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.62);
-  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-accent: 0 0 20px rgba(217, 249, 109, 0.22);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.34);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.54);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.64);
+  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(232, 247, 228, 0.06);
+  --shadow-accent: 0 0 20px rgba(89, 179, 0, 0.28);
   --blur-glass: blur(12px);
 
   /* === Z-Index === */
   --z-canvas: 0;
   --z-hud: 20;
   --z-overlay: 30;
+  --z-popover: 40;
   --z-modal: 50;
   --z-toast: 70;
 

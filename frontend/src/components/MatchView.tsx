@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_TEAM_COLOR_IDS,
+  DEFAULT_TEAM_NAMES,
   VALIDATION,
+  getTeamColorPreset,
   type ChatMessage,
   type FieldConfig,
   type MatchEndSummary,
@@ -13,11 +16,14 @@ import { ArenaCanvas } from './ArenaCanvas.tsx';
 import { Modal } from './Modal.tsx';
 import {
   AlertIcon,
+  ArrowLeftIcon,
+  CheckIcon,
   ExitFullscreenIcon,
   EyeIcon,
   FullscreenIcon,
   MenuIcon,
   RefreshIcon,
+  StarIcon,
   VolumeOffIcon,
   VolumeOnIcon,
 } from './Icons.tsx';
@@ -25,6 +31,7 @@ import {
   formatClock,
   formatElapsedClock,
   formatScoreLimitLabel,
+  getFpsTier,
   getPingTier,
 } from '../utils/format.ts';
 
@@ -47,7 +54,14 @@ export function MatchView({
   chatMessages,
   onLeaveRoom,
 }: MatchViewProps) {
-  const { connectionStatus, pingMs, sendChat, returnToLobby } = useSocket();
+  const {
+    connectionStatus,
+    pingMs,
+    rematchState,
+    sendChat,
+    returnToLobby,
+    voteRematch,
+  } = useSocket();
   const { muted, toggleMute } = useSound();
   const { pushToast, setInMatchPosition } = useToast();
 
@@ -60,6 +74,8 @@ export function MatchView({
   const [chatError, setChatError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [returningToLobby, setReturningToLobby] = useState(false);
+  const [votingRematch, setVotingRematch] = useState(false);
+  const [fps, setFps] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const myPlayer = useMemo(
@@ -68,6 +84,17 @@ export function MatchView({
   );
   const isHost = room.hostId === playerId;
   const isSpectator = myPlayer?.role === 'spectator';
+
+  const teamAName = room.teams?.A?.name ?? DEFAULT_TEAM_NAMES.A;
+  const teamBName = room.teams?.B?.name ?? DEFAULT_TEAM_NAMES.B;
+  const teamAColor = useMemo(
+    () => getTeamColorPreset(room.teams?.A?.colorId ?? DEFAULT_TEAM_COLOR_IDS.A),
+    [room.teams?.A?.colorId]
+  );
+  const teamBColor = useMemo(
+    () => getTeamColorPreset(room.teams?.B?.colorId ?? DEFAULT_TEAM_COLOR_IDS.B),
+    [room.teams?.B?.colorId]
+  );
 
   // Position toasts below scoreboard while in match
   useEffect(() => {
@@ -180,22 +207,65 @@ export function MatchView({
     }
   };
 
-  const recentMessages = useMemo(() => chatMessages.slice(-5), [chatMessages]);
-
-  // Goal counts per player for Post-Match Summary
-  const goalCountsByPlayer = useMemo(() => {
-    const map = new Map<string, number>();
-    if (!endSummary) return map;
-    for (const g of endSummary.goals) {
-      if (g.scorerId && !g.isOwnGoal) {
-        map.set(g.scorerId, (map.get(g.scorerId) ?? 0) + 1);
-      }
+  const handleVoteRematch = async () => {
+    if (votingRematch) return;
+    setVotingRematch(true);
+    const res = await voteRematch();
+    setVotingRematch(false);
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
     }
-    return map;
-  }, [endSummary]);
+  };
+
+  const recentMessages = useMemo(() => chatMessages.slice(-5), [chatMessages]);
 
   const teamARoster = useMemo(() => room.players.filter((p) => p.role === 'A'), [room.players]);
   const teamBRoster = useMemo(() => room.players.filter((p) => p.role === 'B'), [room.players]);
+
+  // Sorted player stats (MVP pinned to top if present, then goals desc, assists desc)
+  const sortedStats = useMemo(() => {
+    if (!endSummary?.playerStats) return [];
+    const mvpId = endSummary.mvpPlayerId;
+    return [...endSummary.playerStats].sort((a, b) => {
+      const aMvp = mvpId !== null && (a.isMvp || a.playerId === mvpId) ? 1 : 0;
+      const bMvp = mvpId !== null && (b.isMvp || b.playerId === mvpId) ? 1 : 0;
+      if (aMvp !== bMvp) return bMvp - aMvp;
+      if (a.goals !== b.goals) return b.goals - a.goals;
+      if (a.assists !== b.assists) return b.assists - a.assists;
+      if (a.team !== b.team) return a.team === 'A' ? -1 : 1;
+      return a.nickname.localeCompare(b.nickname, 'tr');
+    });
+  }, [endSummary]);
+
+  // Derived quick rematch voting state
+  const rematchInfo = useMemo(() => {
+    const activeIds = room.players
+      .filter((p) => p.role === 'A' || p.role === 'B')
+      .map((p) => p.id);
+    const eligibleIds = rematchState?.eligiblePlayerIds ?? activeIds;
+    const votedIds = rematchState?.votedPlayerIds ?? [];
+    const votedCount = votedIds.length;
+    const totalEligible = eligibleIds.length;
+    const hasVoted = votedIds.includes(playerId);
+    const isEligible = !isSpectator && eligibleIds.includes(playerId);
+    const canRematch =
+      rematchState !== null
+        ? rematchState.canRematch
+        : teamARoster.length >= 1 && teamBRoster.length >= 1;
+    const starting = rematchState?.starting ?? false;
+    const progressPct =
+      totalEligible > 0 ? Math.min(100, Math.round((votedCount / totalEligible) * 100)) : 0;
+
+    return {
+      votedCount,
+      totalEligible,
+      hasVoted,
+      isEligible,
+      canRematch,
+      starting,
+      progressPct,
+    };
+  }, [rematchState, room.players, playerId, isSpectator, teamARoster.length, teamBRoster.length]);
 
   const scoreA = hud?.scoreA ?? 0;
   const scoreB = hud?.scoreB ?? 0;
@@ -203,16 +273,28 @@ export function MatchView({
   const isOvertime = phase === 'overtime';
   const isWarningClock = !isOvertime && (hud?.timeRemainingSec ?? 180) <= 10;
 
+  const fpsTier = fps !== null ? getFpsTier(fps) : 'good';
   const pingTier = pingMs !== null ? getPingTier(pingMs) : 'good';
   const inputSuspended = chatOpen || menuOpen || endSummary !== null;
+
+  const winnerHeading = endSummary
+    ? endSummary.winner === 'A'
+      ? `${teamAName.toLocaleUpperCase('tr-TR')} KAZANDI`
+      : endSummary.winner === 'B'
+        ? `${teamBName.toLocaleUpperCase('tr-TR')} KAZANDI`
+        : 'MAÇ BERABERE BİTTİ'
+    : '';
 
   return (
     <div ref={containerRef} className="match-screen">
       <ArenaCanvas
         field={field}
         playerId={playerId}
+        teamAColor={teamAColor}
+        teamBColor={teamBColor}
         canControl={!isSpectator}
         inputSuspended={inputSuspended}
+        onFpsSample={setFps}
       />
 
       {/* Top-Center Floating Glass Scoreboard */}
@@ -220,7 +302,9 @@ export function MatchView({
         <div className="scoreboard-capsule">
           <div className="score-side">
             <span className="score-bar score-bar-a" aria-hidden="true" />
-            <span className="score-team-label">TAKIM A</span>
+            <span className="score-team-label" title={teamAName}>
+              {teamAName}
+            </span>
             <span className="score-value tabular-nums">{scoreA}</span>
           </div>
 
@@ -239,7 +323,9 @@ export function MatchView({
 
           <div className="score-side">
             <span className="score-value tabular-nums">{scoreB}</span>
-            <span className="score-team-label">TAKIM B</span>
+            <span className="score-team-label" title={teamBName}>
+              {teamBName}
+            </span>
             <span className="score-bar score-bar-b" aria-hidden="true" />
           </div>
         </div>
@@ -251,14 +337,24 @@ export function MatchView({
         )}
       </div>
 
-      {/* Top-Right Utility Controls */}
+      {/* Top-Right Utility Controls (Combined FPS + Ping Capsule & Action Buttons) */}
       <div className="match-utility-hud">
-        <div
-          className={`ping-pill ping-${pingTier} tabular-nums`}
-          title="Anlık gecikme (ping)"
-        >
-          <span className="status-dot" />
-          <span>{pingMs !== null ? `${pingMs} ms` : '— ms'}</span>
+        <div className="perf-capsule tabular-nums" aria-label="Performans göstergesi">
+          <span
+            className={`perf-metric perf-metric-fps ping-${fpsTier}`}
+            title="Anlık kare hızı (FPS)"
+          >
+            <span className="status-dot" />
+            <span>{fps !== null ? `${fps} FPS` : '— FPS'}</span>
+          </span>
+          <span className="perf-divider" aria-hidden="true" />
+          <span
+            className={`perf-metric perf-metric-ping ping-${pingTier}`}
+            title="Anlık gecikme (ping)"
+          >
+            <span className="status-dot" />
+            <span>{pingMs !== null ? `${pingMs} ms` : '— ms'}</span>
+          </span>
         </div>
 
         <button
@@ -308,11 +404,12 @@ export function MatchView({
               {hud.lastGoal.isOwnGoal ? 'KENDİ KALESİNE!' : 'GOL!'}
             </h2>
             <div className="goal-sub">
-              {hud.lastGoal.scorerNickname
-                ? `${hud.lastGoal.scorerNickname} · `
-                : ''}
-              {hud.lastGoal.scoringTeam === 'A' ? 'Takım A' : 'Takım B'}
+              {hud.lastGoal.scorerNickname ? `${hud.lastGoal.scorerNickname} · ` : ''}
+              {hud.lastGoal.scoringTeam === 'A' ? teamAName : teamBName}
             </div>
+            {!hud.lastGoal.isOwnGoal && hud.lastGoal.assisterNickname && (
+              <div className="goal-assist-line">Asist: {hud.lastGoal.assisterNickname}</div>
+            )}
             <div className="goal-score-line tabular-nums">
               {scoreA} — {scoreB}
             </div>
@@ -467,7 +564,7 @@ export function MatchView({
         </div>
       </Modal>
 
-      {/* Post-Match Summary Modal */}
+      {/* Post-Match Summary Modal (Gol / Asist / MVP & Quick Rematch) */}
       <Modal
         open={endSummary !== null}
         size="lg"
@@ -483,39 +580,30 @@ export function MatchView({
           )
         }
         footer={
-          <div
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <button type="button" className="btn btn-secondary" onClick={onLeaveRoom}>
-              Odadan Çık
-            </button>
-
+          <div className="summary-footer-actions">
             {isHost ? (
               <button
                 type="button"
-                className="btn btn-primary btn-lg"
-                disabled={returningToLobby}
+                className="btn btn-secondary"
+                disabled={returningToLobby || rematchInfo.starting}
                 onClick={() => void handleReturnToLobby()}
               >
                 {returningToLobby ? (
                   <span className="spinner" aria-hidden="true" />
                 ) : (
-                  <RefreshIcon size={16} />
+                  <ArrowLeftIcon size={15} />
                 )}
-                Tekrar Oyna
+                Lobiye Dön
               </button>
             ) : (
               <span className="field-hint">
-                Host&apos;un yeni maçı başlatması bekleniyor...
+                Host isterse lobiye döndürebilir
               </span>
             )}
+
+            <button type="button" className="btn btn-ghost-danger" onClick={onLeaveRoom}>
+              Odadan Çık
+            </button>
           </div>
         }
       >
@@ -532,17 +620,25 @@ export function MatchView({
               <h2
                 className={`summary-winner${endSummary.winner ? ` team-${endSummary.winner}` : ''}`}
               >
-                {endSummary.winner === 'A'
-                  ? 'TAKIM A KAZANDI'
-                  : endSummary.winner === 'B'
-                    ? 'TAKIM B KAZANDI'
-                    : 'MAÇ BERABERE BİTTİ'}
+                {winnerHeading}
               </h2>
 
-              <div className="summary-score-row tabular-nums">
-                <span className="summary-score-a">{endSummary.score.A}</span>
-                <span className="summary-score-dash">—</span>
-                <span className="summary-score-b">{endSummary.score.B}</span>
+              <div className="summary-score-row">
+                <span className="summary-team-chip" title={teamAName}>
+                  <span className="team-dot team-dot-a" aria-hidden="true" />
+                  <span className="summary-team-chip-name">{teamAName}</span>
+                </span>
+
+                <div className="summary-score-digits tabular-nums">
+                  <span className="summary-score-a">{endSummary.score.A}</span>
+                  <span className="summary-score-dash">—</span>
+                  <span className="summary-score-b">{endSummary.score.B}</span>
+                </div>
+
+                <span className="summary-team-chip" title={teamBName}>
+                  <span className="summary-team-chip-name">{teamBName}</span>
+                  <span className="team-dot team-dot-b" aria-hidden="true" />
+                </span>
               </div>
 
               <div className="field-hint tabular-nums">
@@ -550,47 +646,159 @@ export function MatchView({
               </div>
             </div>
 
-            <div className="summary-rosters">
-              <div className="summary-team-box team-A">
-                <div className="summary-team-head" style={{ color: 'var(--team-a-bright)' }}>
-                  Takım A (Lila)
-                </div>
-                {teamARoster.length === 0 ? (
-                  <div className="field-hint">Oyuncu yok</div>
-                ) : (
-                  teamARoster.map((p) => {
-                    const goals = goalCountsByPlayer.get(p.id) ?? 0;
-                    return (
-                      <div key={p.id} className="summary-player-row">
-                        <span>{p.nickname}</span>
-                        {goals > 0 && (
-                          <span className="badge badge-muted tabular-nums">⚽ {goals}</span>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
+            {/* Player Match Statistics: Goals / Assists / MVP */}
+            <div className="stats-section">
+              <div className="section-eyebrow">Maç İstatistikleri</div>
+              <div className="stats-table-wrap">
+                <table className="stats-table">
+                  <thead>
+                    <tr>
+                      <th>Oyuncu</th>
+                      <th className="col-team">Takım</th>
+                      <th className="col-num">Gol</th>
+                      <th className="col-num">Asist</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedStats.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                          Oyuncu istatistiği bulunamadı.
+                        </td>
+                      </tr>
+                    ) : (
+                      sortedStats.map((stat) => {
+                        const isMvpRow =
+                          endSummary.mvpPlayerId !== null &&
+                          (stat.isMvp || stat.playerId === endSummary.mvpPlayerId);
+                        const statTeamName = stat.team === 'A' ? teamAName : teamBName;
+                        const isSelf = stat.playerId === playerId;
+                        return (
+                          <tr key={stat.playerId} className={isMvpRow ? 'is-mvp' : undefined}>
+                            <td>
+                              <div className="stats-player-cell">
+                                <span
+                                  className={`team-dot ${
+                                    stat.team === 'A' ? 'team-dot-a' : 'team-dot-b'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span className="stats-player-name" title={stat.nickname}>
+                                  {stat.nickname}
+                                </span>
+                                {isSelf && <span className="player-self-tag">(Sen)</span>}
+                                {isMvpRow && (
+                                  <span className="mvp-badge" title="Maçın En Değerli Oyuncusu">
+                                    <StarIcon size={10} />
+                                    MVP
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="col-team">
+                              <div className="stats-team-cell" title={statTeamName}>
+                                {statTeamName}
+                              </div>
+                            </td>
+                            <td className="col-num">
+                              <span
+                                className={`stats-num tabular-nums${
+                                  stat.goals === 0 ? ' is-zero' : ''
+                                }`}
+                              >
+                                {stat.goals}
+                              </span>
+                            </td>
+                            <td className="col-num">
+                              <span
+                                className={`stats-num tabular-nums${
+                                  stat.assists === 0 ? ' is-zero' : ''
+                                }`}
+                              >
+                                {stat.assists}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
+            </div>
 
-              <div className="summary-team-box team-B">
-                <div className="summary-team-head" style={{ color: 'var(--team-b-bright)' }}>
-                  Takım B (Mercan)
+            {/* One-Click Quick Rematch Voting */}
+            <div className="rematch-box">
+              {rematchInfo.isEligible ? (
+                <button
+                  type="button"
+                  className={`btn btn-lg btn-full tabular-nums ${
+                    rematchInfo.starting || rematchInfo.hasVoted
+                      ? 'btn-primary-voted'
+                      : 'btn-primary'
+                  }`}
+                  disabled={
+                    rematchInfo.starting ||
+                    rematchInfo.hasVoted ||
+                    !rematchInfo.canRematch ||
+                    votingRematch
+                  }
+                  onClick={() => void handleVoteRematch()}
+                >
+                  {rematchInfo.starting ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      Rövanş başlıyor...
+                    </>
+                  ) : votingRematch ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      Onaylanıyor...
+                    </>
+                  ) : rematchInfo.hasVoted ? (
+                    <>
+                      <CheckIcon size={16} />
+                      Rövanş İstendi ({rematchInfo.votedCount}/{rematchInfo.totalEligible})
+                    </>
+                  ) : (
+                    <>
+                      <RefreshIcon size={16} />
+                      Hızlı Rövanş ({rematchInfo.votedCount}/{rematchInfo.totalEligible})
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div className="rematch-spectator-pill tabular-nums">
+                  {rematchInfo.starting ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      <span>Rövanş başlıyor...</span>
+                    </>
+                  ) : (
+                    <span>
+                      Hızlı Rövanş Oylaması: {rematchInfo.votedCount}/{rematchInfo.totalEligible}
+                    </span>
+                  )}
                 </div>
-                {teamBRoster.length === 0 ? (
-                  <div className="field-hint">Oyuncu yok</div>
-                ) : (
-                  teamBRoster.map((p) => {
-                    const goals = goalCountsByPlayer.get(p.id) ?? 0;
-                    return (
-                      <div key={p.id} className="summary-player-row">
-                        <span>{p.nickname}</span>
-                        {goals > 0 && (
-                          <span className="badge badge-muted tabular-nums">⚽ {goals}</span>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
+              )}
+
+              {rematchInfo.canRematch && rematchInfo.totalEligible > 0 && (
+                <div className="rematch-progress-track" aria-hidden="true">
+                  <div
+                    className="rematch-progress-fill"
+                    style={{ width: `${rematchInfo.starting ? 100 : rematchInfo.progressPct}%` }}
+                  />
+                </div>
+              )}
+
+              <div className="rematch-hint">
+                {rematchInfo.starting
+                  ? 'Aynı takımlar ve ayarlarla yeni maç anında başlıyor...'
+                  : !rematchInfo.canRematch
+                    ? 'Rövanş için her iki takımda en az 1 oyuncu gerekli'
+                    : rematchInfo.hasVoted
+                      ? 'Diğer oyuncuların onayı bekleniyor...'
+                      : 'Tüm aktif oyuncular onayladığında maç anında yeniden başlar'}
               </div>
             </div>
           </>

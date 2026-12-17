@@ -55,6 +55,9 @@ export class SoundEngine {
       case 'bounce_post':
         this.playPost(ctx, now);
         break;
+      case 'bounce_net':
+        this.playNetBounce(ctx, now, clampedIntensity);
+        break;
       case 'dash':
         this.playDash(ctx, now);
         break;
@@ -184,24 +187,84 @@ export class SoundEngine {
     });
   }
 
-  private playDash(ctx: AudioContext, now: number): void {
-    // High-pass filtered noise sweep 800Hz -> 2400Hz
+  private playNetBounce(ctx: AudioContext, now: number, intensity: number): void {
+    // Soft fabric/rope rustle (band-pass filtered noise 520Hz -> 260Hz, Q=1.6)
     const noise = ctx.createBufferSource();
     noise.buffer = this.getNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.setValueAtTime(800, now);
-    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.13);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.13);
+    filter.Q.setValueAtTime(1.6, now);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.135);
+    const nGain = ctx.createGain();
+    const peakNoise = 0.10 + intensity * 0.10;
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(peakNoise, now + 0.01);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.135);
 
     noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.14);
+    noise.stop(now + 0.145);
+
+    // Subtle muffled low sine body (110Hz -> 65Hz)
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(65, now + 0.12);
+
+    const peakBody = 0.04 + intensity * 0.05;
+    oGain.gain.setValueAtTime(0.001, now);
+    oGain.gain.linearRampToValueAtTime(peakBody, now + 0.01);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.125);
+
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.135);
+  }
+
+  private playDash(ctx: AudioContext, now: number): void {
+    // v0.2 Soft whistle + light narrow air layer (replaces harsh high-pass white noise)
+    // 1. Clean sine curved frequency sweep: 480Hz -> 860Hz (45ms) -> 620Hz (115ms)
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(860, now + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.16);
+
+    oGain.gain.setValueAtTime(0.001, now);
+    oGain.gain.linearRampToValueAtTime(0.09, now + 0.018);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    // 2. Light air layer: narrow band-pass noise 1200Hz -> 1900Hz, Q=3.0
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1200, now);
+    filter.frequency.exponentialRampToValueAtTime(1900, now + 0.145);
+    filter.Q.setValueAtTime(3.0, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.05, now + 0.018);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.155);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.165);
   }
 
   private playWhistleBurst(ctx: AudioContext, start: number, duration: number, volume = 0.16): void {

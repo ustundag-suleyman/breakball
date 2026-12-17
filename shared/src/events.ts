@@ -10,9 +10,13 @@ import type {
   MatchSnapshot,
   PlayerInput,
   PlayerRole,
+  RematchVoteState,
   RoomState,
   RoomSummary,
+  RoomTeams,
   ScoreLimitOption,
+  TeamColorId,
+  TeamId,
 } from './types.js';
 
 export interface CreateRoomPayload {
@@ -35,6 +39,12 @@ export interface UpdateSettingsPayload {
   format?: MatchFormat;
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
+}
+
+export interface UpdateTeamPayload {
+  team: TeamId;
+  name?: string;
+  colorId?: TeamColorId;
 }
 
 export interface ClientToServerEvents {
@@ -80,6 +90,12 @@ export interface ClientToServerEvents {
     ack?: AckCallback<{ ok: true }>
   ) => void;
 
+  /** Update team name and/or color preset (host edits both teams; player edits own team while waiting) */
+  'room:update_team': (
+    payload: UpdateTeamPayload,
+    ack?: AckCallback<{ teams: RoomTeams }>
+  ) => void;
+
   /** Host-only: assign another player to Team A, Team B, or spectator (while waiting) */
   'room:assign_role': (
     payload: { targetPlayerId: string; role: PlayerRole },
@@ -97,6 +113,9 @@ export interface ClientToServerEvents {
 
   /** Host-only: return room from finished/active match back to waiting lobby */
   'match:return_to_lobby': (ack?: AckCallback<{ ok: true }>) => void;
+
+  /** Active team players vote for an instant rematch after match ends */
+  'match:vote_rematch': (ack?: AckCallback<{ rematch: RematchVoteState }>) => void;
 
   /** High-frequency client input packet (60Hz) */
   'match:input': (input: PlayerInput) => void;
@@ -142,6 +161,9 @@ export interface ServerToClientEvents {
 
   /** Broadcast to room members when a match finishes */
   'match:ended': (summary: MatchEndSummary) => void;
+
+  /** Broadcast to room members when post-match rematch vote state changes */
+  'match:rematch_updated': (state: RematchVoteState) => void;
 
   /** Broadcast to room members on new player or system chat message */
   'chat:message': (message: ChatMessage) => void;

@@ -1,9 +1,12 @@
 import {
+  DEFAULT_TEAM_COLOR_IDS,
   PHYSICS,
   SNAPSHOT_RATE,
+  getTeamColorPreset,
   type FieldConfig,
   type MatchSnapshot,
   type PlayerPhysicsState,
+  type TeamColorPreset,
   type TeamId,
 } from '@breakball/shared';
 import { ARENA_PALETTE } from './arenaPalette.ts';
@@ -69,6 +72,25 @@ interface RenderBall {
   vy: number;
 }
 
+interface NetNode {
+  disp: number;
+  vel: number;
+}
+
+interface ElasticGoalNet {
+  side: 'left' | 'right';
+  nodes: NetNode[];
+  flashAlpha: number;
+  sleeping: boolean;
+  lastImpulseAt: number;
+}
+
+interface CachedSprite {
+  canvas: HTMLCanvasElement;
+  logicalSize: number;
+  halfSize: number;
+}
+
 const PAD_TOP = 84;
 const PAD_BOTTOM = 28;
 const PAD_X = 36;
@@ -79,8 +101,35 @@ const MIN_SNAPSHOT_INTERVAL_MS = 16;
 const MAX_SNAPSHOT_INTERVAL_MS = 100;
 const MAX_EXTRAPOLATION_MS = 20;
 
+const NET_NODE_COUNT = 9;
+const NET_SPRING_K = 180;
+const NET_DAMPING = 11;
+const NET_COUPLING = 65;
+const NET_MIN_DISP = -4;
+const NET_MAX_DISP = 13;
+const NET_FLASH_MAX = 0.28;
+const NET_FLASH_DURATION_SEC = 0.42;
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function createElasticNet(side: 'left' | 'right'): ElasticGoalNet {
+  const nodes: NetNode[] = [];
+  for (let i = 0; i < NET_NODE_COUNT; i++) {
+    nodes.push({ disp: 0, vel: 0 });
+  }
+  return {
+    side,
+    nodes,
+    flashAlpha: 0,
+    sleeping: true,
+    lastImpulseAt: 0,
+  };
 }
 
 function drawRoundedRectPath(
@@ -105,68 +154,71 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
-function drawGoalPocketPath(
-  ctx: CanvasRenderingContext2D,
-  side: 'left' | 'right',
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  const radius = Math.min(r, w, h / 2);
-  ctx.beginPath();
-  if (side === 'left') {
-    ctx.moveTo(x + w, y);
-    ctx.lineTo(x + radius, y);
-    ctx.quadraticCurveTo(x, y, x, y + radius);
-    ctx.lineTo(x, y + h - radius);
-    ctx.quadraticCurveTo(x, y + h, x + radius, y + h);
-    ctx.lineTo(x + w, y + h);
-  } else {
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + w - radius, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-    ctx.lineTo(x + w, y + h - radius);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-    ctx.lineTo(x, y + h);
-  }
-  ctx.closePath();
-}
-
 /**
- * High-performance 60 FPS HTML5 2D Arena Renderer with static offscreen pitch caching,
- * snapshot interpolation, and visual effects per design/HANDOFF_FRONTEND.md.
+ * High-performance 60+ FPS HTML5 2D Arena Renderer (v0.2):
+ * - Zero shadowBlur in hot render loop
+ * - Pre-rendered player disc & ball sprites (zero per-frame gradient allocations)
+ * - Cached offscreen static pitch (Z0-Z4)
+ * - Dynamic 1D spring-mass elastic goal nets (Z5)
+ * - Tight 2-layer semi-transparent kick ring (Z8) & compact shockwave (Z6)
+ * - Reusable buffers for interpolation & effect compaction
  */
 export class ArenaRenderer {
   private field: FieldConfig;
   private localPlayerId: string | null;
   private reducedMotion: boolean;
+  private teamAColor: TeamColorPreset;
+  private teamBColor: TeamColorPreset;
 
   private metrics: LayoutMetrics | null = null;
   private pitchCacheCanvas: HTMLCanvasElement | null = null;
   private pitchCacheKey = '';
 
+  private spriteCacheKey = '';
+  private playerSpriteA: CachedSprite | null = null;
+  private playerSpriteB: CachedSprite | null = null;
+  private ballSprite: CachedSprite | null = null;
+  private cachedNameFont = '600 11px Inter, system-ui, sans-serif';
+
   private prevSnapshot: MatchSnapshot | null = null;
   private currSnapshot: MatchSnapshot | null = null;
   private currSnapshotTime = 0;
+  private lastRenderTime = 0;
   private smoothedSnapshotIntervalMs = Math.max(
     MIN_SNAPSHOT_INTERVAL_MS,
     Math.min(MAX_SNAPSHOT_INTERVAL_MS, EXPECTED_SNAPSHOT_INTERVAL_MS)
   );
 
-  private dashGhosts: DashGhost[] = [];
-  private kickShockwaves: KickShockwave[] = [];
-  private postFlashes: PostFlash[] = [];
-  private ballTrail: BallTrailPoint[] = [];
+  private leftNet: ElasticGoalNet = createElasticNet('left');
+  private rightNet: ElasticGoalNet = createElasticNet('right');
+  private readonly netAccScratch = new Float64Array(NET_NODE_COUNT);
+
+  private readonly dashGhosts: DashGhost[] = [];
+  private readonly kickShockwaves: KickShockwave[] = [];
+  private readonly postFlashes: PostFlash[] = [];
+  private readonly ballTrail: BallTrailPoint[] = [];
   private goalFlash: GoalFlash | null = null;
-  private lastDashGhostTime = new Map<string, number>();
+  private readonly lastDashGhostTime = new Map<string, number>();
   private lastBallTrailTime = 0;
 
-  constructor(field: FieldConfig, localPlayerId: string | null, reducedMotion = false) {
+  // Reusable hot-loop buffers to eliminate per-frame GC allocations
+  private readonly prevPlayerMap = new Map<string, PlayerPhysicsState>();
+  private readonly renderPlayers: RenderPlayer[] = [];
+  private readonly renderBall: RenderBall = { x: 0, y: 0, vx: 0, vy: 0 };
+  private readonly clampOut = { x: 0, y: 0 };
+
+  constructor(
+    field: FieldConfig,
+    localPlayerId: string | null,
+    reducedMotion = false,
+    teamAColor?: TeamColorPreset,
+    teamBColor?: TeamColorPreset
+  ) {
     this.field = field;
     this.localPlayerId = localPlayerId;
     this.reducedMotion = reducedMotion;
+    this.teamAColor = teamAColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.A);
+    this.teamBColor = teamBColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.B);
   }
 
   public setField(field: FieldConfig): void {
@@ -177,6 +229,16 @@ export class ArenaRenderer {
     ) {
       this.field = field;
       this.pitchCacheKey = '';
+      this.resetNets();
+    }
+  }
+
+  public setTeamColors(teamA: TeamColorPreset, teamB: TeamColorPreset): void {
+    if (this.teamAColor.id !== teamA.id || this.teamBColor.id !== teamB.id) {
+      this.teamAColor = teamA;
+      this.teamBColor = teamB;
+      this.pitchCacheKey = '';
+      this.spriteCacheKey = '';
     }
   }
 
@@ -186,6 +248,25 @@ export class ArenaRenderer {
 
   public setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
+    if (reduced) {
+      this.clearNetDisplacements(this.leftNet);
+      this.clearNetDisplacements(this.rightNet);
+    }
+  }
+
+  private clearNetDisplacements(net: ElasticGoalNet): void {
+    for (let i = 0; i < NET_NODE_COUNT; i++) {
+      net.nodes[i].disp = 0;
+      net.nodes[i].vel = 0;
+    }
+    net.sleeping = true;
+  }
+
+  private resetNets(): void {
+    this.clearNetDisplacements(this.leftNet);
+    this.clearNetDisplacements(this.rightNet);
+    this.leftNet.flashAlpha = 0;
+    this.rightNet.flashAlpha = 0;
   }
 
   public pushSnapshot(snapshot: MatchSnapshot, nowMs = performance.now()): void {
@@ -197,23 +278,18 @@ export class ArenaRenderer {
       const ballJump = Math.hypot(snapshot.ball.x - prev.ball.x, snapshot.ball.y - prev.ball.y);
       if (ballJump > TELEPORT_THRESHOLD || (snapshot.phase !== prev.phase && snapshot.phase === 'countdown')) {
         isReset = true;
-        this.ballTrail = [];
-        this.dashGhosts = [];
+        this.ballTrail.length = 0;
+        this.dashGhosts.length = 0;
         this.prevSnapshot = snapshot;
       } else {
         this.prevSnapshot = prev;
         const measuredDelta = nowMs - this.currSnapshotTime;
         if (measuredDelta > 0) {
-          const clampedDelta = Math.max(
+          const clampedDelta = clamp(measuredDelta, MIN_SNAPSHOT_INTERVAL_MS, MAX_SNAPSHOT_INTERVAL_MS);
+          this.smoothedSnapshotIntervalMs = clamp(
+            this.smoothedSnapshotIntervalMs * 0.8 + clampedDelta * 0.2,
             MIN_SNAPSHOT_INTERVAL_MS,
-            Math.min(MAX_SNAPSHOT_INTERVAL_MS, measuredDelta)
-          );
-          this.smoothedSnapshotIntervalMs = Math.max(
-            MIN_SNAPSHOT_INTERVAL_MS,
-            Math.min(
-              MAX_SNAPSHOT_INTERVAL_MS,
-              this.smoothedSnapshotIntervalMs * 0.8 + clampedDelta * 0.2
-            )
+            MAX_SNAPSHOT_INTERVAL_MS
           );
         }
       }
@@ -223,9 +299,10 @@ export class ArenaRenderer {
     }
 
     if (isReset) {
-      this.smoothedSnapshotIntervalMs = Math.max(
+      this.smoothedSnapshotIntervalMs = clamp(
+        EXPECTED_SNAPSHOT_INTERVAL_MS,
         MIN_SNAPSHOT_INTERVAL_MS,
-        Math.min(MAX_SNAPSHOT_INTERVAL_MS, EXPECTED_SNAPSHOT_INTERVAL_MS)
+        MAX_SNAPSHOT_INTERVAL_MS
       );
     }
 
@@ -233,7 +310,8 @@ export class ArenaRenderer {
     this.currSnapshotTime = nowMs;
 
     // Spawn transient visual effects from snapshot state & sound events
-    for (const p of snapshot.players) {
+    for (let i = 0; i < snapshot.players.length; i++) {
+      const p = snapshot.players[i];
       if (p.kickTriggered) {
         this.kickShockwaves.push({ x: p.x, y: p.y, createdAt: nowMs });
       }
@@ -249,13 +327,121 @@ export class ArenaRenderer {
       }
     }
 
+    let triggeredLeftNet = false;
+    let triggeredRightNet = false;
+
     if (snapshot.events && snapshot.events.length > 0) {
-      for (const evt of snapshot.events) {
+      for (let i = 0; i < snapshot.events.length; i++) {
+        const evt = snapshot.events[i];
         if (evt.type === 'bounce_post' && evt.x !== undefined && evt.y !== undefined) {
           this.postFlashes.push({ x: evt.x, y: evt.y, createdAt: nowMs });
+        } else if (evt.type === 'bounce_net') {
+          const refX = evt.x ?? snapshot.ball.x;
+          const side: 'left' | 'right' = refX < this.field.width * 0.5 ? 'left' : 'right';
+          this.triggerNetImpulse(side, evt.y ?? snapshot.ball.y, evt.intensity ?? 0.65, nowMs);
+          if (side === 'left') triggeredLeftNet = true;
+          else triggeredRightNet = true;
         } else if (evt.type === 'goal' && evt.team) {
           this.goalFlash = { team: evt.team, createdAt: nowMs };
+          // Team A scores into the RIGHT goal; Team B scores into the LEFT goal
+          const side: 'left' | 'right' =
+            evt.x !== undefined
+              ? evt.x < this.field.width * 0.5
+                ? 'left'
+                : 'right'
+              : evt.team === 'A'
+                ? 'right'
+                : 'left';
+          this.triggerNetImpulse(side, evt.y ?? snapshot.ball.y, 1.0, nowMs);
+          if (side === 'left') triggeredLeftNet = true;
+          else triggeredRightNet = true;
         }
+      }
+    }
+
+    // Fallback proximity impulse if ball touches back/side net inside goal pocket without explicit event
+    const bx = snapshot.ball.x;
+    const by = snapshot.ball.y;
+    const goalTop = (this.field.height - this.field.goalWidth) * 0.5;
+    const goalBottom = goalTop + this.field.goalWidth;
+    if (by >= goalTop && by <= goalBottom) {
+      const speed = Math.hypot(snapshot.ball.vx, snapshot.ball.vy);
+      if (speed > 45) {
+        const netMargin = PHYSICS.ballRadius + 6;
+        if (!triggeredLeftNet && bx < -this.field.goalDepth + netMargin) {
+          if (nowMs - this.leftNet.lastImpulseAt > 90) {
+            this.triggerNetImpulse('left', by, clamp(speed / 500, 0.25, 0.9), nowMs);
+          }
+        } else if (!triggeredRightNet && bx > this.field.width + this.field.goalDepth - netMargin) {
+          if (nowMs - this.rightNet.lastImpulseAt > 90) {
+            this.triggerNetImpulse('right', by, clamp(speed / 500, 0.25, 0.9), nowMs);
+          }
+        }
+      }
+    }
+  }
+
+  private triggerNetImpulse(
+    side: 'left' | 'right',
+    worldY: number,
+    intensity: number,
+    nowMs: number
+  ): void {
+    const net = side === 'left' ? this.leftNet : this.rightNet;
+    const clampedIntensity = clamp(Number.isFinite(intensity) ? intensity : 0.65, 0.15, 1);
+    net.lastImpulseAt = nowMs;
+    net.flashAlpha = Math.min(NET_FLASH_MAX, Math.max(net.flashAlpha, 0.14 + 0.14 * clampedIntensity));
+
+    if (this.reducedMotion) {
+      return;
+    }
+
+    const goalTop = (this.field.height - this.field.goalWidth) * 0.5;
+    const relY = clamp((worldY - goalTop) / Math.max(1, this.field.goalWidth), 0, 1);
+    const baseImpulse = 140 + 200 * clampedIntensity;
+
+    for (let i = 1; i < NET_NODE_COUNT - 1; i++) {
+      const normI = i / (NET_NODE_COUNT - 1);
+      const diff = (normI - relY) / 0.28;
+      const gauss = Math.exp(-(diff * diff));
+      net.nodes[i].vel += baseImpulse * gauss;
+    }
+    net.sleeping = false;
+  }
+
+  private stepNet(net: ElasticGoalNet, dt: number): void {
+    if (net.flashAlpha > 0) {
+      net.flashAlpha = Math.max(0, net.flashAlpha - (NET_FLASH_MAX / NET_FLASH_DURATION_SEC) * dt);
+    }
+    if (this.reducedMotion || net.sleeping || dt <= 0) {
+      return;
+    }
+
+    const subSteps = dt > 0.018 ? 2 : 1;
+    const subDt = dt / subSteps;
+    const nodes = net.nodes;
+    const acc = this.netAccScratch;
+
+    for (let step = 0; step < subSteps; step++) {
+      for (let i = 1; i < NET_NODE_COUNT - 1; i++) {
+        const curr = nodes[i];
+        acc[i] =
+          -NET_SPRING_K * curr.disp -
+          NET_DAMPING * curr.vel +
+          NET_COUPLING * (nodes[i - 1].disp + nodes[i + 1].disp - 2 * curr.disp);
+      }
+
+      let totalEnergy = 0;
+      for (let i = 1; i < NET_NODE_COUNT - 1; i++) {
+        const curr = nodes[i];
+        curr.vel += acc[i] * subDt;
+        curr.disp = clamp(curr.disp + curr.vel * subDt, NET_MIN_DISP, NET_MAX_DISP);
+        totalEnergy += curr.disp * curr.disp + (curr.vel * curr.vel) / NET_SPRING_K;
+      }
+
+      if (totalEnergy < 0.01) {
+        this.clearNetDisplacements(net);
+        break;
       }
     }
   }
@@ -288,17 +474,31 @@ export class ArenaRenderer {
       wallMargin: WALL_MARGIN,
     };
 
+    const fontPx = Math.max(10, Math.round(11 * Math.min(1.2, Math.max(0.9, scale))));
+    this.cachedNameFont = `600 ${fontPx}px Inter, system-ui, sans-serif`;
+
     this.rebuildStaticCacheIfNeeded();
+    this.rebuildSpritesIfNeeded();
   }
 
   public render(ctx: CanvasRenderingContext2D, nowMs = performance.now()): void {
     if (!this.metrics) return;
     this.rebuildStaticCacheIfNeeded();
+    this.rebuildSpritesIfNeeded();
+
+    const dt =
+      this.lastRenderTime > 0
+        ? Math.min(0.033, Math.max(0, (nowMs - this.lastRenderTime) / 1000))
+        : 0.016;
+    this.lastRenderTime = nowMs;
+
+    this.stepNet(this.leftNet, dt);
+    this.stepNet(this.rightNet, dt);
 
     const m = this.metrics;
     ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
 
-    // Z0 - Z5: Blit cached static stadium & pitch
+    // Z0 - Z4: Blit cached static stadium & pitch
     if (this.pitchCacheCanvas) {
       ctx.drawImage(this.pitchCacheCanvas, 0, 0, m.viewportW, m.viewportH);
     } else {
@@ -306,27 +506,22 @@ export class ArenaRenderer {
       ctx.fillRect(0, 0, m.viewportW, m.viewportH);
     }
 
-    // Optional goal edge floodlight flash
+    // Z5: Dynamic Elastic Goal Nets (Left = Team A color, Right = Team B color)
+    this.drawElasticGoalNet(ctx, m, this.leftNet, this.teamAColor);
+    this.drawElasticGoalNet(ctx, m, this.rightNet, this.teamBColor);
+
+    // Optional lightweight goal floodlight tint (zero per-frame gradient allocation)
     if (this.goalFlash && !this.reducedMotion) {
       const age = nowMs - this.goalFlash.createdAt;
       if (age < 700) {
-        const alpha = (1 - age / 700) * 0.28;
-        const glowColor =
-          this.goalFlash.team === 'A'
-            ? `rgba(167, 139, 250, ${alpha.toFixed(3)})`
-            : `rgba(251, 146, 60, ${alpha.toFixed(3)})`;
-        const grad = ctx.createRadialGradient(
-          m.viewportW / 2,
-          m.viewportH / 2,
-          Math.min(m.viewportW, m.viewportH) * 0.2,
-          m.viewportW / 2,
-          m.viewportH / 2,
-          Math.max(m.viewportW, m.viewportH) * 0.7
-        );
-        grad.addColorStop(0, 'rgba(0,0,0,0)');
-        grad.addColorStop(1, glowColor);
-        ctx.fillStyle = grad;
+        const alpha = (1 - age / 700) * 0.14;
+        const flashColor =
+          this.goalFlash.team === 'A' ? this.teamAColor.primary : this.teamBColor.primary;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = flashColor;
         ctx.fillRect(0, 0, m.viewportW, m.viewportH);
+        ctx.restore();
       } else {
         this.goalFlash = null;
       }
@@ -338,7 +533,9 @@ export class ArenaRenderer {
       return;
     }
 
-    const { ball, players } = this.computeInterpolatedState(nowMs);
+    this.computeInterpolatedState(nowMs);
+    const ball = this.renderBall;
+    const players = this.renderPlayers;
 
     // Update ball trail when moving fast
     const ballSpeed = Math.hypot(ball.vx, ball.vy);
@@ -349,29 +546,48 @@ export class ArenaRenderer {
       }
       this.lastBallTrailTime = nowMs;
     }
-    this.ballTrail = this.ballTrail.filter((pt) => nowMs - pt.createdAt < 130);
-    this.dashGhosts = this.dashGhosts.filter((g) => nowMs - g.createdAt < 180);
-    this.kickShockwaves = this.kickShockwaves.filter((s) => nowMs - s.createdAt < 180);
-    this.postFlashes = this.postFlashes.filter((f) => nowMs - f.createdAt < 220);
 
-    // Z6: Ground Effects (dash ghosts, kick shockwaves, ball trail)
+    // In-place compaction (zero array allocations per frame)
+    this.compactByAge(this.ballTrail, nowMs, 130);
+    this.compactByAge(this.dashGhosts, nowMs, 180);
+    this.compactByAge(this.kickShockwaves, nowMs, 150);
+    this.compactByAge(this.postFlashes, nowMs, 220);
+
+    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, ball trail)
     this.drawGroundEffects(ctx, m, nowMs);
 
     // Z7: Ground Shadows
     this.drawShadows(ctx, m, players, ball);
 
-    // Z8: Active Kick Rings
-    this.drawKickRings(ctx, m, players);
+    // Z8: Tight 2-Layer Active Kick Rings (no shadowBlur)
+    this.drawKickRings(ctx, m, players, nowMs);
 
-    // Z9: Player Discs
+    // Z9: Pre-rendered Player Discs
     this.drawPlayers(ctx, m, players);
 
-    // Z10: Ball & Goalposts
+    // Z10: Pre-rendered Ball & Goalposts
     this.drawBall(ctx, m, ball);
     this.drawGoalposts(ctx, m, nowMs);
 
     // Z11: Player Names & 3-Dot Dash Charge Indicators
     this.drawPlayerOverlays(ctx, m, players);
+  }
+
+  private compactByAge<T extends { createdAt: number }>(
+    list: T[],
+    nowMs: number,
+    maxAgeMs: number
+  ): void {
+    let writeIdx = 0;
+    for (let i = 0; i < list.length; i++) {
+      if (nowMs - list[i].createdAt < maxAgeMs) {
+        if (writeIdx !== i) {
+          list[writeIdx] = list[i];
+        }
+        writeIdx++;
+      }
+    }
+    list.length = writeIdx;
   }
 
   private worldToScreenX(x: number, m: LayoutMetrics): number {
@@ -382,29 +598,63 @@ export class ArenaRenderer {
     return m.pitchOriginY + y * m.scale;
   }
 
-  private computeInterpolatedState(nowMs: number): {
-    ball: RenderBall;
-    players: RenderPlayer[];
-  } {
+  private writeRenderPlayer(index: number, p: PlayerPhysicsState, x: number, y: number): void {
+    let target = this.renderPlayers[index];
+    if (!target) {
+      target = {
+        id: p.id,
+        nickname: p.nickname,
+        team: p.team,
+        x,
+        y,
+        facingX: p.facingX,
+        facingY: p.facingY,
+        kickActive: p.kickActive,
+        dashCharges: p.dashCharges,
+        dashRechargeProgress: p.dashRechargeProgress,
+        isDashing: p.isDashing,
+      };
+      this.renderPlayers[index] = target;
+    } else {
+      target.id = p.id;
+      target.nickname = p.nickname;
+      target.team = p.team;
+      target.x = x;
+      target.y = y;
+      target.facingX = p.facingX;
+      target.facingY = p.facingY;
+      target.kickActive = p.kickActive;
+      target.dashCharges = p.dashCharges;
+      target.dashRechargeProgress = p.dashRechargeProgress;
+      target.isDashing = p.isDashing;
+    }
+  }
+
+  private computeInterpolatedState(nowMs: number): void {
     const curr = this.currSnapshot!;
     const prev = this.prevSnapshot;
+    const count = curr.players.length;
+    this.renderPlayers.length = count;
 
     if (!prev || prev === curr) {
-      return {
-        ball: { x: curr.ball.x, y: curr.ball.y, vx: curr.ball.vx, vy: curr.ball.vy },
-        players: curr.players.map((p) => this.toRenderPlayer(p, p.x, p.y)),
-      };
+      this.renderBall.x = curr.ball.x;
+      this.renderBall.y = curr.ball.y;
+      this.renderBall.vx = curr.ball.vx;
+      this.renderBall.vy = curr.ball.vy;
+      for (let i = 0; i < count; i++) {
+        const p = curr.players[i];
+        this.writeRenderPlayer(i, p, p.x, p.y);
+      }
+      return;
     }
 
-    const interval = Math.max(
+    const interval = clamp(
+      this.smoothedSnapshotIntervalMs || EXPECTED_SNAPSHOT_INTERVAL_MS,
       MIN_SNAPSHOT_INTERVAL_MS,
-      Math.min(
-        MAX_SNAPSHOT_INTERVAL_MS,
-        this.smoothedSnapshotIntervalMs || EXPECTED_SNAPSHOT_INTERVAL_MS
-      )
+      MAX_SNAPSHOT_INTERVAL_MS
     );
     const elapsed = Math.max(0, nowMs - this.currSnapshotTime);
-    const alpha = Math.max(0, Math.min(1, elapsed / interval));
+    const alpha = clamp(elapsed / interval, 0, 1);
 
     const canExtrapolate =
       elapsed > interval &&
@@ -414,13 +664,11 @@ export class ArenaRenderer {
       : 0;
 
     const ballDist = Math.hypot(curr.ball.x - prev.ball.x, curr.ball.y - prev.ball.y);
-    let ballX: number;
-    let ballY: number;
     if (ballDist > TELEPORT_THRESHOLD) {
-      ballX = curr.ball.x;
-      ballY = curr.ball.y;
+      this.renderBall.x = curr.ball.x;
+      this.renderBall.y = curr.ball.y;
     } else if (extraSec > 0) {
-      const extrapolated = this.extrapolatePosition(
+      this.extrapolatePositionInto(
         curr.ball.x,
         curr.ball.y,
         curr.ball.vx,
@@ -428,29 +676,35 @@ export class ArenaRenderer {
         extraSec,
         PHYSICS.ballRadius
       );
-      ballX = extrapolated.x;
-      ballY = extrapolated.y;
+      this.renderBall.x = this.clampOut.x;
+      this.renderBall.y = this.clampOut.y;
     } else {
-      ballX = lerp(prev.ball.x, curr.ball.x, alpha);
-      ballY = lerp(prev.ball.y, curr.ball.y, alpha);
+      this.renderBall.x = lerp(prev.ball.x, curr.ball.x, alpha);
+      this.renderBall.y = lerp(prev.ball.y, curr.ball.y, alpha);
+    }
+    this.renderBall.vx = curr.ball.vx;
+    this.renderBall.vy = curr.ball.vy;
+
+    this.prevPlayerMap.clear();
+    for (let i = 0; i < prev.players.length; i++) {
+      const pp = prev.players[i];
+      this.prevPlayerMap.set(pp.id, pp);
     }
 
-    const prevMap = new Map<string, PlayerPhysicsState>();
-    for (const p of prev.players) {
-      prevMap.set(p.id, p);
-    }
-
-    const players: RenderPlayer[] = curr.players.map((cp) => {
-      const pp = prevMap.get(cp.id);
+    for (let i = 0; i < count; i++) {
+      const cp = curr.players[i];
+      const pp = this.prevPlayerMap.get(cp.id);
       if (!pp) {
-        return this.toRenderPlayer(cp, cp.x, cp.y);
+        this.writeRenderPlayer(i, cp, cp.x, cp.y);
+        continue;
       }
       const dist = Math.hypot(cp.x - pp.x, cp.y - pp.y);
       if (dist > TELEPORT_THRESHOLD) {
-        return this.toRenderPlayer(cp, cp.x, cp.y);
+        this.writeRenderPlayer(i, cp, cp.x, cp.y);
+        continue;
       }
       if (extraSec > 0) {
-        const extrapolated = this.extrapolatePosition(
+        this.extrapolatePositionInto(
           cp.x,
           cp.y,
           cp.vx,
@@ -458,27 +712,30 @@ export class ArenaRenderer {
           extraSec,
           PHYSICS.playerRadius
         );
-        return this.toRenderPlayer(cp, extrapolated.x, extrapolated.y);
+        this.writeRenderPlayer(i, cp, this.clampOut.x, this.clampOut.y);
+      } else {
+        this.writeRenderPlayer(
+          i,
+          cp,
+          lerp(pp.x, cp.x, alpha),
+          lerp(pp.y, cp.y, alpha)
+        );
       }
-      return this.toRenderPlayer(cp, lerp(pp.x, cp.x, alpha), lerp(pp.y, cp.y, alpha));
-    });
-
-    return {
-      ball: { x: ballX, y: ballY, vx: curr.ball.vx, vy: curr.ball.vy },
-      players,
-    };
+    }
   }
 
-  private extrapolatePosition(
+  private extrapolatePositionInto(
     baseX: number,
     baseY: number,
     vx: number,
     vy: number,
     extraSec: number,
     radius: number
-  ): { x: number; y: number } {
+  ): void {
     if (extraSec <= 0 || (vx === 0 && vy === 0)) {
-      return { x: baseX, y: baseY };
+      this.clampOut.x = baseX;
+      this.clampOut.y = baseY;
+      return;
     }
 
     let dx = vx * extraSec;
@@ -490,37 +747,33 @@ export class ArenaRenderer {
       dy *= ratio;
     }
 
-    return this.clampToFieldBounds(baseX + dx, baseY + dy, radius);
+    this.clampToFieldBoundsInto(baseX + dx, baseY + dy, radius);
   }
 
-  private clampToFieldBounds(
-    x: number,
-    y: number,
-    radius: number
-  ): { x: number; y: number } {
+  private clampToFieldBoundsInto(x: number, y: number, radius: number): void {
     const { width, height, goalWidth, goalDepth, cornerRadius } = this.field;
-    const goalTop = (height - goalWidth) / 2;
-    const goalBottom = (height + goalWidth) / 2;
+    const goalTop = (height - goalWidth) * 0.5;
+    const goalBottom = (height + goalWidth) * 0.5;
 
     let cx = x;
     let cy = y;
 
     if (cx < 0 || cx > width) {
-      cx = Math.max(-goalDepth + radius, Math.min(width + goalDepth - radius, cx));
-      cy = Math.max(goalTop + radius, Math.min(goalBottom - radius, cy));
-      return { x: cx, y: cy };
+      this.clampOut.x = clamp(cx, -goalDepth + radius, width + goalDepth - radius);
+      this.clampOut.y = clamp(cy, goalTop + radius, goalBottom - radius);
+      return;
     }
 
-    cy = Math.max(radius, Math.min(height - radius, cy));
+    cy = clamp(cy, radius, height - radius);
     const inGoalOpening = cy >= goalTop && cy <= goalBottom;
     if (!inGoalOpening) {
-      cx = Math.max(radius, Math.min(width - radius, cx));
+      cx = clamp(cx, radius, width - radius);
     }
 
     const maxCornerDist = cornerRadius - radius;
     if (maxCornerDist > 0) {
-      let cornerCx: number | null = null;
-      let cornerCy: number | null = null;
+      let cornerCx = -1;
+      let cornerCy = -1;
       if (cx < cornerRadius && cy < cornerRadius) {
         cornerCx = cornerRadius;
         cornerCy = cornerRadius;
@@ -535,7 +788,7 @@ export class ArenaRenderer {
         cornerCy = height - cornerRadius;
       }
 
-      if (cornerCx !== null && cornerCy !== null) {
+      if (cornerCx >= 0) {
         const cdx = cx - cornerCx;
         const cdy = cy - cornerCy;
         const cdist = Math.hypot(cdx, cdy);
@@ -546,30 +799,15 @@ export class ArenaRenderer {
       }
     }
 
-    return { x: cx, y: cy };
-  }
-
-  private toRenderPlayer(p: PlayerPhysicsState, x: number, y: number): RenderPlayer {
-    return {
-      id: p.id,
-      nickname: p.nickname,
-      team: p.team,
-      x,
-      y,
-      facingX: p.facingX,
-      facingY: p.facingY,
-      kickActive: p.kickActive,
-      dashCharges: p.dashCharges,
-      dashRechargeProgress: p.dashRechargeProgress,
-      isDashing: p.isDashing,
-    };
+    this.clampOut.x = cx;
+    this.clampOut.y = cy;
   }
 
   private rebuildStaticCacheIfNeeded(): void {
     const m = this.metrics;
     if (!m || typeof document === 'undefined') return;
 
-    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}`;
+    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}:${this.teamAColor.id}:${this.teamBColor.id}`;
     if (key === this.pitchCacheKey && this.pitchCacheCanvas) {
       return;
     }
@@ -593,7 +831,7 @@ export class ArenaRenderer {
     const goalY = py + (ph - gw) / 2;
     const wallPad = m.wallMargin * s;
 
-    // Z0: Stadium void + radial vignette
+    // Z0: Stadium void + subtle green night vignette
     ctx.fillStyle = ARENA_PALETTE.voidBg;
     ctx.fillRect(0, 0, m.viewportW, m.viewportH);
 
@@ -605,8 +843,8 @@ export class ArenaRenderer {
       m.viewportH / 2,
       Math.max(m.viewportW, m.viewportH) * 0.78
     );
-    vig.addColorStop(0, 'rgba(26, 46, 42, 0.22)');
-    vig.addColorStop(1, 'rgba(4, 8, 7, 0.58)');
+    vig.addColorStop(0, 'rgba(26, 49, 24, 0.24)');
+    vig.addColorStop(1, 'rgba(4, 9, 4, 0.62)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, m.viewportW, m.viewportH);
 
@@ -634,8 +872,8 @@ export class ArenaRenderer {
       ctx.fillRect(px + i * stripeW, py, stripeW + 0.5, ph);
     }
 
-    // Z3: 4 corner floodlights
-    const floodR = pw * 0.42;
+    // Z3: 4 corner #59B300 stadium floodlights
+    const floodR = pw * 0.44;
     const corners: Array<[number, number]> = [
       [px, py],
       [px + pw, py],
@@ -681,16 +919,11 @@ export class ArenaRenderer {
 
     ctx.restore();
 
-    // Z5: Rounded Goals (Left = Team A, Right = Team B)
-    this.drawGoalPocket(ctx, 'left', px - gd, goalY, gd, gw, s, ARENA_PALETTE.teamA);
-    this.drawGoalPocket(ctx, 'right', px + pw, goalY, gd, gw, s, ARENA_PALETTE.teamB);
-
     // Outer pitch boundary stroke (skipping goal openings cleanly)
     const cr = f.cornerRadius * s;
     ctx.strokeStyle = ARENA_PALETTE.line;
     ctx.lineWidth = Math.max(1.5, 2 * s);
     ctx.beginPath();
-    // Top-left from goal top up around top wall to right goal top
     ctx.moveTo(px, goalY);
     ctx.lineTo(px, py + cr);
     ctx.quadraticCurveTo(px, py, px + cr, py);
@@ -698,7 +931,6 @@ export class ArenaRenderer {
     ctx.quadraticCurveTo(px + pw, py, px + pw, py + cr);
     ctx.lineTo(px + pw, goalY);
 
-    // Bottom segment from right goal bottom around bottom wall to left goal bottom
     ctx.moveTo(px + pw, goalY + gw);
     ctx.lineTo(px + pw, py + ph - cr);
     ctx.quadraticCurveTo(px + pw, py + ph, px + pw - cr, py + ph);
@@ -721,43 +953,250 @@ export class ArenaRenderer {
     this.pitchCacheKey = key;
   }
 
-  private drawGoalPocket(
-    ctx: CanvasRenderingContext2D,
-    side: 'left' | 'right',
-    x: number,
-    y: number,
-    w: number,
-    h: number,
+  private rebuildSpritesIfNeeded(): void {
+    const m = this.metrics;
+    if (!m || typeof document === 'undefined') return;
+
+    const key = `${m.scale.toFixed(4)}@${m.dpr}:${this.teamAColor.id}:${this.teamBColor.id}`;
+    if (key === this.spriteCacheKey && this.playerSpriteA && this.playerSpriteB && this.ballSprite) {
+      return;
+    }
+
+    this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor);
+    this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor);
+    this.ballSprite = this.createBallSprite(m.scale, m.dpr);
+    this.spriteCacheKey = key;
+  }
+
+  private createPlayerDiscSprite(
     scale: number,
-    palette: { fill: string; goalBg: string; goalNet: string }
-  ): void {
-    const cornerR = w * 0.45;
-    ctx.save();
-    drawGoalPocketPath(ctx, side, x, y, w, h, cornerR);
-    ctx.fillStyle = palette.goalBg;
+    dpr: number,
+    preset: TeamColorPreset
+  ): CachedSprite | null {
+    const r = PHYSICS.playerRadius * scale;
+    const pad = Math.ceil(4 * scale + 3);
+    const logicalSize = Math.ceil((r + pad) * 2);
+    const halfSize = logicalSize / 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(logicalSize * dpr));
+    canvas.height = Math.max(1, Math.ceil(logicalSize * dpr));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    // Radial lighting depth gradient (pre-rendered once, zero hot-loop cost)
+    const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, preset.bright);
+    grad.addColorStop(0.55, preset.primary);
+    grad.addColorStop(1, preset.deep);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
     ctx.fill();
+
+    // Inner bright rim
+    ctx.lineWidth = Math.max(1.5, 2 * scale);
+    ctx.strokeStyle = preset.bright;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1, r - 1.5 * scale), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Outer dark separation border
+    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.goalpostStroke;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  private createBallSprite(scale: number, dpr: number): CachedSprite | null {
+    const r = PHYSICS.ballRadius * scale;
+    const pad = Math.ceil(4 * scale + 3);
+    const logicalSize = Math.ceil((r + pad) * 2);
+    const halfSize = logicalSize / 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(logicalSize * dpr));
+    canvas.height = Math.max(1, Math.ceil(logicalSize * dpr));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    const grad = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.35, r * 0.08, cx, cy, r);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.7, ARENA_PALETTE.ballFill);
+    grad.addColorStop(1, '#cbd5e1');
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.fillStyle = ARENA_PALETTE.ballHighlight;
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.32, cy - r * 0.32, Math.max(1.6, r * 0.24), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.lineWidth = Math.max(1.5, 2 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.ballStroke;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  private sampleNetDisp(nodes: NetNode[], tY: number): number {
+    const clamped = clamp(tY, 0, 1);
+    const fIdx = clamped * (NET_NODE_COUNT - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(NET_NODE_COUNT - 1, i0 + 1);
+    const frac = fIdx - i0;
+    return lerp(nodes[i0].disp, nodes[i1].disp, frac);
+  }
+
+  private traceElasticGoalPath(
+    ctx: CanvasRenderingContext2D,
+    goalLineX: number,
+    backX: number,
+    dir: number,
+    goalY: number,
+    gw: number,
+    gd: number,
+    scale: number,
+    nodes: NetNode[],
+    closeAtGoalLine: boolean
+  ): void {
+    const cornerR = Math.min(gd * 0.38, gw * 0.14);
+    const segY = gw / (NET_NODE_COUNT - 1);
+
+    ctx.beginPath();
+    ctx.moveTo(goalLineX, goalY);
+    // Top side of goal pocket toward outer corner
+    ctx.lineTo(backX - dir * cornerR, goalY);
+    // Top outer corner curving into back wall
+    const x1 = backX + dir * nodes[1].disp * scale;
+    const y1 = goalY + segY;
+    ctx.quadraticCurveTo(backX, goalY, x1, y1);
+
+    // Smooth elastic curve through interior nodes 1..N-2
+    for (let i = 1; i < NET_NODE_COUNT - 2; i++) {
+      const currX = backX + dir * nodes[i].disp * scale;
+      const currY = goalY + i * segY;
+      const nextX = backX + dir * nodes[i + 1].disp * scale;
+      const nextY = goalY + (i + 1) * segY;
+      const midX = (currX + nextX) * 0.5;
+      const midY = (currY + nextY) * 0.5;
+      ctx.quadraticCurveTo(currX, currY, midX, midY);
+    }
+
+    const lastInteriorIdx = NET_NODE_COUNT - 2;
+    const xLast = backX + dir * nodes[lastInteriorIdx].disp * scale;
+    const yLast = goalY + lastInteriorIdx * segY;
+    ctx.lineTo(xLast, yLast);
+
+    // Bottom outer corner back to goal line
+    ctx.quadraticCurveTo(backX, goalY + gw, backX - dir * cornerR, goalY + gw);
+    ctx.lineTo(goalLineX, goalY + gw);
+
+    if (closeAtGoalLine) {
+      ctx.closePath();
+    }
+  }
+
+  private drawElasticGoalNet(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    net: ElasticGoalNet,
+    preset: TeamColorPreset
+  ): void {
+    const f = this.field;
+    const s = m.scale;
+    const px = m.pitchOriginX;
+    const py = m.pitchOriginY;
+    const pw = f.width * s;
+    const ph = f.height * s;
+    const gd = f.goalDepth * s;
+    const gw = f.goalWidth * s;
+    const goalY = py + (ph - gw) * 0.5;
+
+    const isLeft = net.side === 'left';
+    const dir = isLeft ? -1 : 1;
+    const goalLineX = isLeft ? px : px + pw;
+    const backX = goalLineX + dir * gd;
+    const nodes = net.nodes;
+
+    ctx.save();
+    this.traceElasticGoalPath(ctx, goalLineX, backX, dir, goalY, gw, gd, s, nodes, true);
+    ctx.fillStyle = preset.goalBg;
+    ctx.fill();
+
+    // Impact highlight tint inside net pocket
+    if (net.flashAlpha > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = net.flashAlpha * 0.42;
+      ctx.fillStyle = preset.primary;
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.clip();
 
-    // Net grid
-    const step = Math.max(6, 10 * scale);
-    ctx.strokeStyle = palette.goalNet;
+    // Inner elastic net grid (10 * scale spacing)
+    const step = Math.max(6, 10 * s);
     ctx.lineWidth = 1;
+    ctx.strokeStyle = preset.goalNet;
+
     ctx.beginPath();
-    for (let gx = x; gx <= x + w; gx += step) {
-      ctx.moveTo(gx, y);
-      ctx.lineTo(gx, y + h);
+    // Horizontal ropes: anchored at goalLineX, stretching outward at back wall
+    for (let gy = goalY + step * 0.5; gy < goalY + gw; gy += step) {
+      const tY = (gy - goalY) / gw;
+      const dispPx = this.sampleNetDisp(nodes, tY) * s;
+      ctx.moveTo(goalLineX, gy);
+      ctx.lineTo(backX + dir * dispPx, gy);
     }
-    for (let gy = y; gy <= y + h; gy += step) {
-      ctx.moveTo(x, gy);
-      ctx.lineTo(x + w, gy);
+
+    // Vertical ropes: deform proportionally to depth fraction t in (0, 1)
+    const cols = Math.max(2, Math.round(gd / step));
+    const segY = gw / (NET_NODE_COUNT - 1);
+    for (let c = 1; c < cols; c++) {
+      const t = c / cols;
+      const baseX = goalLineX + dir * (gd * t);
+      ctx.moveTo(baseX, goalY);
+      for (let i = 1; i < NET_NODE_COUNT; i++) {
+        const ny = goalY + i * segY;
+        const nx = baseX + dir * nodes[i].disp * s * t;
+        ctx.lineTo(nx, ny);
+      }
     }
     ctx.stroke();
+
+    // Brighten net ropes briefly on impact
+    if (net.flashAlpha > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = net.flashAlpha;
+      ctx.strokeStyle = preset.bright;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
 
-    // Outer goal frame
-    drawGoalPocketPath(ctx, side, x, y, w, h, cornerR);
-    ctx.strokeStyle = palette.fill;
-    ctx.lineWidth = Math.max(2, 2.5 * scale);
+    // Outer elastic goal frame (open at goal line)
+    this.traceElasticGoalPath(ctx, goalLineX, backX, dir, goalY, gw, gd, s, nodes, false);
+    ctx.strokeStyle = preset.primary;
+    ctx.lineWidth = Math.max(2, 2.5 * s);
+    ctx.lineJoin = 'round';
     ctx.stroke();
   }
 
@@ -768,33 +1207,38 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
 
-    // Dash afterimage ghosts
+    // Dash afterimage ghosts (team color)
     const playerR = PHYSICS.playerRadius * s;
-    for (const ghost of this.dashGhosts) {
+    for (let i = 0; i < this.dashGhosts.length; i++) {
+      const ghost = this.dashGhosts[i];
       const progress = (nowMs - ghost.createdAt) / 180;
       const alpha = Math.max(0, (1 - progress) * 0.28);
+      if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(ghost.x, m);
       const sy = this.worldToScreenY(ghost.y, m);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = ghost.team === 'A' ? ARENA_PALETTE.teamA.fill : ARENA_PALETTE.teamB.fill;
+      ctx.fillStyle = ghost.team === 'A' ? this.teamAColor.primary : this.teamBColor.primary;
       ctx.beginPath();
       ctx.arc(sx, sy, playerR * (0.85 + 0.12 * (1 - progress)), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    // Kick shockwaves
-    for (const wave of this.kickShockwaves) {
-      const progress = Math.min(1, (nowMs - wave.createdAt) / 180);
-      const radius = lerp(PHYSICS.playerRadius * 1.1, PHYSICS.kickRange * 1.15, progress) * s;
-      const alpha = Math.max(0, (1 - progress) * 0.7);
+    // Z6 v0.2 Compact Kick Shockwaves (150ms, ease-out, playerRadius+3 -> playerRadius+16, NO shadowBlur)
+    for (let i = 0; i < this.kickShockwaves.length; i++) {
+      const wave = this.kickShockwaves[i];
+      const progress = clamp((nowMs - wave.createdAt) / 150, 0, 1);
+      const easeOut = 1 - (1 - progress) * (1 - progress);
+      const radius = lerp(PHYSICS.playerRadius + 3, PHYSICS.playerRadius + 16, easeOut) * s;
+      const alpha = (1 - progress) * 0.55;
+      if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(wave.x, m);
       const sy = this.worldToScreenY(wave.y, m);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = ARENA_PALETTE.kickShockwave;
-      ctx.lineWidth = Math.max(1.5, 2.5 * s * (1 - progress * 0.4));
+      ctx.lineWidth = Math.max(0.8, lerp(2.2, 0.8, progress) * s);
       ctx.beginPath();
       ctx.arc(sx, sy, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -803,9 +1247,10 @@ export class ArenaRenderer {
 
     // Ball speed trail
     const ballR = PHYSICS.ballRadius * s;
-    for (let i = 0; i < this.ballTrail.length; i++) {
+    const trailLen = this.ballTrail.length;
+    for (let i = 0; i < trailLen; i++) {
       const pt = this.ballTrail[i];
-      const frac = (i + 1) / (this.ballTrail.length + 1);
+      const frac = (i + 1) / (trailLen + 1);
       const ageFactor = Math.max(0, 1 - (nowMs - pt.createdAt) / 130);
       const alpha = frac * ageFactor * 0.22;
       if (alpha <= 0.01) continue;
@@ -836,7 +1281,8 @@ export class ArenaRenderer {
     const ballR = PHYSICS.ballRadius * s;
     ctx.fillStyle = ARENA_PALETTE.shadow;
 
-    for (const p of players) {
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
       ctx.beginPath();
       ctx.ellipse(
         this.worldToScreenX(p.x, m),
@@ -863,27 +1309,43 @@ export class ArenaRenderer {
     ctx.fill();
   }
 
+  /**
+   * Z8 v0.2 Tight & Soft Space Kick Ring (playerRadius + 2.5..3.5px).
+   * Strictly NO shadowBlur and NO fill to preserve 60+ FPS and clean turf legibility.
+   */
   private drawKickRings(
     ctx: CanvasRenderingContext2D,
     m: LayoutMetrics,
-    players: RenderPlayer[]
+    players: RenderPlayer[],
+    nowMs: number
   ): void {
-    const kickR = PHYSICS.kickRange * m.scale;
-    for (const p of players) {
+    const s = m.scale;
+    const breathe = this.reducedMotion ? 0 : Math.sin(nowMs * 0.006) * 0.5 * s;
+    const outerR = (PHYSICS.playerRadius + 3.5) * s + breathe;
+    const innerR = (PHYSICS.playerRadius + 2.5) * s + breathe * 0.6;
+    const outerWidth = Math.max(3, 4.5 * s);
+    const innerWidth = Math.max(1.5, 2 * s);
+
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
       if (!p.kickActive) continue;
       const sx = this.worldToScreenX(p.x, m);
       const sy = this.worldToScreenY(p.y, m);
-      ctx.save();
+      const isLocal = p.id === this.localPlayerId;
+
+      // Layer 1: Soft outer halo
+      ctx.lineWidth = outerWidth;
+      ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickHaloLocal : ARENA_PALETTE.kickHaloOther;
       ctx.beginPath();
-      ctx.arc(sx, sy, kickR, 0, Math.PI * 2);
-      ctx.fillStyle = ARENA_PALETTE.kickRingFill;
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = ARENA_PALETTE.kickRingActive;
-      ctx.shadowColor = ARENA_PALETTE.localRing;
-      ctx.shadowBlur = 8;
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
+
+      // Layer 2: Crisp thin main kick ring
+      ctx.lineWidth = innerWidth;
+      ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickRingLocal : ARENA_PALETTE.kickRingOther;
+      ctx.beginPath();
+      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 
@@ -894,86 +1356,73 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
     const r = PHYSICS.playerRadius * s;
+    const facingDotR = Math.max(2, 3 * s);
+    const localRingW = Math.max(1.5, 1.8 * s);
+    const localRingR = r + 2.5 * s;
 
-    for (const p of players) {
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
       const sx = this.worldToScreenX(p.x, m);
       const sy = this.worldToScreenY(p.y, m);
-      const teamPal = p.team === 'A' ? ARENA_PALETTE.teamA : ARENA_PALETTE.teamB;
       const isLocal = p.id === this.localPlayerId;
+      const sprite = p.team === 'A' ? this.playerSpriteA : this.playerSpriteB;
 
-      // Subtle radial lighting gradient on disc
-      const grad = ctx.createRadialGradient(sx - r * 0.32, sy - r * 0.32, r * 0.1, sx, sy, r);
-      grad.addColorStop(0, teamPal.stroke);
-      grad.addColorStop(0.55, teamPal.fill);
-      grad.addColorStop(1, teamPal.deep);
+      if (sprite) {
+        ctx.drawImage(
+          sprite.canvas,
+          sx - sprite.halfSize,
+          sy - sprite.halfSize,
+          sprite.logicalSize,
+          sprite.logicalSize
+        );
+      } else {
+        const preset = p.team === 'A' ? this.teamAColor : this.teamBColor;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = preset.primary;
+        ctx.fill();
+      }
 
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Inner bright rim
-      ctx.lineWidth = Math.max(1.5, 2 * s);
-      ctx.strokeStyle = teamPal.stroke;
-      ctx.beginPath();
-      ctx.arc(sx, sy, Math.max(1, r - 1.5 * s), 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Outer dark separation border
-      ctx.lineWidth = Math.max(1.2, 1.6 * s);
-      ctx.strokeStyle = '#0c1312';
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Local player identity ring
-      if (isLocal) {
-        ctx.lineWidth = 2;
+      // Subtle local player identity ring only when kick ring is not already wrapping the edge
+      if (isLocal && !p.kickActive) {
+        ctx.lineWidth = localRingW;
         ctx.strokeStyle = ARENA_PALETTE.localRing;
         ctx.beginPath();
-        ctx.arc(sx, sy, r + 3.2 * s, 0, Math.PI * 2);
+        ctx.arc(sx, sy, localRingR, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Facing dot inside disc
+      // Facing indicator dot inside disc
       const fLen = Math.hypot(p.facingX, p.facingY) || 1;
       const fx = p.facingX / fLen;
       const fy = p.facingY / fLen;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.beginPath();
-      ctx.arc(sx + fx * r * 0.58, sy + fy * r * 0.58, Math.max(2, 3 * s), 0, Math.PI * 2);
+      ctx.arc(sx + fx * r * 0.58, sy + fy * r * 0.58, facingDotR, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   private drawBall(ctx: CanvasRenderingContext2D, m: LayoutMetrics, ball: RenderBall): void {
-    const s = m.scale;
-    const r = PHYSICS.ballRadius * s;
     const sx = this.worldToScreenX(ball.x, m);
     const sy = this.worldToScreenY(ball.y, m);
 
-    const grad = ctx.createRadialGradient(sx - r * 0.35, sy - r * 0.35, r * 0.08, sx, sy, r);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.7, ARENA_PALETTE.ballFill);
-    grad.addColorStop(1, '#cbd5e1');
+    if (this.ballSprite) {
+      ctx.drawImage(
+        this.ballSprite.canvas,
+        sx - this.ballSprite.halfSize,
+        sy - this.ballSprite.halfSize,
+        this.ballSprite.logicalSize,
+        this.ballSprite.logicalSize
+      );
+      return;
+    }
 
+    const r = PHYSICS.ballRadius * m.scale;
     ctx.beginPath();
     ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
+    ctx.fillStyle = ARENA_PALETTE.ballFill;
     ctx.fill();
-
-    // Specular highlight
-    ctx.fillStyle = ARENA_PALETTE.ballHighlight;
-    ctx.beginPath();
-    ctx.arc(sx - r * 0.32, sy - r * 0.32, Math.max(1.6, r * 0.24), 0, Math.PI * 2);
-    ctx.fill();
-
-    // High-contrast stroke
-    ctx.lineWidth = Math.max(1.5, 2 * s);
-    ctx.strokeStyle = ARENA_PALETTE.ballStroke;
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.stroke();
   }
 
   private drawGoalposts(
@@ -983,34 +1432,34 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
     const f = this.field;
-    const goalTop = (f.height - f.goalWidth) / 2;
+    const goalTop = (f.height - f.goalWidth) * 0.5;
     const goalBottom = goalTop + f.goalWidth;
     const postR = f.postRadius * s;
 
-    const posts: Array<[number, number]> = [
-      [0, goalTop],
-      [0, goalBottom],
-      [f.width, goalTop],
-      [f.width, goalBottom],
-    ];
+    ctx.fillStyle = ARENA_PALETTE.goalpost;
+    ctx.strokeStyle = ARENA_PALETTE.goalpostStroke;
+    ctx.lineWidth = 2;
 
-    for (const [wx, wy] of posts) {
+    const drawPost = (wx: number, wy: number) => {
       const sx = this.worldToScreenX(wx, m);
       const sy = this.worldToScreenY(wy, m);
-
       ctx.beginPath();
       ctx.arc(sx, sy, postR, 0, Math.PI * 2);
-      ctx.fillStyle = ARENA_PALETTE.goalpost;
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = ARENA_PALETTE.goalpostStroke;
       ctx.stroke();
-    }
+    };
+
+    drawPost(0, goalTop);
+    drawPost(0, goalBottom);
+    drawPost(f.width, goalTop);
+    drawPost(f.width, goalBottom);
 
     // Bounce post glow ring
-    for (const flash of this.postFlashes) {
-      const progress = Math.min(1, (nowMs - flash.createdAt) / 220);
+    for (let i = 0; i < this.postFlashes.length; i++) {
+      const flash = this.postFlashes[i];
+      const progress = clamp((nowMs - flash.createdAt) / 220, 0, 1);
       const alpha = Math.max(0, 1 - progress);
+      if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(flash.x, m);
       const sy = this.worldToScreenY(flash.y, m);
       ctx.save();
@@ -1036,9 +1485,10 @@ export class ArenaRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.font = `600 ${Math.max(10, Math.round(11 * Math.min(1.2, Math.max(0.9, s))))}px Inter, system-ui, sans-serif`;
+    ctx.font = this.cachedNameFont;
 
-    for (const p of players) {
+    for (let idx = 0; idx < players.length; idx++) {
+      const p = players[idx];
       const sx = this.worldToScreenX(p.x, m);
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
@@ -1060,7 +1510,7 @@ export class ArenaRenderer {
         if (i < p.dashCharges) {
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
-          ctx.fillStyle = isLocal ? ARENA_PALETTE.dashFull : ARENA_PALETTE.dashFullOther;
+          ctx.fillStyle = isLocal ? ARENA_PALETTE.dashFullLocal : ARENA_PALETTE.dashFullOther;
           ctx.fill();
           ctx.lineWidth = 1.2;
           ctx.strokeStyle = ARENA_PALETTE.dashTrackStroke;
@@ -1073,7 +1523,7 @@ export class ArenaRenderer {
           ctx.fill();
 
           // Clockwise recharge wedge starting at 12 o'clock
-          const prog = Math.max(0, Math.min(1, p.dashRechargeProgress));
+          const prog = clamp(p.dashRechargeProgress, 0, 1);
           if (prog > 0.01) {
             ctx.beginPath();
             ctx.moveTo(dx, dotsY);

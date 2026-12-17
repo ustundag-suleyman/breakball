@@ -1,13 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { FIXED_DT_MS, type FieldConfig } from '@breakball/shared';
+import { FIXED_DT_MS, type FieldConfig, type TeamColorPreset } from '@breakball/shared';
 import { useSocket } from '../context/SocketContext.tsx';
 import { ArenaRenderer } from '../game/ArenaRenderer.ts';
 
 interface ArenaCanvasProps {
   field: FieldConfig;
   playerId: string | null;
+  teamAColor: TeamColorPreset;
+  teamBColor: TeamColorPreset;
   canControl: boolean;
   inputSuspended: boolean;
+  onFpsSample?: (fps: number) => void;
 }
 
 function isEditableElement(el: Element | null): boolean {
@@ -19,8 +22,11 @@ function isEditableElement(el: Element | null): boolean {
 export function ArenaCanvas({
   field,
   playerId,
+  teamAColor,
+  teamBColor,
   canControl,
   inputSuspended,
+  onFpsSample,
 }: ArenaCanvasProps) {
   const { latestSnapshotRef, subscribeSnapshot, sendInput } = useSocket();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -28,8 +34,18 @@ export function ArenaCanvas({
 
   const canControlRef = useRef(canControl);
   const suspendedRef = useRef(inputSuspended);
+  const onFpsSampleRef = useRef(onFpsSample);
+  const teamAColorRef = useRef(teamAColor);
+  const teamBColorRef = useRef(teamBColor);
+  const fieldRef = useRef(field);
+  const playerIdRef = useRef(playerId);
   canControlRef.current = canControl;
   suspendedRef.current = inputSuspended;
+  onFpsSampleRef.current = onFpsSample;
+  teamAColorRef.current = teamAColor;
+  teamBColorRef.current = teamBColor;
+  fieldRef.current = field;
+  playerIdRef.current = playerId;
 
   // Input state kept in mutable refs to avoid React re-renders during 60Hz play
   const keysRef = useRef({
@@ -64,7 +80,13 @@ export function ArenaCanvas({
     if (!ctx) return;
 
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const renderer = new ArenaRenderer(field, playerId, mediaQuery.matches);
+    const renderer = new ArenaRenderer(
+      fieldRef.current,
+      playerIdRef.current,
+      mediaQuery.matches,
+      teamAColorRef.current,
+      teamBColorRef.current
+    );
     rendererRef.current = renderer;
 
     const onMotionChange = (e: MediaQueryListEvent) => renderer.setReducedMotion(e.matches);
@@ -85,8 +107,19 @@ export function ArenaCanvas({
     });
 
     let rafId = 0;
+    let frameCount = 0;
+    let fpsWindowStart = performance.now();
+
     const frame = (now: number) => {
       renderer.render(ctx, now);
+      frameCount++;
+      const elapsed = now - fpsWindowStart;
+      if (elapsed >= 500) {
+        const sampledFps = Math.round((frameCount * 1000) / elapsed);
+        onFpsSampleRef.current?.(sampledFps);
+        frameCount = 0;
+        fpsWindowStart = now;
+      }
       rafId = window.requestAnimationFrame(frame);
     };
     rafId = window.requestAnimationFrame(frame);
@@ -98,17 +131,24 @@ export function ArenaCanvas({
       mediaQuery.removeEventListener?.('change', onMotionChange);
       rendererRef.current = null;
     };
-  }, [field, latestSnapshotRef, playerId, subscribeSnapshot]);
+  }, [latestSnapshotRef, subscribeSnapshot]);
 
-  // Keep renderer metadata synced if field/playerId changes
+  // Keep renderer metadata & team colors synced without restarting rAF loop
   useEffect(() => {
     rendererRef.current?.setField(field);
-    rendererRef.current?.setLocalPlayerId(playerId);
     const canvas = canvasRef.current;
     if (canvas && rendererRef.current) {
       rendererRef.current.resize(canvas, window.innerWidth, window.innerHeight);
     }
-  }, [field, playerId]);
+  }, [field.format, field.width, field.height, field.goalDepth, field]);
+
+  useEffect(() => {
+    rendererRef.current?.setLocalPlayerId(playerId);
+  }, [playerId]);
+
+  useEffect(() => {
+    rendererRef.current?.setTeamColors(teamAColor, teamBColor);
+  }, [teamAColor, teamBColor]);
 
   // Clear inputs and send zero packet whenever input is suspended (chat/modal opened)
   useEffect(() => {

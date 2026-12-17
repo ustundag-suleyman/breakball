@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { RATE_LIMITS, sanitizePlainText, validateNickname, validateRoomName } from '@breakball/shared';
+import {
+  RATE_LIMITS,
+  TEAM_COLOR_PRESETS,
+  isValidTeamColorId,
+  sanitizePlainText,
+  validateNickname,
+  validateRoomName,
+  validateTeamName,
+} from '@breakball/shared';
 import { hashRoomPassword, verifyRoomPassword } from '../security/password.js';
 import { ClientRateLimiter } from '../security/rateLimiter.js';
 
@@ -25,6 +33,15 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateNickname('ÇokUzunBirKullaniciAdi12345').valid).toBe(false);
     expect(validateNickname('hack<script>').valid).toBe(false);
     expect(validateRoomName('<b>Arena</b> 2026').value).toBe('Arena 2026');
+    expect(validateTeamName('<b>Şimşekler</b>').value).toBe('Şimşekler');
+    expect(validateTeamName('A').valid).toBe(false);
+    expect(validateTeamName('1234567890123456789').valid).toBe(false);
+    expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
+    for (const preset of TEAM_COLOR_PRESETS) {
+      expect(isValidTeamColorId(preset.id)).toBe(true);
+    }
+    expect(isValidTeamColorId('green')).toBe(false);
+    expect(isValidTeamColorId(null)).toBe(false);
   });
 
   it('enforces chat spam interval and sliding window limits', () => {

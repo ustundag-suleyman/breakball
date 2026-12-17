@@ -4,6 +4,7 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import {
+  APP_VERSION,
   DEFAULT_SERVER_PORT,
   validateNickname,
   type ClientToServerEvents,
@@ -103,6 +104,9 @@ export function createBreakballServer(
       onMatchEnded: (roomCode, summary) => {
         io.to(socketRoomKey(roomCode)).emit('match:ended', summary);
       },
+      onRematchUpdated: (roomCode, state) => {
+        io.to(socketRoomKey(roomCode)).emit('match:rematch_updated', state);
+      },
     },
   });
 
@@ -110,6 +114,7 @@ export function createBreakballServer(
   app.get('/health', (_req, res) => {
     res.json({
       service: 'breakball',
+      version: APP_VERSION,
       status: 'ok',
       uptimeSeconds: Math.round(process.uptime()),
       roomsCount: roomManager.getRoomCount(),
@@ -289,6 +294,18 @@ export function createBreakballServer(
         ack?.(result);
       });
 
+      socket.on('room:update_team', (payload, ack) => {
+        if (!rateLimiter.allowAction(socket.id)) {
+          ack?.({
+            ok: false,
+            error: { code: 'RATE_LIMITED', message: 'Çok fazla istek gönderdiniz.' },
+          });
+          return;
+        }
+        const result = roomManager.updateTeam(socket.id, payload);
+        ack?.(result);
+      });
+
       socket.on('room:assign_role', (payload, ack) => {
         if (!rateLimiter.allowAction(socket.id)) {
           ack?.({
@@ -334,6 +351,18 @@ export function createBreakballServer(
           return;
         }
         const result = roomManager.returnToLobby(socket.id);
+        ack?.(result);
+      });
+
+      socket.on('match:vote_rematch', (ack) => {
+        if (!rateLimiter.allowAction(socket.id)) {
+          ack?.({
+            ok: false,
+            error: { code: 'RATE_LIMITED', message: 'Çok fazla istek gönderdiniz.' },
+          });
+          return;
+        }
+        const result = roomManager.voteRematch(socket.id);
         ack?.(result);
       });
 

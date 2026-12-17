@@ -14,9 +14,9 @@ import { useToast } from '../context/ToastContext.tsx';
 import { CreateLobbyModal } from '../components/CreateLobbyModal.tsx';
 import { PasswordPromptModal } from '../components/PasswordPromptModal.tsx';
 import { ControlsFooterBar } from '../components/ControlsFooterBar.tsx';
+import { BrandMark } from '../components/BrandMark.tsx';
 import {
   AlertIcon,
-  BrandBallIcon,
   LockIcon,
   PitchEmptyIcon,
   PlusIcon,
@@ -226,21 +226,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
   return (
     <div className="app-shell">
       <header className="top-header">
-        <a
-          href="/"
-          className="brand-link"
-          onClick={(e) => {
-            e.preventDefault();
-          }}
-        >
-          <span className="brand-mark">
-            <BrandBallIcon size={18} />
-          </span>
-          <span className="brand-wordmark">
-            breakball
-            <span className="brand-dot" aria-hidden="true" />
-          </span>
-        </a>
+        <BrandMark onClick={() => {}} />
 
         <div className="top-header-right">
           {connectionStatus === 'connected' ? (

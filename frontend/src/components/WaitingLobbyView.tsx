@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_TEAM_COLOR_IDS,
+  DEFAULT_TEAM_NAMES,
   DURATION_OPTIONS,
   FORMAT_TEAM_CAPACITY,
   MATCH_FORMATS,
@@ -12,11 +14,16 @@ import {
   type PlayerRole,
   type RoomState,
   type ScoreLimitOption,
+  type TeamColorId,
+  type TeamId,
 } from '@breakball/shared';
 import { useSocket } from '../context/SocketContext.tsx';
 import { useSound } from '../context/SoundContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
+import { BrandMark } from './BrandMark.tsx';
+import { TeamColorPicker } from './TeamColorPicker.tsx';
+import { InlineTeamNameEditor } from './InlineTeamNameEditor.tsx';
 import {
   AlertIcon,
   ArrowLeftIcon,
@@ -60,7 +67,15 @@ export function WaitingLobbyView({
   chatMessages,
   onLeave,
 }: WaitingLobbyViewProps) {
-  const { switchRole, updateSettings, assignRole, kickPlayer, startMatch, sendChat } = useSocket();
+  const {
+    switchRole,
+    updateSettings,
+    updateTeam,
+    assignRole,
+    kickPlayer,
+    startMatch,
+    sendChat,
+  } = useSocket();
   const { muted, toggleMute } = useSound();
   const { pushToast } = useToast();
 
@@ -87,6 +102,14 @@ export function WaitingLobbyView({
     () => room.players.filter((p) => p.role === 'spectator'),
     [room.players]
   );
+
+  const teamAName = room.teams?.A?.name ?? DEFAULT_TEAM_NAMES.A;
+  const teamBName = room.teams?.B?.name ?? DEFAULT_TEAM_NAMES.B;
+  const teamAColorId = room.teams?.A?.colorId ?? DEFAULT_TEAM_COLOR_IDS.A;
+  const teamBColorId = room.teams?.B?.colorId ?? DEFAULT_TEAM_COLOR_IDS.B;
+
+  const canEditTeamA = room.status === 'waiting' && (isHost || myPlayer?.role === 'A');
+  const canEditTeamB = room.status === 'waiting' && (isHost || myPlayer?.role === 'B');
 
   const canStart = teamA.length >= 1 && teamB.length >= 1;
 
@@ -145,6 +168,25 @@ export function WaitingLobbyView({
     if (!res.ok) {
       pushToast(res.error.message, 'warning');
     }
+  };
+
+  const handleUpdateTeamColor = async (team: TeamId, colorId: TeamColorId) => {
+    const res = await updateTeam({ team, colorId });
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
+    }
+  };
+
+  const handleUpdateTeamName = async (
+    team: TeamId,
+    name: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await updateTeam({ team, name });
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
+      return { ok: false, error: res.error.message };
+    }
+    return { ok: true };
   };
 
   const handleStartMatch = async () => {
@@ -234,7 +276,7 @@ export function WaitingLobbyView({
                     className="mini-action-btn"
                     disabled={teamA.length >= teamCapacity}
                     onClick={() => void handleAssignRole(player.id, 'A')}
-                    title="Takım A'ya ata"
+                    title={`${teamAName} takımına ata`}
                   >
                     → A
                   </button>
@@ -245,7 +287,7 @@ export function WaitingLobbyView({
                     className="mini-action-btn"
                     disabled={teamB.length >= teamCapacity}
                     onClick={() => void handleAssignRole(player.id, 'B')}
-                    title="Takım B'ye ata"
+                    title={`${teamBName} takımına ata`}
                   >
                     → B
                   </button>
@@ -290,6 +332,10 @@ export function WaitingLobbyView({
             <ArrowLeftIcon size={15} />
             Çık
           </button>
+
+          <BrandMark compact />
+
+          <span className="header-vdivider" aria-hidden="true" />
 
           <h1 className="lobby-room-title">
             <span>{room.name}</span>
@@ -345,10 +391,21 @@ export function WaitingLobbyView({
           <div className="team-col">
             <div className="team-col-bar team-a" />
             <div className="team-col-head">
-              <h2 className="team-col-title" style={{ color: 'var(--team-a-bright)' }}>
-                <span className="team-dot team-dot-a" />
-                Takım A
-              </h2>
+              <div className="team-head-left">
+                <TeamColorPicker
+                  selectedColorId={teamAColorId}
+                  lockedColorId={teamBColorId}
+                  canEdit={canEditTeamA}
+                  teamLabel={teamAName}
+                  onSelectColor={(colorId) => void handleUpdateTeamColor('A', colorId)}
+                />
+                <InlineTeamNameEditor
+                  name={teamAName}
+                  colorCssVar="var(--team-a-bright)"
+                  canEdit={canEditTeamA}
+                  onSave={(nextName) => handleUpdateTeamName('A', nextName)}
+                />
+              </div>
               <span className="badge badge-muted tabular-nums">
                 {teamA.length}/{teamCapacity}
               </span>
@@ -369,12 +426,21 @@ export function WaitingLobbyView({
                 className="btn btn-team-a btn-sm btn-full"
                 disabled={myPlayer?.role === 'A' || teamA.length >= teamCapacity}
                 onClick={() => void handleSwitchRole('A')}
+                title={
+                  myPlayer?.role === 'A'
+                    ? `Bu takımdasın · ${teamAName}`
+                    : teamA.length >= teamCapacity
+                      ? `Takım Dolu · ${teamAName}`
+                      : `Katıl · ${teamAName}`
+                }
               >
-                {myPlayer?.role === 'A'
-                  ? 'Takım A’dasın'
-                  : teamA.length >= teamCapacity
-                    ? 'Takım A Dolu'
-                    : "Takım A'ya Katıl"}
+                <span className="btn-ellipsis">
+                  {myPlayer?.role === 'A'
+                    ? `Bu Takımdasın`
+                    : teamA.length >= teamCapacity
+                      ? `Takım Dolu`
+                      : `Katıl · ${teamAName}`}
+                </span>
               </button>
             </div>
           </div>
@@ -414,10 +480,21 @@ export function WaitingLobbyView({
           <div className="team-col">
             <div className="team-col-bar team-b" />
             <div className="team-col-head">
-              <h2 className="team-col-title" style={{ color: 'var(--team-b-bright)' }}>
-                <span className="team-dot team-dot-b" />
-                Takım B
-              </h2>
+              <div className="team-head-left">
+                <TeamColorPicker
+                  selectedColorId={teamBColorId}
+                  lockedColorId={teamAColorId}
+                  canEdit={canEditTeamB}
+                  teamLabel={teamBName}
+                  onSelectColor={(colorId) => void handleUpdateTeamColor('B', colorId)}
+                />
+                <InlineTeamNameEditor
+                  name={teamBName}
+                  colorCssVar="var(--team-b-bright)"
+                  canEdit={canEditTeamB}
+                  onSave={(nextName) => handleUpdateTeamName('B', nextName)}
+                />
+              </div>
               <span className="badge badge-muted tabular-nums">
                 {teamB.length}/{teamCapacity}
               </span>
@@ -438,12 +515,21 @@ export function WaitingLobbyView({
                 className="btn btn-team-b btn-sm btn-full"
                 disabled={myPlayer?.role === 'B' || teamB.length >= teamCapacity}
                 onClick={() => void handleSwitchRole('B')}
+                title={
+                  myPlayer?.role === 'B'
+                    ? `Bu takımdasın · ${teamBName}`
+                    : teamB.length >= teamCapacity
+                      ? `Takım Dolu · ${teamBName}`
+                      : `Katıl · ${teamBName}`
+                }
               >
-                {myPlayer?.role === 'B'
-                  ? 'Takım B’desin'
-                  : teamB.length >= teamCapacity
-                    ? 'Takım B Dolu'
-                    : "Takım B'ye Katıl"}
+                <span className="btn-ellipsis">
+                  {myPlayer?.role === 'B'
+                    ? `Bu Takımdasın`
+                    : teamB.length >= teamCapacity
+                      ? `Takım Dolu`
+                      : `Katıl · ${teamBName}`}
+                </span>
               </button>
             </div>
           </div>

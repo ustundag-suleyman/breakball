@@ -87,7 +87,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const pA = movingSnap.players.find((p) => p.id === 'pA')!;
     const speed = Math.hypot(pA.vx, pA.vy);
 
-    expect(speed).toBeGreaterThan(250);
+    expect(speed).toBeGreaterThan(180);
     expect(speed).toBeLessThanOrEqual(PHYSICS.playerMaxSpeed + 2);
 
     // Releasing input slows player down via friction/damping
@@ -223,7 +223,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const p1 = dash1.players.find((p) => p.id === 'pA')!;
     expect(p1.dashTriggered).toBe(true);
     expect(p1.dashCharges).toBe(2);
-    expect(p1.vx).toBeGreaterThan(450);
+    expect(p1.vx).toBeGreaterThan(350);
 
     // Holding dash continuously must NOT consume charges 2 & 3
     advanceTicks(engine, 30);
@@ -363,5 +363,261 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.reason).toBe('golden_goal');
     expect(summary?.wasOvertime).toBe(true);
     expect(summary?.winner).toBe('B');
+  });
+
+  it('uses exact v0.2 tuned speed constants (-30% player, -20% ball)', () => {
+    expect(PHYSICS.playerAcceleration).toBe(1470);
+    expect(PHYSICS.playerMaxSpeed).toBe(220.5);
+    expect(PHYSICS.dashImpulse).toBe(406);
+    expect(PHYSICS.dashMaxSpeed).toBe(476);
+    expect(PHYSICS.ballMaxSpeed).toBe(784);
+    expect(PHYSICS.kickImpulse).toBe(496);
+    expect(PHYSICS.playerDamping).toBe(0.9);
+    expect(PHYSICS.ballDamping).toBe(0.986);
+  });
+
+  it('emits bounce_net events with team ownership on back and side goal net impacts (including celebration)', () => {
+    const engine = new PhysicsEngine(defaultSettings, twoPlayers);
+    advancePastCountdown(engine);
+
+    const debug = engine.getDebugState();
+    const { width, height, goalWidth, goalDepth } = engine.field;
+    const goalTop = (height - goalWidth) / 2;
+    const goalBottom = (height + goalWidth) / 2;
+
+    // 1. Left goal back net (Team A's net)
+    debug.ball.x = -goalDepth + PHYSICS.ballRadius + 1;
+    debug.ball.y = height / 2;
+    debug.ball.vx = -225;
+    debug.ball.vy = 0;
+    const leftBackSnap = engine.step(FIXED_DT);
+    const leftNetEvent = leftBackSnap.events.find((e) => e.type === 'bounce_net');
+    expect(leftNetEvent).toBeDefined();
+    expect(leftNetEvent?.team).toBe('A');
+    expect(leftNetEvent?.intensity).toBeGreaterThan(0.4);
+    expect(leftNetEvent?.intensity).toBeLessThanOrEqual(1);
+
+    // 2. Right goal back net during goal_scored celebration (Team B's net)
+    // Note: step above already entered goal_scored since x < -ballRadius
+    expect(leftBackSnap.phase).toBe('goal_scored');
+    debug.ball.x = width + goalDepth - PHYSICS.ballRadius - 1;
+    debug.ball.y = height / 2;
+    debug.ball.vx = 300;
+    debug.ball.vy = 0;
+    const rightBackSnap = engine.step(FIXED_DT);
+    expect(rightBackSnap.phase).toBe('goal_scored');
+    const rightNetEvent = rightBackSnap.events.find((e) => e.type === 'bounce_net');
+    expect(rightNetEvent).toBeDefined();
+    expect(rightNetEvent?.team).toBe('B');
+
+    // 3. Side net (top and bottom inside right goal pocket)
+    debug.ball.x = width + 20;
+    debug.ball.y = goalTop + PHYSICS.ballRadius + 0.5;
+    debug.ball.vx = 0;
+    debug.ball.vy = -180;
+    const topSideSnap = engine.step(FIXED_DT);
+    const topSideEvent = topSideSnap.events.find((e) => e.type === 'bounce_net');
+    expect(topSideEvent).toBeDefined();
+    expect(topSideEvent?.team).toBe('B');
+
+    debug.ball.x = -20;
+    debug.ball.y = goalBottom - PHYSICS.ballRadius - 0.5;
+    debug.ball.vx = 0;
+    debug.ball.vy = 180;
+    const bottomSideSnap = engine.step(FIXED_DT);
+    const bottomSideEvent = bottomSideSnap.events.find((e) => e.type === 'bounce_net');
+    expect(bottomSideEvent).toBeDefined();
+    expect(bottomSideEvent?.team).toBe('A');
+
+    // 4. Soft touch <= 25 impact does NOT emit bounce_net
+    debug.ball.x = -goalDepth + PHYSICS.ballRadius + 0.1;
+    debug.ball.y = height / 2;
+    debug.ball.vx = -20;
+    debug.ball.vy = 0;
+    const softSnap = engine.step(FIXED_DT);
+    expect(softSnap.events.some((e) => e.type === 'bounce_net')).toBe(false);
+  });
+
+  it('tracks assists across dribbles, enforces 8s window, ignores opponent touches/own goals, and retains disconnected players in stats', () => {
+    const fourPlayers: MatchParticipant[] = [
+      { id: 'a1', nickname: 'AsistciA', team: 'A' },
+      { id: 'a2', nickname: 'GolcuA', team: 'A' },
+      { id: 'b1', nickname: 'DefansB', team: 'B' },
+      { id: 'b2', nickname: 'ForvetB', team: 'B' },
+    ];
+    const engine = new PhysicsEngine(
+      { format: '2v2', durationSeconds: 180, scoreLimit: 5 },
+      fourPlayers
+    );
+    advancePastCountdown(engine);
+
+    const kickBallWith = (playerId: string) => {
+      const debug = engine.getDebugState();
+      // Park other players away from the ball so only the intended kicker contacts it
+      let parkIndex = 0;
+      for (const [id, p] of debug.players.entries()) {
+        if (id !== playerId) {
+          p.x = 120 + parkIndex * 80;
+          p.y = 80;
+          p.vx = 0;
+          p.vy = 0;
+          parkIndex += 1;
+        }
+      }
+      const player = debug.players.get(playerId)!;
+      player.x = 500;
+      player.y = engine.field.height / 2;
+      player.vx = 0;
+      player.vy = 0;
+      player.kickCooldownMs = 0;
+      debug.ball.x = 500 + PHYSICS.kickRange - 8;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 0;
+      debug.ball.vy = 0;
+      engine.setPlayerInput(playerId, createBaseInput({ kick: true }));
+      engine.step(FIXED_DT);
+      engine.setPlayerInput(playerId, createBaseInput({ kick: false }));
+    };
+
+    const pushBallIntoGoal = (scoringTeam: 'A' | 'B') => {
+      const debug = engine.getDebugState();
+      debug.ball.x =
+        scoringTeam === 'A'
+          ? engine.field.width + PHYSICS.ballRadius + 2
+          : -PHYSICS.ballRadius - 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = scoringTeam === 'A' ? 100 : -100;
+      debug.ball.vy = 0;
+      return engine.step(FIXED_DT);
+    };
+
+    const resumeAfterGoal = () => {
+      advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+      advancePastCountdown(engine);
+    };
+
+    // Goal 1: a1 passes -> a2 dribbles (3 consecutive kicks) -> scores within 8s => assist credited to a1!
+    kickBallWith('a1');
+    advanceTicks(engine, 60); // 1s
+    kickBallWith('a2');
+    advanceTicks(engine, 30); // 1.5s
+    kickBallWith('a2');
+    advanceTicks(engine, 30); // 2.0s
+    kickBallWith('a2');
+    const goal1 = pushBallIntoGoal('A');
+    expect(goal1.lastGoal?.scorerId).toBe('a2');
+    expect(goal1.lastGoal?.assisterId).toBe('a1');
+    expect(goal1.lastGoal?.assisterNickname).toBe('AsistciA');
+    expect(goal1.lastGoal?.isOwnGoal).toBe(false);
+
+    // a1 leaves mid-match -> stats must still be preserved at match end
+    engine.removePlayer('a1');
+    resumeAfterGoal();
+
+    // Goal 2: kickoff reset cleared touch history; b1 touches -> a2 scores (opponent touch) => no assist
+    kickBallWith('b1');
+    advanceTicks(engine, 10);
+    kickBallWith('a2');
+    const goal2 = pushBallIntoGoal('A');
+    expect(goal2.lastGoal?.scorerId).toBe('a2');
+    expect(goal2.lastGoal?.assisterId).toBeNull();
+    resumeAfterGoal();
+
+    // Goal 3: own goal (a2 -> b1 into B's own net, scoringTeam = A) => isOwnGoal = true, assister = null
+    kickBallWith('a2');
+    advanceTicks(engine, 10);
+    kickBallWith('b1');
+    const goal3 = pushBallIntoGoal('A');
+    expect(goal3.lastGoal?.scoringTeam).toBe('A');
+    expect(goal3.lastGoal?.scorerId).toBe('b1');
+    expect(goal3.lastGoal?.isOwnGoal).toBe(true);
+    expect(goal3.lastGoal?.assisterId).toBeNull();
+    resumeAfterGoal();
+
+    // Goal 4: b1 passes to b2, >8 seconds elapse (490 ticks) before b2 scores => expired assist window => null
+    kickBallWith('b1');
+    advanceTicks(engine, 490);
+    kickBallWith('b2');
+    const goal4 = pushBallIntoGoal('B');
+    expect(goal4.lastGoal?.scorerId).toBe('b2');
+    expect(goal4.lastGoal?.assisterId).toBeNull();
+
+    const summary = engine.forceFinish('A', 'host_ended');
+    expect(summary.playerStats).toHaveLength(4);
+    const statA1 = summary.playerStats.find((s) => s.playerId === 'a1')!;
+    const statA2 = summary.playerStats.find((s) => s.playerId === 'a2')!;
+    const statB1 = summary.playerStats.find((s) => s.playerId === 'b1')!;
+    const statB2 = summary.playerStats.find((s) => s.playerId === 'b2')!;
+
+    expect(statA1).toMatchObject({ goals: 0, assists: 1, ownGoals: 0, isMvp: false });
+    expect(statA2).toMatchObject({ goals: 2, assists: 0, ownGoals: 0, isMvp: true });
+    expect(statB1).toMatchObject({ goals: 0, assists: 0, ownGoals: 1, isMvp: false });
+    expect(statB2).toMatchObject({ goals: 1, assists: 0, ownGoals: 0, isMvp: false });
+    expect(summary.mvpPlayerId).toBe('a2');
+    expect(summary.playerStats[0].playerId).toBe('a2');
+  });
+
+  it('computes deterministic MVP with tie-breakers and returns null MVP on 0-0 / zero-point matches', () => {
+    const fourPlayers: MatchParticipant[] = [
+      { id: 'a1', nickname: 'Alpha1', team: 'A' },
+      { id: 'a2', nickname: 'Alpha2', team: 'A' },
+      { id: 'b1', nickname: 'Beta1', team: 'B' },
+      { id: 'b2', nickname: 'Beta2', team: 'B' },
+    ];
+
+    // Case 1: 0-0 match -> mvpPlayerId is null
+    const zeroEngine = new PhysicsEngine(
+      { format: '2v2', durationSeconds: 180, scoreLimit: 3 },
+      fourPlayers
+    );
+    const zeroSummary = zeroEngine.forceFinish(null, 'host_ended');
+    expect(zeroSummary.mvpPlayerId).toBeNull();
+    expect(zeroSummary.playerStats.every((s) => s.isMvp === false)).toBe(true);
+
+    // Case 2: Equal points (3 pts each) -> winning team tie-breaker picks winner's player
+    const tieWinnerEngine = new PhysicsEngine(
+      { format: '2v2', durationSeconds: 180, scoreLimit: 3 },
+      fourPlayers
+    );
+    advancePastCountdown(tieWinnerEngine);
+
+    const scoreDirectly = (
+      engine: PhysicsEngine,
+      scoringTeam: 'A' | 'B',
+      scorerId: string,
+      scorerTeam: 'A' | 'B'
+    ) => {
+      const debug = engine.getDebugState();
+      debug.ball.x =
+        scoringTeam === 'A'
+          ? engine.field.width + PHYSICS.ballRadius + 2
+          : -PHYSICS.ballRadius - 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = scoringTeam === 'A' ? 100 : -100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = scorerId;
+      debug.ball.lastTouchedTeam = scorerTeam;
+      engine.step(FIXED_DT);
+      advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+      advancePastCountdown(engine);
+    };
+
+    // b1 scores 1 goal (3 pts), a2 scores 1 goal (3 pts), a1 scores 1 own goal? No, let's make A win 2-1:
+    // b1 (1G = 3 pts), a2 (1G = 3 pts), a1 (1G = 3 pts). Winner = A.
+    // Tie between a1 and a2 (both team A, 1G 0A 0OG): roster order picks a1 first!
+    // Give a1 an own goal so a2 beats a1 via fewer ownGoals!
+    scoreDirectly(tieWinnerEngine, 'B', 'b1', 'B'); // 0-1 (b1: 1G)
+    scoreDirectly(tieWinnerEngine, 'A', 'a1', 'A'); // 1-1 (a1: 1G)
+    scoreDirectly(tieWinnerEngine, 'A', 'a2', 'A'); // 2-1 (a2: 1G)
+    scoreDirectly(tieWinnerEngine, 'B', 'a1', 'A'); // 2-2 (a1: 1OG)
+    scoreDirectly(tieWinnerEngine, 'A', 'b2', 'B'); // 3-2 (b2: 1OG, Team A wins!)
+
+    const tieSummary = tieWinnerEngine.consumeEndSummaryIfFinished() ?? tieWinnerEngine.getEndSummary();
+    expect(tieSummary.winner).toBe('A');
+    // a2 (3 pts, winner A, 1G, 0OG) > a1 (3 pts, winner A, 1G, 1OG) > b1 (3 pts, loser B, 1G, 0OG) > b2 (0 pts, 1OG)
+    expect(tieSummary.mvpPlayerId).toBe('a2');
+    expect(tieSummary.playerStats.map((s) => s.playerId)).toEqual(['a2', 'a1', 'b1', 'b2']);
+    expect(tieSummary.playerStats[0].isMvp).toBe(true);
+    expect(tieSummary.playerStats.slice(1).every((s) => !s.isMvp)).toBe(true);
   });
 });

@@ -51,6 +51,12 @@ export function getPingTier(pingMs: number): 'good' | 'med' | 'bad' {
   return 'bad';
 }
 
+export function getFpsTier(fps: number): 'good' | 'med' | 'bad' {
+  if (fps >= 55) return 'good';
+  if (fps >= 40) return 'med';
+  return 'bad';
+}
+
 export function buildInviteUrl(code: string): string {
   if (typeof window === 'undefined') return `/room/${code}`;
   return `${window.location.origin}/room/${code}`;

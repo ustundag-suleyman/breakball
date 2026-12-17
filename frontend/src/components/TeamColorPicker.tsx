@@ -1,0 +1,146 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  TEAM_COLOR_PRESETS,
+  getTeamColorPreset,
+  type TeamColorId,
+} from '@breakball/shared';
+import { BanIcon, CheckIcon } from './Icons.tsx';
+
+interface TeamColorPickerProps {
+  selectedColorId: TeamColorId;
+  lockedColorId: TeamColorId;
+  canEdit: boolean;
+  teamLabel: string;
+  onSelectColor: (colorId: TeamColorId) => void;
+}
+
+export function TeamColorPicker({
+  selectedColorId,
+  lockedColorId,
+  canEdit,
+  teamLabel,
+  onSelectColor,
+}: TeamColorPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [hoveredColorId, setHoveredColorId] = useState<TeamColorId | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedPreset = getTeamColorPreset(selectedColorId);
+  const activeLabelPreset = hoveredColorId
+    ? getTeamColorPreset(hoveredColorId)
+    : selectedPreset;
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  if (!canEdit) {
+    return (
+      <span
+        className="color-swatch-trigger static"
+        style={{
+          backgroundColor: selectedPreset.primary,
+          boxShadow: `inset 0 0 0 2px ${selectedPreset.bright}`,
+        }}
+        title={`${teamLabel} rengi: ${selectedPreset.name}`}
+        aria-hidden="true"
+      />
+    );
+  }
+
+  return (
+    <div ref={wrapRef} className="color-picker-wrap">
+      <button
+        type="button"
+        className="color-swatch-trigger"
+        style={{
+          backgroundColor: selectedPreset.primary,
+          boxShadow: `inset 0 0 0 2px ${selectedPreset.bright}`,
+        }}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`${teamLabel} rengini seç (${selectedPreset.name})`}
+        title={`Takım rengini değiştir (${selectedPreset.name})`}
+        onClick={() => {
+          setHoveredColorId(null);
+          setOpen((prev) => !prev);
+        }}
+      />
+
+      {open && (
+        <div
+          className="color-popover"
+          role="listbox"
+          aria-label={`${teamLabel} renk paleti`}
+        >
+          <div className="color-popover-title">Takım Rengi</div>
+          <div className="color-popover-grid">
+            {TEAM_COLOR_PRESETS.map((preset) => {
+              const isSelected = preset.id === selectedColorId;
+              const isLocked = preset.id === lockedColorId && !isSelected;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  disabled={isLocked}
+                  className={`color-swatch-option${isSelected ? ' selected' : ''}${
+                    isLocked ? ' locked' : ''
+                  }`}
+                  style={{ backgroundColor: preset.primary }}
+                  title={isLocked ? `${preset.name} — Diğer takım tarafından seçili` : preset.name}
+                  aria-label={
+                    isLocked
+                      ? `${preset.name} (diğer takım tarafından seçili)`
+                      : preset.name
+                  }
+                  onMouseEnter={() => setHoveredColorId(preset.id)}
+                  onMouseLeave={() => setHoveredColorId(null)}
+                  onClick={() => {
+                    if (isLocked) return;
+                    setOpen(false);
+                    if (!isSelected) {
+                      onSelectColor(preset.id);
+                    }
+                  }}
+                >
+                  {isSelected ? (
+                    <CheckIcon size={14} />
+                  ) : isLocked ? (
+                    <BanIcon size={13} />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          <div className="color-popover-footer">
+            <span>{activeLabelPreset.name}</span>
+            {hoveredColorId === lockedColorId && hoveredColorId !== selectedColorId && (
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Kilitli</span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

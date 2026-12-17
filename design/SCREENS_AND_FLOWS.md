@@ -1,14 +1,14 @@
-# breakball — Ekranlar ve Kullanıcı Akışları
+# breakball — Ekranlar ve Kullanıcı Akışları `v0.2`
 
-Bu belge tüm ekranların düzenini, bileşenlerini, durumlarını (boş, yükleniyor, hata, sınır durumlar) ve uçtan uca kullanıcı yolculuklarını tanımlar.
+Bu belge `breakball v0.2` kapsamındaki tüm ekranların düzenini, bileşenlerini, durumlarını (boş, yükleniyor, hata, sınır durumlar) ve uçtan uca kullanıcı yolculuklarını tanımlar.
 
 ---
 
-## 1. Uçtan Uca Kullanıcı Akışı
+## 1. Uçtan Uca Kullanıcı Akışı (`v0.2`)
 
 ```mermaid
 flowchart TD
-    A[Ana Ekran /] -->|localStorage'da nick var| B[Kimlik Hazır]
+    A[Ana Ekran / · breakball v0.2] -->|localStorage'da nick var| B[Kimlik Hazır]
     A -->|Nick yok veya geçersiz| A1[Kullanıcı Adı Doğrulama]
     A1 --> B
 
@@ -17,7 +17,7 @@ flowchart TD
     INV -->|Nick var| INV2
 
     B -->|Lobi Oluştur| M1[Lobi Oluştur Modalı]
-    M1 -->|Oluşturuldu| L[Bekleme Lobisi]
+    M1 -->|Oluşturuldu| L[Bekleme Lobisi · breakball v0.2]
 
     B -->|Kodla Katıl / Açık Odadan Seç| INV2
     INV2 -->|Evet| M2[Şifreli Odaya Giriş Modalı]
@@ -27,19 +27,21 @@ flowchart TD
     INV2 -->|Oda Bulunamadı / Dolu| ERR[Hata Bildirimi / Ana Ekran]
 
     L -->|Takım A / B / İzleyici Seçimi| L
+    L -->|Takım Rengi 8 Palet + Takım Adı 2-18 kr| L
     L -->|Host: Ayar Güncelle / Kick / Ata| L
     L -->|Host: Maçı Başlat| G[Canlı Maç & 2D Arena HUD]
     L -->|Oyun Devam Ediyorsa Katılım| G
 
-    G -->|Gol| G1[Gol Kutlama Overlay + 2-3 sn Geri Sayım]
+    G -->|Gol · Esnek File + Gol/Asist Kaydı| G1[Gol Kutlama Overlay + Geri Sayım]
     G1 -->|Gol Limitine Ulaşılmadı| G
-    G1 -->|Gol Limitine Ulaşıldı| E[Maç Sonu Özet Ekranı]
+    G1 -->|Gol Limitine Ulaşıldı| E[Maç Sonu: Gol/Asist/MVP & Rövanş]
 
     G -->|Süre Bitti + Eşitlik| G2[Altın Gol / Uzatma]
     G2 -->|İlk Gol| E
     G -->|Süre Bitti + Fark Var| E
 
-    E -->|Tekrar Oyna| L
+    E -->|Hızlı Rövanş Oylaması: Tüm Oyuncular Onayladı| G
+    E -->|Host: Lobiye Dön| L
     E -->|Odadan Çık| A
     L -->|Odadan Çık / Kick| A
 ```
@@ -55,7 +57,7 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 
 ```text
 +----------------------------------------------------------------------------------+
-|  ● breakball                              [ ● Bağlı · 18 ms ]   [ 🔊 Ses ]       |
+|  ● breakball [v0.2]                         [ ● Bağlı · 18 ms ]   [ 🔊 Ses ]     |
 +----------------------------------------------------------------------------------+
 |                                                                                  |
 |  +-------------------------------+   +----------------------------------------+  |
@@ -81,33 +83,21 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 
 ### 2.3 Bileşen Detayları ve Kurallar
 - **Üst Bar (`64px` yükseklik)**:
-  - Sol: Geometrik top/saha ikonu + **`breakball`** wordmark (küçük harf, `Space Grotesk 700`, `letter-spacing: -0.03em`, neon lime vurgu noktası).
-  - Sağ: Sunucu bağlantı durumu rozeti (`Bağlı` yeşil nokta / `Bağlanıyor...` amber / `Çevrimdışı` kırmızı) + global ses aç/kapa ikonu.
-- **Sol Panel — Oyuncu Kimliği & Hızlı Aksiyon (`360–380px` sabit genişlik, `--bg-surface`, `radius-lg`)**:
-  - **Kullanıcı Adı Inputu**:
-    - `localStorage` (`breakball_nickname`) üzerinden otomatik doldurulur.
-    - Doğrulama: Baştaki/sondaki boşluk kırpılır; uzunluk `2–16` karakter; izin verilenler: harf (Türkçe dahil), rakam, `_`, `-` ve kelimeler arası tek boşluk (Backend `shared/` kuralıyla birebir hizalanır).
-    - Geçersizse Lobi Oluştur / Katıl tıklandığında input odaklanır, kırmızı hata mesajı görünür.
-  - **Lobi Oluştur** (`Primary`, `lg`, tam genişlik): Lobi Oluştur Modalını açar.
-  - **Oda Kodu ile Katıl**: 6 karakterli monospace input (`placeholder="A7K9P2"`) + sağında `Secondary` **Katıl** butonu. Kullanıcı tam davet linki (`.../room/A7K9P2`) yapıştırırsa son 6 karakter otomatik ayıklanır.
-- **Sağ Panel — Açık Odalar Listesi (esnek genişlik, max yükseklikte dahili kaydırma)**:
-  - Başlıkta canlı oda sayısı rozeti (`Açık Odalar · 4`) ve hızlı filtre pilleri (`Tümü`, `Bekliyor`, `Şifresiz`).
-  - Her satır:
-    - Sol: Oda adı (`font-weight: 600`), şifreliyse yanında kilit ikonu (`🔒`), altında ufak oda kodu (`#A7K9P2`).
-    - Orta: Format rozeti (`1v1` / `2v2` / `3v3`), oyuncu kapasitesi (`2/4`, `tabular-nums`), durum rozeti (`Bekliyor` yeşil / `Oyunda` amber).
-    - Sağ: Aksiyon butonu — yer varsa **Katıl**, maç devam ediyorsa veya takım slotları doluysa **İzle** (veya Backend politikasına göre **Katıl**).
-  - **Durumlar**: Boş liste (CTA'lı empty state), ilk bağlantı yükleme iskeleti (4 shimmer satır), sunucu erişim hatası (`Tekrar Dene`).
-- **Alt Sabit Kontrol Özeti Çubuğu (`56px`, `--bg-surface`, üstte `1px solid --border-subtle`)**:
-  - 4 net kontrol grubu, `<kbd>` tuş başlıkları + sade fare ikonu ile:
-    1. **Hareket**: `W` `A` `S` `D` / `↑` `↓` `←` `→`
-    2. **Vuruş (Basılı Tut)**: `Space` / `Sol Tık`
-    3. **Atılma (3 şarj · 5 sn)**: `Shift` / `B` / `Sağ Tık`
-    4. **Atılma + Vuruş**: `Orta Tık`
+  - Sol: `#59B300` top ikonu + **`breakball`** wordmark (`Space Grotesk 700`) + hemen sağında kompakt **`v0.2`** versiyon rozeti (`APP_VERSION` tek sabitinden okunur).
+  - Sağ: Sunucu bağlantı durumu rozeti (`Bağlı` `#4ade80` / `Bağlanıyor...` `#fbbf24` / `Çevrimdışı` `#f87171`) + global ses aç/kapa ikonu.
+- **Sol Panel — Oyuncu Kimliği & Hızlı Aksiyon (`360–380px`, `--bg-surface`, `radius-lg`)**:
+  - **Kullanıcı Adı Inputu**: `localStorage` (`breakball_nickname`) kalıcı, `2–16` karakter doğrulaması.
+  - **Lobi Oluştur** (`Primary`, `#59B300` arka plan + `#081105` metin, `lg`, tam genişlik): Lobi Oluştur Modalını açar.
+  - **Oda Kodu ile Katıl**: 6 karakterli monospace input (`placeholder="A7K9P2"`) + `Secondary` **Katıl** butonu. Yapıştırılan `/room/A7K9P2` linkinden 6 karakteri otomatik ayıklar.
+- **Sağ Panel — Açık Odalar Listesi**:
+  - Başlıkta canlı oda sayısı (`Açık Odalar · 4`) ve hızlı filtre pilleri (`Tümü`, `Bekliyor`, `Şifresiz`).
+  - Satırlarda oda adı, şifre kilidi (`🔒`), kod (`#A7K9P2`), format (`1v1`/`2v2`/`3v3`), kapasite (`2/4`, `tabular-nums`), durum (`Bekliyor`/`Oyunda`) ve **Katıl** / **İzle** aksiyonu.
+  - Boş, Yükleniyor (4 shimmer satır) ve Hata (`Tekrar Dene`) durumları tam destekli.
+- **Alt Sabit Kontrol Özeti Çubuğu (`56px`, `--bg-surface`)**:
+  - 4 kontrol grubu: **Hareket** (`WASD`/`↑↓←→`), **Vuruş** (`Space`/`Sol Tık`), **Atılma (3 şarj · 5 sn)** (`Shift`/`B`/`Sağ Tık`), **Atılma + Vuruş** (`Orta Tık`).
 
 ### 2.4 Doğrudan Davet Linki Akışı (`/room/:code`)
-- Kullanıcı doğrudan `/room/A7K9P2` adresini açtığında:
-  - `localStorage`'da geçerli kullanıcı adı **varsa**: Doğrudan odaya katılım isteği gönderilir (şifreliyse Şifreli Odaya Giriş Modalı açılır).
-  - Kullanıcı adı **yoksa**: Küçük bir `"Odaya Katıl (#A7K9P2)"` kartında yalnızca Kullanıcı Adı sorulur ve **Devam Et** ile aynı akış sürer.
+- `localStorage`'da geçerli kullanıcı adı varsa doğrudan katılır (şifreliyse Şifreli Odaya Giriş Modalı açılır); yoksa `"Odaya Katıl (#A7K9P2)"` hızlı kullanıcı adı modalı açılır.
 
 ---
 
@@ -140,13 +130,13 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 +--------------------------------------------------+
 ```
 
-### 3.2 Varsayılanlar ve Doğrulama (`shared/VALIDATION` ile hizalı)
-- **Oda Adı**: Zorunlu (`2–32` karakter). Boş bırakılıp gönderilirse inline hata: `"Oda adı en az 2 karakter olmalıdır."`
-- **Maç Formatı**: `1v1` / `2v2` (varsayılan) / `3v3`. Seçili seçeneğin altında 1 satırlık kapasite/saha ipucu (`"Takım başına 2 oyuncu · Orta boyutlu saha"`).
+### 3.2 Varsayılanlar ve Doğrulama
+- **Oda Adı**: Zorunlu (`2–32` karakter).
+- **Maç Formatı**: `1v1` / `2v2` (varsayılan) / `3v3`. Seçili segment `#59B300` arka plan + `#081105` koyu metin.
 - **Maç Süresi**: `2 dk` (`120`) / `3 dk` (`180`, varsayılan) / `5 dk` (`300`).
 - **Gol Limiti**: `3` (varsayılan) / `5` / `Limitsiz` (`0`).
-- **Oda Şifresi**: İsteğe bağlı (`0` veya `1–32` karakter), göster/gizle butonu.
-- **Gönderim**: Tıklandığında buton `"Oluşturuluyor..."` durumuna geçer, çift tıklama engellenir. Başarıda doğrudan Bekleme Lobisine (`/room/:code`) yönlendirilir.
+- **Oda Şifresi**: İsteğe bağlı (`0` veya `1–32` karakter).
+- Yeni oluşturulan odada varsayılan takımlar: **Takım A** (`violet` — Lila) ve **Takım B** (`orange` — Mercan).
 
 ---
 
@@ -172,34 +162,37 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 
 | Hata Kodu / Senaryo | Görünüm | Kullanıcı Mesajı ve Kurtarma |
 | :--- | :--- | :--- |
-| **Yanlış Şifre (`INVALID_PASSWORD`)** | Modal açık kalır, input kırmızı kenarlık + `240ms` hafif yatay sallanma (`reduced-motion` hariç), metin seçilir | `"Şifre hatalı, lütfen tekrar dene."` |
-| **Oda Bulunamadı (`ROOM_NOT_FOUND`)** | Modal kapanır, kırmızı/uyarı tost + oda listesi yenilenir | `"Bu oda artık mevcut değil veya kapandı."` |
+| **Yanlış Şifre (`INVALID_PASSWORD`)** | Modal açık kalır, input kırmızı kenarlık + `240ms` hafif sallanma, metin seçilir | `"Şifre hatalı, lütfen tekrar dene."` |
+| **Oda Bulunamadı (`ROOM_NOT_FOUND`)** | Modal kapanır, uyarı tostu + oda listesi yenilenir | `"Bu oda artık mevcut değil veya kapandı."` |
 | **Oda / Takım Dolu (`ROOM_FULL` / `TEAM_FULL`)** | Inline uyarı veya izleyici seçeneği | `"Oda/takım kapasitesi dolu. Yer açıldığında veya izleyici olarak katılabilirsin."` |
 | **Geçersiz Kod** | Ana ekrandaki kod inputu altında inline hata | `"Oda kodu 6 karakter olmalıdır."` |
 | **Çok Fazla Deneme (`RATE_LIMITED`)** | Modal içinde uyarı bandı, buton kısa süre disabled | `"Çok fazla deneme yaptın. Birkaç saniye sonra tekrar dene."` |
 
 ---
 
-## 5. Ekran 4 — Bekleme Lobisi (Waiting Lobby)
+## 5. Ekran 4 — Bekleme Lobisi (`v0.2`: Versiyon Rozeti + Takım Rengi + Takım Adı)
 
 ### 5.1 Yerleşim İskeleti (Desktop >= 1280px)
 
 ```text
 +----------------------------------------------------------------------------------+
-| [← Çık]  Derbi Arena 🔒  [2v2]    Kod: [#A7K9P2]  [🔗 Davet Linkini Kopyala]     |
+| [← Çık]  ● breakball [v0.2] | Derbi Arena 🔒 [2v2]  [#A7K9P2] [🔗 Davet Kopyala] |
 +----------------------------------------------------------------------------------+
 | +--------------------+  +----------------+  +--------------------+  +----------+ |
-| | TAKIM A (Lila) 2/2 |  | İZLEYİCİLER (1)|  | TAKIM B (Mercan)1/2|  | SOHBET   | |
+| | 🟣 Şimşekler ✎ 2/2 |  | İZLEYİCİLER (1)|  | 🟠 Kartallar ✎ 1/2 |  | SOHBET   | |
 | |--------------------|  |----------------|  |--------------------|  |----------| |
 | | 👑 Kaptan_99 (Sen) |  | • İzleyici_01  |  | • Mert_TR          |  | Sistem:  | |
-| |       [→ B][İzl]   |  |   [← A][B →][✕]|  |      [← A][İzl][✕] |  | Mert     | |
-| | • Zeynep           |  |                |  |                    |  | katıldı. | |
-| |    [→ B][İzl][✕]   |  |                |  | +----------------+ |  |          | |
-| |                    |  |                |  | |   Boş Slot     | |  | Kaptan:  | |
-| |                    |  |                |  | +----------------+ |  | Hazır    | |
-| |                    |  |                |  |                    |  | mıyız?   | |
-| |                    |  |                |  |                    |  |----------| |
-| | [ Takım A Dolu ]   |  | [ İzleyici Ol ]|  | [Takım B'ye Katıl] |  | [Mesaj..]| |
+| |       [→ B][İzl]   |  |   [← A][B →][✕]|  |      [← A][İzl][✕] |  | Şimşekler| |
+| | • Zeynep           |  |                |  |                    |  | rengi    | |
+| |    [→ B][İzl][✕]   |  |                |  | +----------------+ |  | değişti. | |
+| |                    |  |                |  | |   Boş Slot     | |  |          | |
+| |   +-------------+  |  |                |  | +----------------+ |  | Kaptan:  | |
+| |   | TAKIM RENGİ |  |  |                |  |                    |  | Hazır    | |
+| |   | ✓🟣 ⊘🟠 🔵 🔴|  |  |                |  |                    |  | mıyız?   | |
+| |   |  🟡 🩵 🩷 💜 |  |  |                |  |                    |  |----------| |
+| |   | Lila        |  |  |                |  |                    |  | [Mesaj..]| |
+| |   +-------------+  |  |                |  |                    |  |          | |
+| | [ Takım Dolu ]     |  | [ İzleyici Ol ]|  | [Katıl · Kartallar]|  |          | |
 | +--------------------+  +----------------+  +--------------------+  +----------+ |
 +----------------------------------------------------------------------------------+
 | MAÇ AYARLARI (Host): Format [1v1|●2v2|3v3]  Süre [2|●3|5dk]  Gol [●3|5|∞]        |
@@ -207,54 +200,58 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 +----------------------------------------------------------------------------------+
 ```
 
-### 5.2 Bileşen ve Etkileşim Kuralları
-- **Üst Lobi Başlığı**:
-  - **Odadan Çık**: Tek tıkla ana ekrana döner (maç başlamadığı için onay modalı gerekmez).
-  - **Oda Adı + Kilit ikonu + Format Rozeti (`2v2`)**.
-  - **6 Karakterli Oda Kodu Kapsülü** (`#A7K9P2`): Tıklandığında kodu panoya kopyalar.
-  - **Davet Linkini Kopyala**: Tam URL'yi (`${origin}/room/${code}`) kopyalar, buton `2000 ms` boyunca yeşil tonlu `"Kopyalandı ✓"` metnine dönüşür.
-- **3 Sütunlu Kadro Alanı**:
-  - **Takım A (Sol — Lila `#a78bfa`)**: Üst kenarda `3px` lila vurgu şeridi, `mevcut/kapasite` sayacı (`1/2`), dolmayan yerler için kesikli çerçeveli `"Boş Slot"` yer tutucusu. Altında **Takım A'ya Katıl** butonu (kullanıcı zaten bu takımdaysa gizli/pasif, takım doluysa `"Takım A Dolu"` disabled).
-  - **İzleyiciler (Orta — Slate `#94a3b8`)**: İzleyici listesi + altında **İzleyici Ol** butonu.
-  - **Takım B (Sağ — Mercan `#fb923c`)**: Takım A'nın simetriği, mercan vurgu şeridi ve **Takım B'ye Katıl** butonu.
-  - **Oyuncu Kartı**:
-    - Sol: Takım renginde dairesel mini disk (`12px`) + kullanıcı adı + `(Sen)` etiketi + Host ise altın taç (`👑`).
-    - Sağ (yalnızca Host görür, kendi satırında Kick yok):
-      - Kompakt ikon/pill aksiyonlar: **Takıma Ata** (`A` / `B` / `İzleyici`) ve **Odadan At (`✕` Danger)**.
-      - Kick tıklandığında yanlışlıkla atmayı önlemek için küçük satır içi onay (`Emin misin? [At] [Vazgeç]`) veya doğrudan kısa bildirim. **Önerilen**: Tek tık + 1 adımlı küçük popover onay (`"{nick} odadan atılsın mı?"`).
-- **Alt Ayarlar ve Başlat Çubuğu**:
-  - **Host görünümü**: Format (`1v1`/`2v2`/`3v3`), Süre (`2`/`3`/`5 dk`), Gol Limiti (`3`/`5`/`Limitsiz`) canlı güncellenebilir. Format küçültüldüğünde fazla oyuncular sunucu tarafından izleyiciye taşınır ve sohbette sistem mesajı görünür.
-  - **Host olmayan görünüm**: Aynı ayarlar salt okunur rozet olarak gösterilir; sağda `"Host'un maçı başlatması bekleniyor..."` statüsü.
-  - **Maçı Başlat Butonu (`Primary`, `lg`)**:
-    - Aktif olma şartı: Hem Takım A'da hem Takım B'de **en az 1 oyuncu** bulunması.
-    - Şart sağlanmıyorsa buton `disabled` + yanında/tooltip'inde net sebep: `"Her iki takımda en az 1 oyuncu gerekli"`.
-- **Host Devri (Edge Case)**:
-  - Host ayrıldığında yeni Host olan oyuncuya bilgi tostu (`"Artık odanın hostu sensin 👑"`) ve sohbette sistem mesajı (`"Host yetkisi {nick} oyuncusuna geçti"`) gösterilir; ayarlar ve **Maçı Başlat** anında açılır.
-- **Lobi Sohbeti**:
-  - Sağ sütun (`300–320px`, dar ekranda alt blok).
-  - Sistem mesajları italik `--text-muted` (`"Zeynep Takım A'ya geçti"`).
-  - Oyuncu mesajları: takım rengi noktası + kalın kullanıcı adı + mesaj metni (HTML escape / plain text).
-  - Alt giriş: max `200` karakter, Enter ile gönder. Spam koruması tetiklenirse input altında `2 sn` `"Çok hızlı mesaj gönderiyorsun, biraz bekle."` uyarısı.
+### 5.2 Üst Lobi Başlığı (`v0.2`)
+- **Odadan Çık (`← Çık`)**: Tek tıkla ana ekrana döner.
+- **Kompakt Marka + Sürüm**: `● breakball` (`18px`) + **`[v0.2]`** versiyon rozeti + ince dikey ayırıcı (`1px × 20px` `--border-default`).
+- **Oda Bilgisi**: Oda adı + şifreliyse kilit ikonu (`🔒`) + format rozeti (`2v2`).
+- **Paylaşım**: 6 karakterli oda kodu kapsülü (`#A7K9P2`, tıkla-kopyala) + **Davet Linkini Kopyala** (`2000 ms` boyunca `"Kopyalandı ✓"`).
+
+### 5.3 Takım Rengi Seçimi Akışı (`v0.2`)
+- **Konum**: Takım A ve Takım B sütun başlıklarının en solunda `24×24px` dairesel renk swatch tetikleyicisi.
+- **Yetki**:
+  - **Host**: Her iki takımın rengini de değiştirebilir.
+  - **Host olmayan oyuncular**: Sunucu politikasına göre kendi bulundukları takımın rengini düzenleyebilir (ya da yalnızca Host yetkili kılınmışsa salt okunur renk noktası olarak görünür; `canEditTeam` yetki bayrağı ile yönetilir).
+  - **İzleyiciler**: Her zaman salt okunur renk noktası görür.
+- **Swatch Popover Etkileşimi**:
+  1. Renk noktasına tıklandığında başlığın hemen altında `4×2` düzeninde **8 hazır renk** açılır (`violet`, `orange`, `blue`, `crimson`, `gold`, `cyan`, `pink`, `magenta`).
+  2. Mevcut seçili renk `✓` işareti ve beyaz dış halka ile belirtilir.
+  3. **Çakışma Koruması**: Karşı takımın seçtiği renk `opacity: 0.28`, çapraz/kilit simgesi (`⊘`) ve `disabled` durumdadır (`title="Diğer takım tarafından seçili"`). Tıklanamaz ve sunucu tarafında da reddedilir.
+  4. Geçerli bir renge tıklandığında popover kapanır; sütun üst şeridi (`3px`), oyuncu mini diskleri, Katıl butonu ve tüm bağlı oyuncuların ekranı anında güncellenir.
+
+### 5.4 Takım İsmi Düzenleme Akışı (`v0.2`)
+- **Okuma Hali**: Sütun başlığında renk noktasının yanında takım adı (varsayılan `"Takım A"` / `"Takım B"`, uzun adlar `text-overflow: ellipsis` ile kırpılır, `title` tam adı gösterir) + yetkili kullanıcılar için yanında zarif kalem (`✎`) ikonu.
+- **Düzenleme Hali**: Takım adına veya `✎` ikonuna tıklandığında metin satır içi (inline) `<input>` alanına dönüşür (`maxLength: 18`), yanında `✓` (Kaydet) ve `✕` (İptal) butonları belirir.
+- **Doğrulama ve Kısayollar**:
+  - `2–18` karakter (baştaki/sondaki boşluklar kırpılır).
+  - `Enter` veya `✓`: Kaydeder ve sunucuya gönderir.
+  - `Escape` veya `✕`: Değişikliği iptal edip önceki ada döner.
+  - Geçersiz girişte (ör. 1 karakter veya boş) kırmızı çerçeve + `"Takım adı 2–18 karakter olmalıdır."` mikro uyarısı görünür.
+- **Tutarlı Kullanım**: Kaydedilen özel takım adları ve renkleri **Lobi sütunu**, **Katıl butonu** (`"Katıl · {TakımAdı}"` — Türkçe ek uyumu hatası olmadan), **Maç içi skor tabelası**, **Gol kutlama bannerı**, **Saha kaleleri/oyuncuları** ve **Maç sonu özeti + MVP tablosunda** birebir kullanılır.
+
+### 5.5 Kadro, Host Kontrolleri ve Lobi Sohbeti
+- **Oyuncu Kartı**: Seçili takım renginde `12px` mini disk + kullanıcı adı + `(Sen)` etiketi + Host için altın taç (`👑`). Host diğer satırlarda hızlı **Takıma Ata** (`A`/`B`/`İzl`) ve popover onaylı **Kick (`✕`)** görür.
+- **Alt Ayarlar & Maçı Başlat**: Host format (`1v1`/`2v2`/`3v3`), süre (`2`/`3`/`5 dk`) ve gol limitini (`3`/`5`/`Limitsiz`) canlı günceller. **Maçı Başlat** (`Primary`, `#59B300`, `lg`) her iki takımda en az 1 oyuncu olduğunda aktif olur.
+- **Lobi Sohbeti**: Sağ sütun (`300–320px`), takım renkli noktalı oyuncu mesajları + italik sistem bildirimleri (takım adı/renk değişikliği, katılım, host devri), `200` karakter sınırı ve spam koruması.
 
 ---
 
-## 6. Ekran 5 — Canlı Maç Ekranı & 2D Arena HUD
+## 6. Ekran 5 — Canlı Maç Ekranı & 2D Arena HUD (`v0.2`)
 
 ### 6.1 Yerleşim İskeleti (Tam Ekran `100vw × 100vh`)
 
 ```text
 +----------------------------------------------------------------------------------+
-|                          +----------------------------+          [● 24ms][🔊][⛶] |
-|                          | [Lila] 2  02:14  1 [Mercan]|          [☰]             |
-|                          |        Hedef: 3 Gol        |                          |
-|                          +----------------------------+                          |
+|                       +---------------------------------+  [● 60 FPS | ● 24 ms]  |
+|                       | [🟣 Şimşekler] 2  02:14  1 [Kartallar 🟠]   [🔊][⛶][☰]  |
+|                       |           Hedef: 3 Gol          |                        |
+|                       +---------------------------------+                        |
 |                                                                                  |
 |        +================================================================+        |
 |        |                               |                                |        |
 |     +--|          ● Kaptan             |                                |--+     |
-|     |  |            ••○                |           ○ Top                |  |     |
-|     |  |                            (  +  )                             |  |     |
-|     |  |                               |                  ● Mert        |  |     |
+|     |~~|            ••○                |           ○ Top                |~~|     |
+|     |~~|          (sıkı halka)      (  +  )                             |~~|     |
+|     |~~|                               |                  ● Mert        |~~|     |
 |     +--|                               |                    •••         |--+     |
 |        |                               |                                |        |
 |        +================================================================+        |
@@ -266,85 +263,83 @@ Kullanıcının hesap açmadan saniyeler içinde kullanıcı adını belirleyip 
 +----------------------------------------------------------------------------------+
 ```
 
-### 6.2 HUD Bileşenleri
+### 6.2 HUD Bileşenleri (`v0.2` Güncellemeleri)
 1. **Üst Orta Skor Tabelası (Floating Glass Capsule)**:
-   - Konum: `top: 16px`, yatayda ortalanmış, `--bg-glass` + `backdrop-filter: blur(12px)`, `radius-xl`, `--shadow-hud`.
-   - Sol blok: `4px` dikey Takım A (`#a78bfa`) şeridi + `"TAKIM A"` (kısa etiket) + büyük `Score HUD` rakamı (`28px`).
-   - Orta blok:
-     - Normal süre: `MM:SS` (`tabular-nums`, `--font-mono`). Son `10` saniyede renk `--status-warning` olur.
-     - **Altın Gol (Uzatma)**: Kronometre alanı altın vurgu (`--status-warning`) ile `+MM:SS` sayar ve kapsülün hemen altında parlayan **`★ ALTIN GOL — İLK GOL KAZANIR`** rozeti belirir.
-   - Sağ blok: Büyük `Score HUD` rakamı + `"TAKIM B"` + `4px` dikey Takım B (`#fb923c`) şeridi.
+   - Konum: `top: 16px`, yatayda ortalanmış, `--bg-glass` + `blur(12px)`, `radius-xl`.
+   - **Sol Blok**: `4px` dikey **Takım A seçili rengi** şeridi + **Takım A özel adı** (`max-width: 120px`, `ellipsis`) + büyük `Score HUD` rakamı (`28px`).
+   - **Orta Blok**: `MM:SS` kronometre (`tabular-nums`, son `10 sn` amber `#fbbf24`); uzatmada `+MM:SS` ve altında **`★ ALTIN GOL — İLK GOL KAZANIR`** rozeti.
+   - **Sağ Blok**: Büyük `Score HUD` rakamı + **Takım B özel adı** (`max-width: 120px`, `ellipsis`) + `4px` dikey **Takım B seçili rengi** şeridi.
    - Alt mikro satır: `Hedef: 3 Gol` (veya `Limitsiz`).
 2. **Sağ Üst Yardımcı Kontroller (`top: 16px; right: 16px`)**:
-   - **Ping Rozeti**: Canlı `ms` göstergesi (`<60 ms` `#34d399`, `60–120 ms` `#fbbf24`, `>120 ms` `#f87171`), `tabular-nums`.
-   - **Ses Aç/Kapa (`36×36px`)**: Web Audio API seslerini anında susturur/açar, `localStorage` ile hatırlanır (`M` kısayolu).
-   - **Tam Ekran (`36×36px`)**: Browser Fullscreen API toggle (`F` kısayolu).
-   - **Menü (`36×36px` veya `Esc`)**: Hafif glass modal açar — maç arkada akmaya devam eder:
-     - Kontrol özeti hatırlatması
-     - Ses seviyesi/aç-kapa
-     - **Lobiye Dön** (yalnızca Host için maçı sonlandırıp lobiye dönme veya bireysel çıkış)
-     - **Odadan Çık** (Danger — ana ekrana döner)
+   - **Birleşik Canlı FPS + Ping Kapsülü (`v0.2`)**:
+     - Görünüm: `[ ● 60 FPS | ● 24 ms ]` — tek kompakt glass kapsül (`height: 36px`), `tabular-nums`, sabit genişlikli metrik bölmeleri (sayı değişirken kayma yapmaz).
+     - **FPS Renk Eşikleri**: `>= 55` yeşil (`#4ade80`), `40–54` sarı (`#fbbf24`), `< 40` kırmızı (`#f87171`).
+     - **Ping Renk Eşikleri**: `< 60 ms` yeşil (`#4ade80`), `60–120 ms` sarı (`#fbbf24`), `> 120 ms` kırmızı (`#f87171`).
+   - **Ses Aç/Kapa (`36×36px`, `M`)**, **Tam Ekran (`36×36px`, `F`)**, **Menü (`36×36px`, `Esc`)**.
 3. **Sol Alt Maç İçi Sohbet (`bottom: 16px; left: 16px`, `max-width: 320px`)**:
-   - **Pasif (Oyun) Hali**: Arka plan şeffaf/çok hafif gölge, `pointer-events: none` (fare şut/dash tıklamalarını engellemez). Son 5 mesaj gösterilir, 7 saniye sonra opaklık `0.35`'e düşer.
-   - **Aktif (Yazma) Hali**: `Enter` veya `T` tuşuyla açılır; `--bg-glass` çerçeve ve input odaklanır. Yazarken tüm oyun klavye girdileri durdurulur. `Enter` mesajı yollar ve kapatır; `Esc` iptal eder ve kapatır.
-4. **2D Arena Canvas Elemanları (Detaylı çizim ölçüleri `HANDOFF_FRONTEND.md` içinde)**:
-   - Köşeleri yuvarlatılmış kaleler, metalik direkler, gece stadyumu projektör ambiyansı.
-   - Dairesel oyuncu diskleri:
-     - Takım rengi gövde + yerel oyuncu için ince neon lime kimlik halkası.
-     - Disk üstünde okunabilir kullanıcı adı etiketi.
-     - Diskin hemen altında **3 adet dash şarj noktası** (dolu = parlak, yenilenen = 5 sn içinde aşamalı dolan, boş = sönük).
-     - `Space` / `Sol Tık` basılı tutulurken oyuncunun etrafında net **vuruş halkası (kick ring)**; şut anında kısa patlama halkası.
+   - Pasifken `pointer-events: none`, son 5 mesaj (7 sn sonra opaklık `0.35`). `Enter`/`T` ile açılır, yazarken oyun girdileri durdurulur. Oyuncu mesaj noktaları takımın güncel özel rengini taşır.
+4. **2D Arena Canvas Elemanları (`v0.2` Yenilikleri)**:
+   - **Yeşil Gece Stadyumu Çimi**: `#152814` / `#1a3118` şeritler ve `#59B300` tonlu hafif köşe projektör ambiyansı.
+   - **Esnek Kale Fileleri**: Sol kale Takım A renginde, sağ kale Takım B renginde çizilir. Top fileye çarptığında veya gol olduğunda temas noktası etrafındaki ağ düğümleri dışa doğru esneyip dalgalanır ve `bounce_net` kumaş/ip hışırtı sesi çalar.
+   - **Yenilenmiş Vuruş Halkası (Space / Sol Tık)**: Büyük `kickRange` halkası yerine karakterin dış sınırının hemen etrafında (`playerRadius + 2..4px`) yumuşak, yarı saydam, `shadowBlur` kullanmayan 60+ FPS dostu ince vurgu halkası; vuruş anında karakterden dışa kısa ve zarif bir şut dalgası yayılır.
+   - **Oyuncu Diski & 3 Dash Noktası**: Seçili takım renginde disk, yerel oyuncu için `#59B300`/`#7ce01b` kimlik vurgusu, üstte isim, altta 3 adet 5 saniyelik kademeli dolan dash şarj noktası.
 5. **Gol Kutlama Overlay'i ve Santra Geri Sayımı**:
-   - **Gol Anı (`~1.5 sn`)**:
-     - Ekranın üst-orta / merkez alanında golü atan takımın renginde parlayan geniş banner:
-       - Büyük başlık: **`GOL!`** (kendi kalesine ise **`KENDİ KALESİNE!`**)
-       - Alt satır: **`{OyuncuAdı} · Takım A`** ve güncellenen skor (`2 — 1`)
-     - Canvas kenarlarında kısa takım rengi projektör parlaması.
-   - **Santra Geri Sayımı (`2–3 sn`, sunucu geri sayım süresine bağlı)**:
-     - Oyuncular santra pozisyonuna yerleşirken merkezde yüksek kontrastlı **`3` → `2` → `1` → `BAŞLA!`** büyük sayacı (`Space Grotesk 72px`, kısa pop animasyonu).
-6. **Bağlantı Kesintisi / İzleyici Durumları**:
-   - **İzleyici Modu**: Sağ altta ince glass rozet (`👁 İzleyici Modu`) — klavye/fare oyun girdisi gönderilmez.
-   - **Bağlantı Koptu**: Üst orta skor tabelasının altında amber/kırmızı şerit: `"Bağlantı koptu, yeniden bağlanılıyor..."`. Geri geldiğinde otomatik kaybolur.
+   - Gol atan takımın güncel özel renginde banner: **`GOL!`** (veya **`KENDİ KALESİNE!`**), altında **`{GolcüAdı} · {TakımAdı}`** (asist varsa ikinci mikro satır: `Asist: {AsistçiAdı}`) ve güncellenen skor (`2 — 1`).
+   - Ardından santra geri sayımı: **`3` → `2` → `1` → `BAŞLA!`**.
+6. **İzleyici Modu & Bağlantı Kesintisi**: Sağ altta `👁 İzleyici Modu` rozeti; bağlantı koparsa üst ortada `"Bağlantı koptu, yeniden bağlanılıyor..."` bandı.
 
 ---
 
-## 7. Ekran 6 — Maç Sonu Özet Ekranı (Post-Match Summary)
+## 7. Ekran 6 — Maç Sonu Özeti: Gol / Asist / MVP & Hızlı Rövanş (`v0.2`)
 
-### 7.1 Yerleşim İskeleti (`lg` glass modal, `520px`, arka planda bulanık saha)
+### 7.1 Yerleşim İskeleti (`lg` glass modal, `580px`, arka planda bulanık saha)
 
 ```text
-+------------------------------------------------------+
-|                ★ ALTIN GOLLE ZAFER ★  (varsa)        |
-|                   TAKIM A KAZANDI                    |
-|                                                      |
-|                  [Lila] 3  —  2 [Mercan]             |
-|                     Maç Süresi: 03:18                |
-|                                                      |
-|  +----------------------+  +----------------------+  |
-|  | TAKIM A (Lila)       |  | TAKIM B (Mercan)     |  |
-|  | • Kaptan_99  ⚽ 2    |  | • Mert_TR    ⚽ 1    |  |
-|  | • Zeynep     ⚽ 1    |  | • Deniz      ⚽ 1    |  |
-|  +----------------------+  +----------------------+  |
-|                                                      |
-|     [   Odadan Çık   ]      [  ↻ Tekrar Oyna  ]      |
-|       (Host bekliyor notu — host değilse)            |
-+------------------------------------------------------+
++------------------------------------------------------------------+
+|                  ★ ALTIN GOLLE ZAFER ★  (varsa)                  |
+|                      ŞİMŞEKLER KAZANDI                           |
+|                                                                  |
+|            [🟣 Şimşekler]  3  —  2  [Kartallar 🟠]               |
+|                       Maç Süresi: 03:18                          |
+|                                                                  |
+|  MAÇ İSTATİSTİKLERİ                                              |
+|  +------------------------------------------------------------+  |
+|  | OYUNCU                     TAKIM             GOL    ASİST  |  |
+|  |------------------------------------------------------------|  |
+|  |▍🟣 Kaptan_99  [★ MVP]      Şimşekler          2       1    |  |
+|  | 🟣 Zeynep                  Şimşekler          1       1    |  |
+|  | 🟠 Mert_TR                 Kartallar          2       0    |  |
+|  | 🟠 Deniz                   Kartallar          0       1    |  |
+|  +------------------------------------------------------------+  |
+|                                                                  |
+|  [  ↻ Hızlı Rövanş (1/4)  ]  ← Oy verilince: [✓ Rövanş İstendi (2/4)]
+|     Tüm aktif oyuncular onayladığında maç anında yeniden başlar  |
+|                                                                  |
+|            [ ← Lobiye Dön (Host) ]     [ Odadan Çık ]            |
++------------------------------------------------------------------+
 ```
 
-### 7.2 Davranış Kuralları
-- **Kazanan Vurgusu**:
-  - Takım A kazandıysa üst kenarda Lila (`#a78bfa`) ışıltı + `"TAKIM A KAZANDI"`.
-  - Takım B kazandıysa üst kenarda Mercan (`#fb923c`) ışıltı + `"TAKIM B KAZANDI"`.
-  - Altın Gol ile bittiyse üstte altın rozet: `"★ ALTIN GOLLE ZAFER"`.
-- **İstatistik Esnekliği**: Backend oyuncu bazlı gol sayısını gönderiyorsa satır yanında `⚽ N` gösterilir; göndermiyorsa yalnızca temiz takım kadrosu listelenir.
-- **Aksiyonlar**:
-  - **Tekrar Oyna** (`Primary`, Neon Lime): Bekleme lobisine dönüşü tetikler (`PROJECT_SPEC.md` doğrultusunda; yalnızca Host tetikliyorsa diğer oyunculara `"Host'un yeni maçı başlatması bekleniyor..."` bilgisi veya bireysel lobiye dönüş butonu sunulur — `shared/` olay sözleşmesine göre bağlanır).
-  - **Odadan Çık** (`Secondary` / `Ghost`): Odadan çıkar ve Ana Ekrana döner.
+### 7.2 İstatistik Tablosu (Gol / Asist / MVP) Kuralları
+- **Sütunlar**: `Oyuncu` (takım rengi `10px` noktası + kullanıcı adı + MVP ise altın `★ MVP` rozeti) | `Takım` (özel takım adı, `ellipsis`) | `Gol` (`tabular-nums`) | `Asist` (`tabular-nums`).
+- **MVP Vurgusu**: Sunucu tarafından belirlenen MVP oyuncusunun satırı en üstte (veya belirgin altın vurguyla) yer alır: hafif altın arka plan (`rgba(251, 191, 36, 0.09)`), sol kenarda `3px` `#fbbf24` şerit ve adın hemen yanında **`★ MVP`** rozeti.
+- **Eşitlik / Sıfır İstatistik**: Hiç gol/asist yoksa tüm değerler `0` (`--text-muted`) görünür; sunucu `mvpPlayerId: null` döndürürse MVP rozeti gizlenir.
+- **Tutarlı Renk ve İsim**: Kazanan başlığı (`"{TakımAdı} KAZANDI"`), kart üst parıltı şeridi (`3px`), skor satırı ve tablo noktaları daima lobide seçilen özel takım adı ve rengini kullanır.
+
+### 7.3 Tek Tıkla Hızlı Rövanş Oylaması Akışı (`v0.2`)
+- **Birincil Aksiyon — Hızlı Rövanş Butonu (`lg`, tam genişlik veya geniş ana CTA)**:
+  - **Oy Verilmemiş Hali**: Solid `#59B300` (`Primary`) + `#081105` koyu metin: **`↻ Hızlı Rövanş (0/4)`** (payda = aktif oyuncu sayısı; `1v1` için `2`, `2v2` için `4`, `3v3` için `6` veya odadaki aktif takım oyuncusu sayısı).
+  - **Oy Verilmiş Hali**: Tek tıkla anında **`Primary Voted`** durumuna geçer (`--accent-tint` arka plan, `1px solid --border-accent`, `#7ce01b` metin): **`✓ Rövanş İstendi (1/4)`**. Altında ince ilerleme çubuğu (onay oranı `voted / total`) ve `"Diğer oyuncuların onayı bekleniyor..."` mikro metni görünür.
+  - **Herkes Onayladığında (`voted === total`)**: Kısa `300 ms` **`✓ Rövanş Başlıyor!`** parıltısının ardından bekleme lobisine uğramadan aynı takımlar, renkler ve ayarlarla **anında yeni maç santra geri sayımına** geçilir.
+  - **Oyuncu Ayrılması (Edge Case)**: Oylama sırasında bir oyuncu odadan ayrılırsa payda canlı güncellenir; bir takım boş kalırsa Hızlı Rövanş devre dışı kalır ve `"Rövanş için her iki takımda en az 1 oyuncu gerekli"` bilgisi gösterilir.
+  - **İzleyici Görünümü**: İzleyiciler oy kullanamaz; buton yerine salt okunur durum kapsülü görürler (`"Hızlı Rövanş Oylaması: 1/4"`).
+- **İkincil Aksiyonlar (Alt Satır)**:
+  - **Lobiye Dön** (`Secondary`): Yalnızca **Host** görür; tüm oyuncuları kadro/ayar değişikliği için Bekleme Lobisine döndürür.
+  - **Odadan Çık** (`Ghost`, hover'da kırmızı vurgu): Herkes görür; odadan ayrılıp Ana Ekrana döner.
 
 ---
 
 ## 8. Mikro Metin ve Dil Rehberi (Türkçe)
 
-- Tüm arayüz metinleri sade, kısa, güncel ve tutarlı Türkçe kullanılır; emir kipleri samimi ve doğrudan olur (`"Lobi Oluştur"`, `"Odaya Katıl"`, `"Davet Linkini Kopyala"`, `"Tekrar Oyna"`).
-- Hata mesajları daima **ne olduğunu + kullanıcının ne yapacağını** 1 cümlede söyler.
-- Teknik terimler (WebSocket, rate-limit, disconnect) yerine anlaşılır karşılıklar kullanılır (`"Bağlantı koptu, yeniden bağlanılıyor..."`, `"Çok hızlı mesaj gönderiyorsun, biraz bekle."`).
+- Tüm arayüz metinleri kısa, doğrudan ve doğal Türkçe kullanılır (`"Lobi Oluştur"`, `"Hızlı Rövanş"`, `"Lobiye Dön"`, `"Takım Rengi"`).
+- Özel takım adlarıyla dinamik üretilen metinlerde Türkçe ünlü uyumu/ek hatası riskini önlemek için ek eklemek yerine nötr kalıplar kullanılır (ör. `"Şimşekler'e Katıl"` yerine **`"Katıl · Şimşekler"`**, `"Şimşekler KAZANDI"`).
+- Hata mesajları daima **ne olduğunu + ne yapılacağını** tek cümlede belirtir.

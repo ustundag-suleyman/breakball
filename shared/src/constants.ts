@@ -4,8 +4,12 @@ import type {
   MatchFormat,
   MatchSettings,
   ScoreLimitOption,
+  TeamColorId,
+  TeamColorPreset,
   TeamId,
 } from './types.js';
+
+export const APP_VERSION = 'v0.2';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -96,9 +100,9 @@ export const PHYSICS = {
   ballMass: 1.0,
 
   /** Player movement acceleration (px/s^2) */
-  playerAcceleration: 2100,
+  playerAcceleration: 1470,
   /** Normal movement top speed (px/s) */
-  playerMaxSpeed: 315,
+  playerMaxSpeed: 220.5,
   /** Slight speed factor while holding kick ring */
   kickHoldSpeedFactor: 0.9,
   /** Per-60Hz-tick velocity damping for players */
@@ -106,7 +110,7 @@ export const PHYSICS = {
   /** Per-60Hz-tick velocity damping for the ball */
   ballDamping: 0.986,
   /** Maximum ball speed clamp (px/s) */
-  ballMaxSpeed: 980,
+  ballMaxSpeed: 784,
 
   /** Restitution (bounciness) coefficients */
   playerPlayerRestitution: 0.55,
@@ -120,7 +124,7 @@ export const PHYSICS = {
   /** Max center-to-center distance between player and ball for a kick to connect */
   kickRange: 44,
   /** Base shot speed applied along (ball - player) vector (px/s) */
-  kickImpulse: 620,
+  kickImpulse: 496,
   /** Fraction of player's own velocity added to the shot */
   kickPlayerVelocityFactor: 0.25,
   /** Cooldown between kicks (ms) */
@@ -130,13 +134,13 @@ export const PHYSICS = {
   dashMaxCharges: 3,
   dashRechargeMs: 5000,
   /** Instantaneous dash burst speed (px/s) */
-  dashImpulse: 580,
+  dashImpulse: 406,
   /** Active dash burst window (ms) */
   dashDurationMs: 180,
   /** Minimum delay between consecutive dash activations (ms) */
   dashCooldownMs: 260,
   /** Speed cap during active dash burst (px/s) */
-  dashMaxSpeed: 680,
+  dashMaxSpeed: 476,
 
   /** Number of collision solver sub-iterations per 60Hz tick */
   collisionIterations: 2,
@@ -147,6 +151,8 @@ export const VALIDATION = {
   nicknameMaxLength: 16,
   roomNameMinLength: 2,
   roomNameMaxLength: 32,
+  teamNameMinLength: 2,
+  teamNameMaxLength: 18,
   roomPasswordMaxLength: 32,
   roomCodeLength: 6,
   roomCodeAlphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
@@ -168,6 +174,115 @@ export const RATE_LIMITS = {
   /** Minimum interval between accepted ping:report updates per client (ms) */
   pingReportMinIntervalMs: 1_000,
 } as const;
+
+export const DEFAULT_TEAM_COLOR_IDS: Record<TeamId, TeamColorId> = {
+  A: 'violet',
+  B: 'orange',
+};
+
+export const DEFAULT_TEAM_NAMES: Record<TeamId, string> = {
+  A: 'Takım A',
+  B: 'Takım B',
+};
+
+export const TEAM_COLOR_PRESETS: readonly TeamColorPreset[] = [
+  {
+    id: 'violet',
+    name: 'Lila',
+    primary: '#a78bfa',
+    bright: '#c4b5fd',
+    deep: '#6d28d9',
+    goalBg: 'rgba(167, 139, 250, 0.13)',
+    goalNet: 'rgba(196, 181, 253, 0.30)',
+    tint: 'rgba(167, 139, 250, 0.14)',
+    border: 'rgba(167, 139, 250, 0.44)',
+  },
+  {
+    id: 'orange',
+    name: 'Mercan',
+    primary: '#fb923c',
+    bright: '#fdba74',
+    deep: '#c2410c',
+    goalBg: 'rgba(251, 146, 60, 0.13)',
+    goalNet: 'rgba(253, 186, 116, 0.30)',
+    tint: 'rgba(251, 146, 60, 0.14)',
+    border: 'rgba(251, 146, 60, 0.44)',
+  },
+  {
+    id: 'blue',
+    name: 'Mavi',
+    primary: '#60a5fa',
+    bright: '#93c5fd',
+    deep: '#1d4ed8',
+    goalBg: 'rgba(96, 165, 250, 0.13)',
+    goalNet: 'rgba(147, 197, 253, 0.30)',
+    tint: 'rgba(96, 165, 250, 0.14)',
+    border: 'rgba(96, 165, 250, 0.44)',
+  },
+  {
+    id: 'crimson',
+    name: 'Kırmızı',
+    primary: '#fb6472',
+    bright: '#fda4af',
+    deep: '#be123c',
+    goalBg: 'rgba(251, 100, 114, 0.13)',
+    goalNet: 'rgba(253, 164, 175, 0.30)',
+    tint: 'rgba(251, 100, 114, 0.14)',
+    border: 'rgba(251, 100, 114, 0.44)',
+  },
+  {
+    id: 'gold',
+    name: 'Altın',
+    primary: '#facc15',
+    bright: '#fde047',
+    deep: '#a16207',
+    goalBg: 'rgba(250, 204, 21, 0.13)',
+    goalNet: 'rgba(253, 224, 71, 0.30)',
+    tint: 'rgba(250, 204, 21, 0.14)',
+    border: 'rgba(250, 204, 21, 0.44)',
+  },
+  {
+    id: 'cyan',
+    name: 'Turkuaz',
+    primary: '#22d3ee',
+    bright: '#67e8f9',
+    deep: '#0e7490',
+    goalBg: 'rgba(34, 211, 238, 0.13)',
+    goalNet: 'rgba(103, 232, 249, 0.30)',
+    tint: 'rgba(34, 211, 238, 0.14)',
+    border: 'rgba(34, 211, 238, 0.44)',
+  },
+  {
+    id: 'pink',
+    name: 'Pembe',
+    primary: '#f472b6',
+    bright: '#f9a8d4',
+    deep: '#be185d',
+    goalBg: 'rgba(244, 114, 182, 0.13)',
+    goalNet: 'rgba(249, 168, 212, 0.30)',
+    tint: 'rgba(244, 114, 182, 0.14)',
+    border: 'rgba(244, 114, 182, 0.44)',
+  },
+  {
+    id: 'magenta',
+    name: 'Orkide',
+    primary: '#e879f9',
+    bright: '#f5d0fe',
+    deep: '#a21caf',
+    goalBg: 'rgba(232, 121, 249, 0.13)',
+    goalNet: 'rgba(245, 208, 254, 0.30)',
+    tint: 'rgba(232, 121, 249, 0.14)',
+    border: 'rgba(232, 121, 249, 0.44)',
+  },
+] as const;
+
+const TEAM_COLOR_PRESET_MAP: ReadonlyMap<string, TeamColorPreset> = new Map(
+  TEAM_COLOR_PRESETS.map((preset) => [preset.id, preset])
+);
+
+export function getTeamColorPreset(colorId: TeamColorId): TeamColorPreset {
+  return TEAM_COLOR_PRESET_MAP.get(colorId) ?? TEAM_COLOR_PRESETS[0];
+}
 
 export const TEAM_COLORS: Record<TeamId, { name: string; primary: string; glow: string }> = {
   A: {

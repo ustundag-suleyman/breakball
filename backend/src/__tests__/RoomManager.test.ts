@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_TEAM_COLOR_IDS,
+  DEFAULT_TEAM_NAMES,
+  GOAL_CELEBRATION_SECONDS,
+  KICKOFF_COUNTDOWN_SECONDS,
+  PHYSICS,
   SNAPSHOT_INTERVAL_TICKS,
   SNAPSHOT_RATE,
+  TEAM_COLOR_PRESETS,
   TICK_RATE,
+  getTeamColorPreset,
   type MatchSnapshot,
+  type RematchVoteState,
+  type TeamColorId,
 } from '@breakball/shared';
 import {
   RoomManager,
@@ -399,5 +408,272 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(raw.players[0].facingX).toBe(0.7071);
     expect(raw.timeRemaining).toBe(179.98333);
     expect(Object.keys(compacted).sort()).toEqual(Object.keys(raw).sort());
+  });
+
+  it('customizes team names and colors with role permissions, conflict guard, and validation', () => {
+    expect(TEAM_COLOR_PRESETS).toHaveLength(8);
+    expect(getTeamColorPreset('invalid' as TeamColorId).id).toBe('violet');
+
+    const onRoomStateChanged = vi.fn();
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: { onRoomStateChanged },
+    });
+
+    const created = manager.createRoom('host', 'Kaptan', { name: 'Derbi', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+
+    // Default team names & colors
+    expect(created.data.room.teams).toEqual({
+      A: { name: DEFAULT_TEAM_NAMES.A, colorId: DEFAULT_TEAM_COLOR_IDS.A },
+      B: { name: DEFAULT_TEAM_NAMES.B, colorId: DEFAULT_TEAM_COLOR_IDS.B },
+    });
+
+    manager.joinRoom('pB', 'Rakip', { code });
+    manager.joinRoom('spec', 'Izleyici', { code });
+
+    // Host can update both Team A and Team B
+    const hostEditA = manager.updateTeam('host', {
+      team: 'A',
+      name: '  <b>Şimşekler</b>  ',
+      colorId: 'cyan',
+    });
+    expect(hostEditA.ok).toBe(true);
+    if (hostEditA.ok) {
+      expect(hostEditA.data.teams.A).toEqual({ name: 'Şimşekler', colorId: 'cyan' });
+    }
+
+    const hostEditB = manager.updateTeam('host', {
+      team: 'B',
+      name: 'Kartallar',
+      colorId: 'crimson',
+    });
+    expect(hostEditB.ok).toBe(true);
+    if (hostEditB.ok) {
+      expect(hostEditB.data.teams.B).toEqual({ name: 'Kartallar', colorId: 'crimson' });
+    }
+
+    // Team B non-host can edit Team B, but cannot edit Team A
+    const playerEditOwn = manager.updateTeam('pB', { team: 'B', colorId: 'gold' });
+    expect(playerEditOwn.ok).toBe(true);
+    if (playerEditOwn.ok) {
+      expect(playerEditOwn.data.teams.B.colorId).toBe('gold');
+    }
+
+    const playerEditOther = manager.updateTeam('pB', { team: 'A', name: 'Yasak' });
+    expect(playerEditOther.ok).toBe(false);
+    if (!playerEditOther.ok) expect(playerEditOther.error.code).toBe('UNAUTHORIZED_TEAM_EDIT');
+
+    // Spectator cannot edit either team
+    const specEdit = manager.updateTeam('spec', { team: 'B', name: 'Izleyici' });
+    expect(specEdit.ok).toBe(false);
+    if (!specEdit.ok) expect(specEdit.error.code).toBe('UNAUTHORIZED_TEAM_EDIT');
+
+    // Color conflict is rejected atomically (name must not change either)
+    const conflict = manager.updateTeam('host', {
+      team: 'A',
+      name: 'Degismemeli',
+      colorId: 'gold',
+    });
+    expect(conflict.ok).toBe(false);
+    if (!conflict.ok) expect(conflict.error.code).toBe('TEAM_COLOR_CONFLICT');
+    expect(manager.getRoomState(code)!.teams.A).toEqual({ name: 'Şimşekler', colorId: 'cyan' });
+
+    // Validation errors
+    const badName = manager.updateTeam('host', { team: 'A', name: 'X' });
+    expect(badName.ok).toBe(false);
+    if (!badName.ok) expect(badName.error.code).toBe('INVALID_TEAM_NAME');
+
+    const badColor = manager.updateTeam('host', {
+      team: 'A',
+      colorId: 'neon-green' as TeamColorId,
+    });
+    expect(badColor.ok).toBe(false);
+    if (!badColor.ok) expect(badColor.error.code).toBe('INVALID_TEAM_COLOR');
+
+    // System chat logged team changes
+    const state = manager.getRoomState(code)!;
+    expect(state.chatHistory.some((m) => m.senderRole === 'system' && m.text.includes('Şimşekler'))).toBe(true);
+
+    // Blocked while match is in progress
+    expect(manager.startMatch('host').ok).toBe(true);
+    const inMatchEdit = manager.updateTeam('host', { team: 'A', name: 'MacIci' });
+    expect(inMatchEdit.ok).toBe(false);
+    if (!inMatchEdit.ok) expect(inMatchEdit.error.code).toBe('MATCH_IN_PROGRESS');
+  });
+
+  it('flushes bounce_net events during goal_scored celebration reliably (volatile: false)', () => {
+    const emitted: Array<{ snapshot: MatchSnapshot; options?: MatchSnapshotEmitOptions }> = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchSnapshot: (_code, snapshot, options) => {
+          emitted.push({ snapshot, options });
+        },
+      },
+    });
+
+    const created = manager.createRoom('pA', 'TakimA', { name: 'File Test', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('pB', 'TakimB', { code });
+    manager.startMatch('pA');
+
+    // Advance past kickoff countdown
+    manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, 10_000);
+    const engine = manager.getRoomEngine(code)!;
+    const debug = engine.getDebugState();
+
+    // Score a goal into right net so phase becomes goal_scored
+    debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 100;
+    debug.ball.vy = 0;
+    manager.stepRoomSimulation(code, 1, 20_000);
+    expect(engine.getSnapshot().phase).toBe('goal_scored');
+
+    // On the very next tick (normally skipped by 30Hz interval), hit the back net
+    emitted.length = 0;
+    debug.ball.x = engine.field.width + engine.field.goalDepth - PHYSICS.ballRadius - 1;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 300;
+    debug.ball.vy = 0;
+    manager.stepRoomSimulation(code, 1, 21_000);
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    const netEvent = emitted[0].snapshot.events.find((e) => e.type === 'bounce_net');
+    expect(netEvent).toBeDefined();
+    expect(netEvent?.team).toBe('B');
+  });
+
+  it('handles quick rematch voting, instant restart preserving teams/settings, and player-leave edge cases', () => {
+    const rematchUpdates: RematchVoteState[] = [];
+    const matchStarts: number[] = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onRematchUpdated: (_code, state) => rematchUpdates.push(state),
+        onMatchStarted: () => matchStarts.push(Date.now()),
+      },
+    });
+
+    // 2v2 room with custom team names & colors
+    const created = manager.createRoom('a1', 'Alpha1', {
+      name: 'Rovans Odasi',
+      format: '2v2',
+      durationSeconds: 120,
+      scoreLimit: 3,
+    });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+
+    manager.joinRoom('b1', 'Beta1', { code });
+    manager.joinRoom('a2', 'Alpha2', { code });
+    manager.joinRoom('b2', 'Beta2', { code });
+    manager.joinRoom('spec', 'Izleyici', { code });
+
+    expect(manager.updateTeam('a1', { team: 'A', name: 'Şimşekler', colorId: 'cyan' }).ok).toBe(true);
+    expect(manager.updateTeam('b1', { team: 'B', name: 'Kartallar', colorId: 'pink' }).ok).toBe(true);
+
+    // Cannot vote before match starts
+    const preVote = manager.voteRematch('a1');
+    expect(preVote.ok).toBe(false);
+    if (!preVote.ok) expect(preVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
+
+    expect(manager.startMatch('a1').ok).toBe(true);
+    expect(matchStarts).toHaveLength(1);
+
+    // Cannot vote while match is still active
+    const midVote = manager.voteRematch('a1');
+    expect(midVote.ok).toBe(false);
+    if (!midVote.ok) expect(midVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
+
+    // Finish match naturally (3 goals by Team A)
+    const engine = manager.getRoomEngine(code)!;
+    manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, 10_000);
+    for (let g = 0; g < 3; g++) {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'a1';
+      debug.ball.lastTouchedTeam = 'A';
+      manager.stepRoomSimulation(code, 1, 20_000 + g * 5000);
+      manager.stepRoomSimulation(
+        code,
+        Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 2,
+        21_000 + g * 5000
+      );
+      if (g < 2) {
+        manager.stepRoomSimulation(
+          code,
+          Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+          23_000 + g * 5000
+        );
+      }
+    }
+
+    expect(engine.isFinished()).toBe(true);
+    // Natural match end emits initial rematch state
+    expect(rematchUpdates.length).toBeGreaterThanOrEqual(1);
+    const initialRematch = rematchUpdates[rematchUpdates.length - 1];
+    expect(initialRematch).toEqual({
+      votedPlayerIds: [],
+      eligiblePlayerIds: ['a1', 'b1', 'a2', 'b2'],
+      canRematch: true,
+      starting: false,
+    });
+
+    // Spectator cannot vote
+    const specVote = manager.voteRematch('spec');
+    expect(specVote.ok).toBe(false);
+    if (!specVote.ok) expect(specVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
+
+    // Idempotent vote by a1
+    const v1 = manager.voteRematch('a1');
+    expect(v1.ok).toBe(true);
+    const v1Dup = manager.voteRematch('a1');
+    expect(v1Dup.ok).toBe(true);
+    if (v1Dup.ok) {
+      expect(v1Dup.data.rematch.votedPlayerIds).toEqual(['a1']);
+      expect(v1Dup.data.rematch.starting).toBe(false);
+    }
+
+    // a2 and b1 vote (3/4)
+    expect(manager.voteRematch('a2').ok).toBe(true);
+    expect(manager.voteRematch('b1').ok).toBe(true);
+    expect(matchStarts).toHaveLength(1);
+
+    // Edge case: 4th unvoted player b2 leaves -> remaining 3/3 already voted & both teams non-empty => instant rematch!
+    manager.leaveRoom('b2');
+    expect(matchStarts).toHaveLength(2);
+    const startingUpdate = rematchUpdates[rematchUpdates.length - 1];
+    expect(startingUpdate.starting).toBe(true);
+    expect(startingUpdate.votedPlayerIds).toEqual(['a1', 'b1', 'a2']);
+    expect(startingUpdate.eligiblePlayerIds).toEqual(['a1', 'b1', 'a2']);
+
+    // New match preserved custom team names, colors, and settings without returning to waiting
+    const roomAfterRematch = manager.getRoomState(code)!;
+    expect(roomAfterRematch.status).toBe('playing');
+    expect(roomAfterRematch.teams).toEqual({
+      A: { name: 'Şimşekler', colorId: 'cyan' },
+      B: { name: 'Kartallar', colorId: 'pink' },
+    });
+    expect(roomAfterRematch.settings).toEqual({
+      format: '2v2',
+      durationSeconds: 120,
+      scoreLimit: 3,
+    });
+
+    // Edge case 2: Finish second match via forfeit (b1 leaves -> Team B empty) -> canRematch becomes false
+    manager.leaveRoom('b1');
+    const afterForfeitRematch = rematchUpdates[rematchUpdates.length - 1];
+    expect(afterForfeitRematch.canRematch).toBe(false);
+    const blockedVote = manager.voteRematch('a1');
+    expect(blockedVote.ok).toBe(false);
+    if (!blockedVote.ok) expect(blockedVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
   });
 });

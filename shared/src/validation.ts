@@ -2,6 +2,7 @@ import {
   DURATION_OPTIONS,
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
+  TEAM_COLOR_PRESETS,
   VALIDATION,
 } from './constants.js';
 import type {
@@ -9,7 +10,10 @@ import type {
   MatchFormat,
   MatchSettings,
   ScoreLimitOption,
+  TeamColorId,
 } from './types.js';
+
+const TEAM_COLOR_ID_SET: ReadonlySet<string> = new Set(TEAM_COLOR_PRESETS.map((p) => p.id));
 
 /** Matches control characters (C0, DEL, C1) and bidi override characters */
 const UNSAFE_CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
@@ -106,6 +110,32 @@ export function validateRoomName(raw: unknown): ValidationResult<string> {
   }
 
   return { valid: true, value: cleaned };
+}
+
+export function validateTeamName(raw: unknown): ValidationResult<string> {
+  const cleaned = sanitizePlainText(raw);
+
+  if (cleaned.length < VALIDATION.teamNameMinLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Takım adı en az ${VALIDATION.teamNameMinLength} karakter olmalıdır.`,
+    };
+  }
+
+  if (cleaned.length > VALIDATION.teamNameMaxLength) {
+    return {
+      valid: false,
+      value: cleaned,
+      error: `Takım adı en fazla ${VALIDATION.teamNameMaxLength} karakter olabilir.`,
+    };
+  }
+
+  return { valid: true, value: cleaned };
+}
+
+export function isValidTeamColorId(value: unknown): value is TeamColorId {
+  return typeof value === 'string' && TEAM_COLOR_ID_SET.has(value);
 }
 
 export function validateRoomPassword(raw: unknown): ValidationResult<string | null> {

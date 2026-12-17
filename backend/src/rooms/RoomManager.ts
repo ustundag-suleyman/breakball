@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_MATCH_SETTINGS,
+  DEFAULT_TEAM_COLOR_IDS,
+  DEFAULT_TEAM_NAMES,
   FIXED_DT,
   FIXED_DT_MS,
   FORMAT_MAX_PLAYERS,
@@ -9,12 +11,15 @@ import {
   SNAPSHOT_INTERVAL_TICKS,
   VALIDATION,
   getFieldConfig,
+  getTeamColorPreset,
+  isValidTeamColorId,
   normalizeRoomCode,
   validateChatMessage,
   validateMatchSettings,
   validateNickname,
   validateRoomName,
   validateRoomPassword,
+  validateTeamName,
   type AckResponse,
   type ChatMessage,
   type CreateRoomPayload,
@@ -29,11 +34,14 @@ import {
   type PlayerInput,
   type PlayerLobbyState,
   type PlayerRole,
+  type RematchVoteState,
   type RoomState,
   type RoomStatus,
   type RoomSummary,
+  type RoomTeams,
   type TeamId,
   type UpdateSettingsPayload,
+  type UpdateTeamPayload,
 } from '@breakball/shared';
 import { PhysicsEngine, type MatchParticipant } from '../physics/PhysicsEngine.js';
 import {
@@ -61,6 +69,7 @@ export interface RoomManagerHooks {
     options?: MatchSnapshotEmitOptions
   ) => void;
   onMatchEnded?: (roomCode: string, summary: MatchEndSummary) => void;
+  onRematchUpdated?: (roomCode: string, state: RematchVoteState) => void;
 }
 
 function round1(value: number): number {
@@ -138,10 +147,12 @@ interface InternalRoom {
   status: RoomStatus;
   hostId: string;
   settings: MatchSettings;
+  teams: RoomTeams;
   players: Map<string, PlayerLobbyState>;
   chatHistory: ChatMessage[];
   createdAt: number;
   engine: PhysicsEngine | null;
+  rematchVotes: Set<string>;
   loopTimer: ReturnType<typeof setInterval> | null;
   lastLoopTimestamp: number;
   accumulatorMs: number;
@@ -256,10 +267,12 @@ export class RoomManager {
       status: 'waiting',
       hostId: playerId,
       settings: settingsCheck.value,
+      teams: this.createDefaultTeams(),
       players: new Map([[playerId, hostPlayer]]),
       chatHistory: [],
       createdAt: now,
       engine: null,
+      rematchVotes: new Set(),
       loopTimer: null,
       lastLoopTimestamp: 0,
       accumulatorMs: 0,
@@ -359,7 +372,11 @@ export class RoomManager {
     }
 
     const leavingPlayer = room.players.get(playerId);
+    const wasFinishedBeforeRemoval =
+      room.status === 'playing' && room.engine?.isFinished() === true;
+
     room.players.delete(playerId);
+    room.rematchVotes.delete(playerId);
 
     if (room.engine) {
       room.engine.removePlayer(playerId);
@@ -387,11 +404,18 @@ export class RoomManager {
       }
     }
 
-    // If an active match now has an empty team, conclude via forfeit
-    this.checkForfeitAfterRemoval(room);
-
-    this.emitRoomStateChanged(room);
-    this.emitRoomsChanged();
+    if (wasFinishedBeforeRemoval) {
+      const rematchStarted = this.handleRematchAfterRemoval(room);
+      if (!rematchStarted) {
+        this.emitRoomStateChanged(room);
+        this.emitRoomsChanged();
+      }
+    } else {
+      // If an active match now has an empty team, conclude via forfeit
+      this.checkForfeitAfterRemoval(room);
+      this.emitRoomStateChanged(room);
+      this.emitRoomsChanged();
+    }
 
     return { left: true, roomCode: code, roomDeleted: false };
   }
@@ -485,6 +509,87 @@ export class RoomManager {
     return ok({ ok: true });
   }
 
+  public updateTeam(
+    playerId: string,
+    payload: UpdateTeamPayload
+  ): AckResponse<{ teams: RoomTeams }> {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('PLAYER_NOT_FOUND', 'Oyuncu bulunamadı.');
+    }
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken takım bilgileri değiştirilemez.');
+    }
+
+    const team = payload?.team;
+    if (team !== 'A' && team !== 'B') {
+      return fail('INVALID_SETTINGS', 'Geçersiz takım.');
+    }
+
+    const isHost = room.hostId === playerId;
+    if (!isHost && player.role !== team) {
+      return fail(
+        'UNAUTHORIZED_TEAM_EDIT',
+        'Yalnızca kendi takımınızı veya oda yöneticisi olarak takımları düzenleyebilirsiniz.'
+      );
+    }
+
+    const currentTeam = room.teams[team];
+    const otherTeam: TeamId = team === 'A' ? 'B' : 'A';
+
+    let nextName = currentTeam.name;
+    if (payload.name !== undefined) {
+      const nameCheck = validateTeamName(payload.name);
+      if (!nameCheck.valid) {
+        return fail('INVALID_TEAM_NAME', nameCheck.error ?? 'Geçersiz takım adı.');
+      }
+      nextName = nameCheck.value;
+    }
+
+    let nextColorId = currentTeam.colorId;
+    if (payload.colorId !== undefined) {
+      if (!isValidTeamColorId(payload.colorId)) {
+        return fail('INVALID_TEAM_COLOR', 'Geçersiz takım rengi.');
+      }
+      if (room.teams[otherTeam].colorId === payload.colorId) {
+        return fail(
+          'TEAM_COLOR_CONFLICT',
+          'Bu renk diğer takım tarafından seçili. Lütfen farklı bir renk seçin.'
+        );
+      }
+      nextColorId = payload.colorId;
+    }
+
+    const nameChanged = nextName !== currentTeam.name;
+    const colorChanged = nextColorId !== currentTeam.colorId;
+
+    if (nameChanged || colorChanged) {
+      const previousName = currentTeam.name;
+      currentTeam.name = nextName;
+      currentTeam.colorId = nextColorId;
+
+      const colorPreset = getTeamColorPreset(nextColorId);
+      if (nameChanged && colorChanged) {
+        this.pushSystemMessage(
+          room,
+          `${previousName} adı "${nextName}", rengi ${colorPreset.name} olarak güncellendi.`
+        );
+      } else if (nameChanged) {
+        this.pushSystemMessage(room, `${previousName} adı "${nextName}" olarak güncellendi.`);
+      } else {
+        this.pushSystemMessage(room, `${nextName} rengi ${colorPreset.name} olarak değiştirildi.`);
+      }
+
+      this.emitRoomStateChanged(room);
+    }
+
+    return ok({ teams: this.cloneTeams(room.teams) });
+  }
+
   public kickPlayer(hostId: string, targetPlayerId: string): AckResponse<{ ok: true }> {
     const room = this.getPlayerRoom(hostId);
     if (!room) {
@@ -502,7 +607,11 @@ export class RoomManager {
       return fail('PLAYER_NOT_FOUND', 'Hedef oyuncu odada bulunamadı.');
     }
 
+    const wasFinishedBeforeRemoval =
+      room.status === 'playing' && room.engine?.isFinished() === true;
+
     room.players.delete(targetPlayerId);
+    room.rematchVotes.delete(targetPlayerId);
     this.playerToRoom.delete(targetPlayerId);
 
     if (room.engine) {
@@ -513,9 +622,17 @@ export class RoomManager {
     this.pushSystemMessage(room, `${target.nickname} odadan çıkarıldı.`);
     this.hooks.onPlayerKicked?.(targetPlayerId, room.code, reason);
 
-    this.checkForfeitAfterRemoval(room);
-    this.emitRoomStateChanged(room);
-    this.emitRoomsChanged();
+    if (wasFinishedBeforeRemoval) {
+      const rematchStarted = this.handleRematchAfterRemoval(room);
+      if (!rematchStarted) {
+        this.emitRoomStateChanged(room);
+        this.emitRoomsChanged();
+      }
+    } else {
+      this.checkForfeitAfterRemoval(room);
+      this.emitRoomStateChanged(room);
+      this.emitRoomsChanged();
+    }
 
     return ok({ ok: true });
   }
@@ -538,36 +655,53 @@ export class RoomManager {
       return fail('TEAMS_NOT_READY', 'Maçın başlaması için her iki takımda en az 1 oyuncu olmalıdır.');
     }
 
-    const participants: MatchParticipant[] = [
-      ...teamA.map((p) => ({ id: p.id, nickname: p.nickname, team: 'A' as const })),
-      ...teamB.map((p) => ({ id: p.id, nickname: p.nickname, team: 'B' as const })),
-    ];
+    this.launchMatch(room);
+    return ok({ ok: true });
+  }
 
-    room.status = 'playing';
-    room.engine = new PhysicsEngine(room.settings, participants);
-
-    const initialSnapshot = compactSnapshotForNetwork(room.engine.getSnapshot());
-    room.ticksSinceBroadcast = 0;
-    room.lastBroadcastPhase = initialSnapshot.phase;
-    room.lastBroadcastScore = { ...initialSnapshot.score };
-    room.pendingEvents.length = 0;
-    room.pendingKickTriggered.clear();
-    room.pendingDashTriggered.clear();
-
-    this.hooks.onMatchStarted?.(room.code, {
-      field: room.engine.field,
-      settings: { ...room.settings },
-      snapshot: initialSnapshot,
-    });
-
-    if (this.enableGameLoop) {
-      this.startMatchLoop(room);
+  public voteRematch(playerId: string): AckResponse<{ rematch: RematchVoteState }> {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
     }
 
-    this.emitRoomStateChanged(room);
-    this.emitRoomsChanged();
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('PLAYER_NOT_FOUND', 'Oyuncu bulunamadı.');
+    }
 
-    return ok({ ok: true });
+    if (room.status !== 'playing' || !room.engine || !room.engine.isFinished()) {
+      return fail(
+        'REMATCH_NOT_AVAILABLE',
+        'Rövanş oylaması yalnızca bitmiş bir maçtan sonra yapılabilir.'
+      );
+    }
+
+    if (player.role !== 'A' && player.role !== 'B') {
+      return fail('REMATCH_NOT_AVAILABLE', 'İzleyiciler rövanş oylamasına katılamaz.');
+    }
+
+    const countA = this.countRole(room, 'A');
+    const countB = this.countRole(room, 'B');
+    if (countA === 0 || countB === 0) {
+      return fail(
+        'REMATCH_NOT_AVAILABLE',
+        'Rövanş için her iki takımda en az 1 oyuncu olmalıdır.'
+      );
+    }
+
+    room.rematchVotes.add(playerId);
+    const rematchState = this.buildRematchState(room);
+
+    if (this.isRematchUnanimous(rematchState)) {
+      const startingState: RematchVoteState = { ...rematchState, starting: true };
+      this.hooks.onRematchUpdated?.(room.code, startingState);
+      this.launchMatch(room);
+      return ok({ rematch: startingState });
+    }
+
+    this.hooks.onRematchUpdated?.(room.code, rematchState);
+    return ok({ rematch: rematchState });
   }
 
   public returnToLobby(hostId: string): AckResponse<{ ok: true }> {
@@ -585,6 +719,7 @@ export class RoomManager {
     this.stopMatchLoop(room);
     room.engine = null;
     room.status = 'waiting';
+    room.rematchVotes.clear();
     room.ticksSinceBroadcast = 0;
     room.lastBroadcastPhase = null;
     room.lastBroadcastScore = null;
@@ -791,6 +926,102 @@ export class RoomManager {
     return earliest;
   }
 
+  private launchMatch(room: InternalRoom): void {
+    const teamA = this.getPlayersByRole(room, 'A').sort((a, b) => a.joinedAt - b.joinedAt);
+    const teamB = this.getPlayersByRole(room, 'B').sort((a, b) => a.joinedAt - b.joinedAt);
+
+    const participants: MatchParticipant[] = [
+      ...teamA.map((p) => ({ id: p.id, nickname: p.nickname, team: 'A' as const })),
+      ...teamB.map((p) => ({ id: p.id, nickname: p.nickname, team: 'B' as const })),
+    ];
+
+    this.stopMatchLoop(room);
+    room.status = 'playing';
+    room.rematchVotes.clear();
+    room.engine = new PhysicsEngine(room.settings, participants);
+
+    const initialSnapshot = compactSnapshotForNetwork(room.engine.getSnapshot());
+    room.ticksSinceBroadcast = 0;
+    room.lastBroadcastPhase = initialSnapshot.phase;
+    room.lastBroadcastScore = { ...initialSnapshot.score };
+    room.pendingEvents.length = 0;
+    room.pendingKickTriggered.clear();
+    room.pendingDashTriggered.clear();
+
+    this.hooks.onMatchStarted?.(room.code, {
+      field: room.engine.field,
+      settings: { ...room.settings },
+      snapshot: initialSnapshot,
+    });
+
+    if (this.enableGameLoop) {
+      this.startMatchLoop(room);
+    }
+
+    this.emitRoomStateChanged(room);
+    this.emitRoomsChanged();
+  }
+
+  private buildRematchState(room: InternalRoom, starting = false): RematchVoteState {
+    const eligiblePlayers = Array.from(room.players.values())
+      .filter((p) => p.role === 'A' || p.role === 'B')
+      .sort((a, b) => a.joinedAt - b.joinedAt);
+
+    const eligiblePlayerIds = eligiblePlayers.map((p) => p.id);
+    const votedPlayerIds = eligiblePlayerIds.filter((id) => room.rematchVotes.has(id));
+    const hasBothTeams =
+      eligiblePlayers.some((p) => p.role === 'A') && eligiblePlayers.some((p) => p.role === 'B');
+    const isMatchFinished = room.status === 'playing' && room.engine?.isFinished() === true;
+
+    return {
+      votedPlayerIds,
+      eligiblePlayerIds,
+      canRematch: isMatchFinished && hasBothTeams,
+      starting,
+    };
+  }
+
+  private isRematchUnanimous(state: RematchVoteState): boolean {
+    return (
+      state.canRematch &&
+      state.eligiblePlayerIds.length > 0 &&
+      state.votedPlayerIds.length === state.eligiblePlayerIds.length
+    );
+  }
+
+  private handleRematchAfterRemoval(room: InternalRoom): boolean {
+    const state = this.buildRematchState(room);
+    if (this.isRematchUnanimous(state)) {
+      const startingState: RematchVoteState = { ...state, starting: true };
+      this.hooks.onRematchUpdated?.(room.code, startingState);
+      this.launchMatch(room);
+      return true;
+    }
+
+    this.hooks.onRematchUpdated?.(room.code, state);
+    return false;
+  }
+
+  private createDefaultTeams(): RoomTeams {
+    return {
+      A: {
+        name: DEFAULT_TEAM_NAMES.A,
+        colorId: DEFAULT_TEAM_COLOR_IDS.A,
+      },
+      B: {
+        name: DEFAULT_TEAM_NAMES.B,
+        colorId: DEFAULT_TEAM_COLOR_IDS.B,
+      },
+    };
+  }
+
+  private cloneTeams(teams: RoomTeams): RoomTeams {
+    return {
+      A: { ...teams.A },
+      B: { ...teams.B },
+    };
+  }
+
   private checkForfeitAfterRemoval(room: InternalRoom): void {
     if (room.status !== 'playing' || !room.engine || room.engine.isFinished()) {
       return;
@@ -801,6 +1032,7 @@ export class RoomManager {
     if (countA === 0 || countB === 0) {
       const winner: TeamId | null = countA > 0 ? 'A' : countB > 0 ? 'B' : null;
       const summary = room.engine.forceFinish(winner, 'forfeit');
+      room.rematchVotes.clear();
       this.stopMatchLoop(room);
       const forfeitSnapshot = room.engine.getSnapshot();
       if (forfeitSnapshot.events.length > 0) {
@@ -809,6 +1041,7 @@ export class RoomManager {
       const outbound = this.flushOutboundSnapshot(room, forfeitSnapshot);
       this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
       this.hooks.onMatchEnded?.(room.code, summary);
+      this.hooks.onRematchUpdated?.(room.code, this.buildRematchState(room));
     }
   }
 
@@ -855,10 +1088,12 @@ export class RoomManager {
 
     const summary = room.engine.consumeEndSummaryIfFinished();
     if (summary) {
+      room.rematchVotes.clear();
       const outbound = this.flushOutboundSnapshot(room, snapshot);
       this.stopMatchLoop(room);
       this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
       this.hooks.onMatchEnded?.(room.code, summary);
+      this.hooks.onRematchUpdated?.(room.code, this.buildRematchState(room));
       return true;
     }
 
@@ -986,6 +1221,7 @@ export class RoomManager {
       status: room.status,
       hostId: room.hostId,
       settings: { ...room.settings },
+      teams: this.cloneTeams(room.teams),
       field: getFieldConfig(room.settings.format),
       players,
       chatHistory: room.chatHistory.map((m) => ({ ...m })),

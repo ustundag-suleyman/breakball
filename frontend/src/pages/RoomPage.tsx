@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
+  DEFAULT_TEAM_COLOR_IDS,
+  getTeamColorPreset,
   validateNickname,
   type ErrorCode,
   type RoomSummary,
@@ -10,7 +12,8 @@ import { WaitingLobbyView } from '../components/WaitingLobbyView.tsx';
 import { MatchView } from '../components/MatchView.tsx';
 import { QuickNicknameModal } from '../components/QuickNicknameModal.tsx';
 import { PasswordPromptModal } from '../components/PasswordPromptModal.tsx';
-import { AlertIcon, ArrowLeftIcon, BrandBallIcon } from '../components/Icons.tsx';
+import { BrandMark } from '../components/BrandMark.tsx';
+import { AlertIcon, ArrowLeftIcon } from '../components/Icons.tsx';
 
 interface RoomPageProps {
   code: string;
@@ -52,6 +55,40 @@ export function RoomPage({
   const [flow, setFlow] = useState<InviteFlowState>({ kind: 'idle' });
 
   const isInThisRoom = currentRoom !== null && currentRoom.code === code;
+
+  const teamAColorId = currentRoom?.teams?.A?.colorId ?? DEFAULT_TEAM_COLOR_IDS.A;
+  const teamBColorId = currentRoom?.teams?.B?.colorId ?? DEFAULT_TEAM_COLOR_IDS.B;
+
+  const teamThemeVars = useMemo(() => {
+    const presetA = getTeamColorPreset(teamAColorId);
+    const presetB = getTeamColorPreset(teamBColorId);
+    return {
+      '--team-a': presetA.primary,
+      '--team-a-bright': presetA.bright,
+      '--team-a-deep': presetA.deep,
+      '--team-a-tint': presetA.tint,
+      '--team-a-border': presetA.border,
+      '--team-b': presetB.primary,
+      '--team-b-bright': presetB.bright,
+      '--team-b-deep': presetB.deep,
+      '--team-b-tint': presetB.tint,
+      '--team-b-border': presetB.border,
+    } as Record<string, string>;
+  }, [teamAColorId, teamBColorId]);
+
+  // Also sync team CSS custom properties on :root while in room so portaled Modals inherit them
+  useEffect(() => {
+    if (!isInThisRoom || typeof document === 'undefined') return;
+    const rootStyle = document.documentElement.style;
+    for (const [key, val] of Object.entries(teamThemeVars)) {
+      rootStyle.setProperty(key, val);
+    }
+    return () => {
+      for (const key of Object.keys(teamThemeVars)) {
+        rootStyle.removeProperty(key);
+      }
+    };
+  }, [isInThisRoom, teamThemeVars]);
 
   // Update document title while inside room
   useEffect(() => {
@@ -210,49 +247,34 @@ export function RoomPage({
   };
 
   if (isInThisRoom && currentRoom && playerId) {
-    if (currentRoom.status === 'playing' || matchEndSummary !== null) {
-      return (
-        <MatchView
-          room={currentRoom}
-          playerId={playerId}
-          field={matchField ?? currentRoom.field}
-          hud={matchHud}
-          endSummary={matchEndSummary}
-          chatMessages={chatMessages}
-          onLeaveRoom={() => void handleLeave()}
-        />
-      );
-    }
-
     return (
-      <WaitingLobbyView
-        room={currentRoom}
-        playerId={playerId}
-        chatMessages={chatMessages}
-        onLeave={() => void handleLeave()}
-      />
+      <div className="room-theme-root" style={teamThemeVars as CSSProperties}>
+        {currentRoom.status === 'playing' || matchEndSummary !== null ? (
+          <MatchView
+            room={currentRoom}
+            playerId={playerId}
+            field={matchField ?? currentRoom.field}
+            hud={matchHud}
+            endSummary={matchEndSummary}
+            chatMessages={chatMessages}
+            onLeaveRoom={() => void handleLeave()}
+          />
+        ) : (
+          <WaitingLobbyView
+            room={currentRoom}
+            playerId={playerId}
+            chatMessages={chatMessages}
+            onLeave={() => void handleLeave()}
+          />
+        )}
+      </div>
     );
   }
 
   return (
     <div className="app-shell">
       <header className="top-header">
-        <a
-          href="/"
-          className="brand-link"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigateHome();
-          }}
-        >
-          <span className="brand-mark">
-            <BrandBallIcon size={18} />
-          </span>
-          <span className="brand-wordmark">
-            breakball
-            <span className="brand-dot" aria-hidden="true" />
-          </span>
-        </a>
+        <BrandMark onClick={onNavigateHome} />
         <button type="button" className="btn btn-ghost btn-sm" onClick={onNavigateHome}>
           <ArrowLeftIcon size={15} />
           Ana Ekran

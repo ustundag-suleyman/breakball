@@ -1,12 +1,20 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { io as ioClient, type Socket } from 'socket.io-client';
 import {
+  APP_VERSION,
+  GOAL_CELEBRATION_SECONDS,
+  KICKOFF_COUNTDOWN_SECONDS,
+  PHYSICS,
   RATE_LIMITS,
+  TICK_RATE,
   type AckResponse,
   type ClientToServerEvents,
+  type MatchEndSummary,
   type MatchSnapshot,
+  type RematchVoteState,
   type RoomState,
   type RoomSummary,
+  type RoomTeams,
   type ServerToClientEvents,
 } from '@breakball/shared';
 import { createBreakballServer, type BreakballServerInstance } from '../server.js';
@@ -46,8 +54,13 @@ describe('Breakball Express + Socket.IO integration', () => {
     // 1. Health endpoint check
     const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
     expect(healthRes.status).toBe(200);
-    const healthJson = (await healthRes.json()) as { service: string; status: string };
+    const healthJson = (await healthRes.json()) as {
+      service: string;
+      version: string;
+      status: string;
+    };
     expect(healthJson.service).toBe('breakball');
+    expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
     // 2. Connect two Socket.IO clients
@@ -259,5 +272,131 @@ describe('Breakball Express + Socket.IO integration', () => {
     const tickSpan = lastTick - firstTick;
     expect(tickSpan).toBeGreaterThanOrEqual(8);
     expect(snapshots.length).toBeLessThan(tickSpan);
+  });
+
+  it('supports room:update_team and end-to-end match:vote_rematch over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    clients.push(hostClient, guestClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'HostV2', name: 'V2 Arena', format: '1v1', scoreLimit: 3 },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'GuestV2', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    // 1. Update Team A (host) & Team B (guest) via room:update_team
+    const teamARes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      hostClient.emit('room:update_team', { team: 'A', name: 'Fırtına', colorId: 'blue' }, resolve);
+    });
+    expect(teamARes.ok).toBe(true);
+    if (teamARes.ok) {
+      expect(teamARes.data.teams.A).toEqual({ name: 'Fırtına', colorId: 'blue' });
+    }
+
+    const conflictRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      guestClient.emit('room:update_team', { team: 'B', colorId: 'blue' }, resolve);
+    });
+    expect(conflictRes.ok).toBe(false);
+    if (!conflictRes.ok) expect(conflictRes.error.code).toBe('TEAM_COLOR_CONFLICT');
+
+    const teamBRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      guestClient.emit('room:update_team', { team: 'B', name: 'Aslanlar', colorId: 'gold' }, resolve);
+    });
+    expect(teamBRes.ok).toBe(true);
+
+    // 2. Start match and play to score limit (3-0) deterministically
+    const matchEndedPromise = new Promise<MatchEndSummary>((resolve) => {
+      guestClient.once('match:ended', resolve);
+    });
+    const rematchEvents: RematchVoteState[] = [];
+    guestClient.on('match:rematch_updated', (st) => rematchEvents.push(st));
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    const engine = server.roomManager.getRoomEngine(roomCode)!;
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    for (let g = 0; g < 3; g++) {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = hostClient.id!;
+      debug.ball.lastTouchedTeam = 'A';
+      server.roomManager.stepRoomSimulation(roomCode, 1, 20_000 + g * 5000);
+      server.roomManager.stepRoomSimulation(
+        roomCode,
+        Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 2,
+        21_000 + g * 5000
+      );
+      if (g < 2) {
+        server.roomManager.stepRoomSimulation(
+          roomCode,
+          Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+          23_000 + g * 5000
+        );
+      }
+    }
+
+    const summary = await matchEndedPromise;
+    expect(summary.mvpPlayerId).toBe(hostClient.id);
+    expect(summary.playerStats[0]).toMatchObject({
+      playerId: hostClient.id,
+      goals: 3,
+      assists: 0,
+      isMvp: true,
+    });
+
+    // 3. Both players vote for quick rematch -> new match starts immediately
+    const rematchStartedPromise = new Promise<{ snapshot: MatchSnapshot }>((resolve) => {
+      guestClient.once('match:started', resolve);
+    });
+
+    const vote1 = await new Promise<AckResponse<{ rematch: RematchVoteState }>>((resolve) => {
+      hostClient.emit('match:vote_rematch', resolve);
+    });
+    expect(vote1.ok).toBe(true);
+    if (vote1.ok) {
+      expect(vote1.data.rematch.votedPlayerIds).toHaveLength(1);
+      expect(vote1.data.rematch.starting).toBe(false);
+    }
+
+    const vote2 = await new Promise<AckResponse<{ rematch: RematchVoteState }>>((resolve) => {
+      guestClient.emit('match:vote_rematch', resolve);
+    });
+    expect(vote2.ok).toBe(true);
+    if (vote2.ok) {
+      expect(vote2.data.rematch.starting).toBe(true);
+    }
+
+    const rematchStarted = await rematchStartedPromise;
+    expect(rematchStarted.snapshot.score).toEqual({ A: 0, B: 0 });
+    expect(rematchStarted.snapshot.phase).toBe('countdown');
+    expect(rematchEvents.some((e) => e.starting)).toBe(true);
   });
 });

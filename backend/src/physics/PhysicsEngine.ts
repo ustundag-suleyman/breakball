@@ -15,6 +15,7 @@ import {
   type MatchSettings,
   type MatchSnapshot,
   type PlayerInput,
+  type PlayerMatchStats,
   type PlayerPhysicsState,
   type TeamId,
 } from '@breakball/shared';
@@ -54,6 +55,13 @@ interface NormalizedInput {
   dash: boolean;
 }
 
+interface BallTouch {
+  playerId: string;
+  nickname: string;
+  team: TeamId;
+  matchTime: number;
+}
+
 const DEFAULT_INPUT: NormalizedInput = {
   moveX: 0,
   moveY: 0,
@@ -62,6 +70,8 @@ const DEFAULT_INPUT: NormalizedInput = {
 };
 
 const TIMER_EPSILON_MS = 1e-4;
+const ASSIST_WINDOW_SECONDS = 8;
+const ASSIST_EPSILON_SECONDS = 1e-6;
 
 /**
  * Deterministic 60 Hz server-authoritative 2D arena football physics engine.
@@ -88,7 +98,10 @@ export class PhysicsEngine {
   private finishedEmitted = false;
 
   private ball: BallState;
+  private readonly participantRoster: MatchParticipant[];
   private players: Map<string, InternalPlayer> = new Map();
+  private lastTouch: BallTouch | null = null;
+  private prevTouch: BallTouch | null = null;
   private tickEvents: GameSoundEvent[] = [];
 
   constructor(settings: MatchSettings, participants: MatchParticipant[]) {
@@ -96,6 +109,7 @@ export class PhysicsEngine {
     this.field = getFieldConfig(settings.format);
     this.timeRemaining = settings.durationSeconds;
     this.ball = this.createCenterBall();
+    this.participantRoster = participants.map((p) => ({ ...p }));
 
     for (const participant of participants) {
       this.players.set(participant.id, {
@@ -140,6 +154,8 @@ export class PhysicsEngine {
    */
   public resetKickoffPositions(): void {
     this.ball = this.createCenterBall();
+    this.lastTouch = null;
+    this.prevTouch = null;
 
     const teamA = this.getPlayersByTeam('A');
     const teamB = this.getPlayersByTeam('B');
@@ -249,6 +265,7 @@ export class PhysicsEngine {
   }
 
   public getEndSummary(): MatchEndSummary {
+    const { playerStats, mvpPlayerId } = this.computePlayerMatchStats();
     return {
       winner: this.winner,
       score: { ...this.score },
@@ -256,6 +273,100 @@ export class PhysicsEngine {
       durationPlayedSeconds: Math.round(this.durationPlayedSeconds * 10) / 10,
       goals: this.goals.map((g) => ({ ...g })),
       reason: this.endReason ?? 'time_up',
+      playerStats,
+      mvpPlayerId,
+    };
+  }
+
+  private computePlayerMatchStats(): {
+    playerStats: PlayerMatchStats[];
+    mvpPlayerId: string | null;
+  } {
+    interface RankedStat extends PlayerMatchStats {
+      rosterIndex: number;
+    }
+
+    const statsById = new Map<string, RankedStat>();
+    this.participantRoster.forEach((participant, index) => {
+      statsById.set(participant.id, {
+        playerId: participant.id,
+        nickname: participant.nickname,
+        team: participant.team,
+        goals: 0,
+        assists: 0,
+        ownGoals: 0,
+        isMvp: false,
+        rosterIndex: index,
+      });
+    });
+
+    for (const goal of this.goals) {
+      if (goal.scorerId) {
+        const scorerStat = statsById.get(goal.scorerId);
+        if (scorerStat) {
+          if (goal.isOwnGoal) {
+            scorerStat.ownGoals += 1;
+          } else {
+            scorerStat.goals += 1;
+          }
+        }
+      }
+      if (goal.assisterId) {
+        const assisterStat = statsById.get(goal.assisterId);
+        if (assisterStat) {
+          assisterStat.assists += 1;
+        }
+      }
+    }
+
+    const ranked = Array.from(statsById.values());
+    const getPoints = (stat: RankedStat): number => stat.goals * 3 + stat.assists * 2;
+
+    ranked.sort((a, b) => {
+      const pointsDiff = getPoints(b) - getPoints(a);
+      if (pointsDiff !== 0) return pointsDiff;
+
+      const aOnWinner = this.winner !== null && a.team === this.winner ? 1 : 0;
+      const bOnWinner = this.winner !== null && b.team === this.winner ? 1 : 0;
+      if (bOnWinner !== aOnWinner) return bOnWinner - aOnWinner;
+
+      if (b.goals !== a.goals) return b.goals - a.goals;
+      if (b.assists !== a.assists) return b.assists - a.assists;
+      if (a.ownGoals !== b.ownGoals) return a.ownGoals - b.ownGoals;
+      return a.rosterIndex - b.rosterIndex;
+    });
+
+    let mvpPlayerId: string | null = null;
+    if (ranked.length > 0 && getPoints(ranked[0]) > 0) {
+      ranked[0].isMvp = true;
+      mvpPlayerId = ranked[0].playerId;
+    }
+
+    const playerStats: PlayerMatchStats[] = ranked.map(
+      ({ rosterIndex: _rosterIndex, ...stat }) => stat
+    );
+
+    return { playerStats, mvpPlayerId };
+  }
+
+  private recordBallTouch(player: InternalPlayer): void {
+    this.ball.lastTouchedBy = player.id;
+    this.ball.lastTouchedTeam = player.team;
+
+    if (this.lastTouch && this.lastTouch.playerId === player.id) {
+      this.lastTouch.matchTime = this.durationPlayedSeconds;
+      return;
+    }
+
+    if (this.lastTouch) {
+      this.prevTouch = { ...this.lastTouch };
+    }
+
+    this.lastTouch = {
+      playerId: player.id,
+      nickname: player.nickname,
+      team: player.team,
+      matchTime: this.durationPlayedSeconds,
     };
   }
 
@@ -527,8 +638,7 @@ export class PhysicsEngine {
             this.ball.vy *= scale;
           }
 
-          this.ball.lastTouchedBy = player.id;
-          this.ball.lastTouchedTeam = player.team;
+          this.recordBallTouch(player);
           player.kickCooldownMs = PHYSICS.kickCooldownMs;
           player.kickTriggered = true;
 
@@ -575,8 +685,7 @@ export class PhysicsEngine {
         );
 
         if (collided) {
-          this.ball.lastTouchedBy = player.id;
-          this.ball.lastTouchedTeam = player.team;
+          this.recordBallTouch(player);
           if (emitSounds) {
             const impactSpeed = Math.hypot(this.ball.vx - player.vx, this.ball.vy - player.vy);
             if (impactSpeed > 90) {
@@ -664,21 +773,71 @@ export class PhysicsEngine {
 
     // 1. Goal pocket nets when past x = 0 or x = width
     if (body.x < 0 || body.x > width) {
+      const netTeam: TeamId = body.x < 0 ? 'A' : 'B';
+
       if (body.x < -goalDepth + radius) {
+        const impact = Math.abs(body.vx);
         body.x = -goalDepth + radius;
-        if (body.vx < 0) body.vx = -body.vx * netRestitution;
+        if (body.vx < 0) {
+          body.vx = -body.vx * netRestitution;
+          if (emitSounds && isBall && impact > 25) {
+            this.tickEvents.push({
+              type: 'bounce_net',
+              x: -goalDepth,
+              y: body.y,
+              intensity: Math.min(1, impact / 450),
+              team: netTeam,
+            });
+          }
+        }
       }
       if (body.x > width + goalDepth - radius) {
+        const impact = Math.abs(body.vx);
         body.x = width + goalDepth - radius;
-        if (body.vx > 0) body.vx = -body.vx * netRestitution;
+        if (body.vx > 0) {
+          body.vx = -body.vx * netRestitution;
+          if (emitSounds && isBall && impact > 25) {
+            this.tickEvents.push({
+              type: 'bounce_net',
+              x: width + goalDepth,
+              y: body.y,
+              intensity: Math.min(1, impact / 450),
+              team: netTeam,
+            });
+          }
+        }
       }
       if (body.y < goalTop + radius) {
+        const impact = Math.abs(body.vy);
         body.y = goalTop + radius;
-        if (body.vy < 0) body.vy = -body.vy * netRestitution;
+        if (body.vy < 0) {
+          body.vy = -body.vy * netRestitution;
+          if (emitSounds && isBall && impact > 25) {
+            this.tickEvents.push({
+              type: 'bounce_net',
+              x: body.x,
+              y: goalTop,
+              intensity: Math.min(1, impact / 450),
+              team: netTeam,
+            });
+          }
+        }
       }
       if (body.y > goalBottom - radius) {
+        const impact = Math.abs(body.vy);
         body.y = goalBottom - radius;
-        if (body.vy > 0) body.vy = -body.vy * netRestitution;
+        if (body.vy > 0) {
+          body.vy = -body.vy * netRestitution;
+          if (emitSounds && isBall && impact > 25) {
+            this.tickEvents.push({
+              type: 'bounce_net',
+              x: body.x,
+              y: goalBottom,
+              intensity: Math.min(1, impact / 450),
+              team: netTeam,
+            });
+          }
+        }
       }
     } else {
       // 2. Top & bottom sidelines
@@ -863,14 +1022,35 @@ export class PhysicsEngine {
     const wasOvertime = this.phase === 'overtime';
     this.score[scoringTeam] += 1;
 
-    const scorer = this.ball.lastTouchedBy ? this.players.get(this.ball.lastTouchedBy) : null;
+    const scorerId = this.ball.lastTouchedBy;
+    const scorer = scorerId
+      ? (this.players.get(scorerId) ??
+        this.participantRoster.find((p) => p.id === scorerId) ??
+        null)
+      : null;
     const isOwnGoal =
       this.ball.lastTouchedTeam !== null && this.ball.lastTouchedTeam !== scoringTeam;
 
+    let assisterId: string | null = null;
+    let assisterNickname: string | null = null;
+    if (
+      !isOwnGoal &&
+      this.prevTouch !== null &&
+      this.prevTouch.team === scoringTeam &&
+      this.prevTouch.playerId !== scorerId &&
+      this.durationPlayedSeconds - this.prevTouch.matchTime <=
+        ASSIST_WINDOW_SECONDS + ASSIST_EPSILON_SECONDS
+    ) {
+      assisterId = this.prevTouch.playerId;
+      assisterNickname = this.prevTouch.nickname;
+    }
+
     const record: GoalRecord = {
       scoringTeam,
-      scorerId: scorer?.id ?? this.ball.lastTouchedBy,
+      scorerId: scorer?.id ?? scorerId,
       scorerNickname: scorer?.nickname ?? null,
+      assisterId,
+      assisterNickname,
       isOwnGoal,
       matchTimeSeconds: Math.round(this.durationPlayedSeconds * 10) / 10,
       isOvertime: wasOvertime,

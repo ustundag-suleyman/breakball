@@ -1,4 +1,33 @@
 export type TeamId = 'A' | 'B';
+export type TeamColorId =
+  | 'violet'
+  | 'orange'
+  | 'blue'
+  | 'crimson'
+  | 'gold'
+  | 'cyan'
+  | 'pink'
+  | 'magenta';
+
+export interface TeamColorPreset {
+  id: TeamColorId;
+  name: string;
+  primary: string;
+  bright: string;
+  deep: string;
+  goalBg: string;
+  goalNet: string;
+  tint: string;
+  border: string;
+}
+
+export interface TeamConfig {
+  name: string;
+  colorId: TeamColorId;
+}
+
+export type RoomTeams = Record<TeamId, TeamConfig>;
+
 export type PlayerRole = TeamId | 'spectator';
 export type MatchFormat = '1v1' | '2v2' | '3v3';
 export type MatchDurationOption = 120 | 180 | 300;
@@ -108,6 +137,7 @@ export type GameSoundEventType =
   | 'dash'
   | 'bounce_wall'
   | 'bounce_post'
+  | 'bounce_net'
   | 'bounce_player'
   | 'goal'
   | 'whistle_start'
@@ -130,6 +160,8 @@ export interface GoalRecord {
   scoringTeam: TeamId;
   scorerId: string | null;
   scorerNickname: string | null;
+  assisterId: string | null;
+  assisterNickname: string | null;
   isOwnGoal: boolean;
   matchTimeSeconds: number;
   isOvertime: boolean;
@@ -190,10 +222,28 @@ export interface RoomState {
   status: RoomStatus;
   hostId: string;
   settings: MatchSettings;
+  teams: RoomTeams;
   field: FieldConfig;
   players: PlayerLobbyState[];
   chatHistory: ChatMessage[];
   createdAt: number;
+}
+
+export interface PlayerMatchStats {
+  playerId: string;
+  nickname: string;
+  team: TeamId;
+  goals: number;
+  assists: number;
+  ownGoals: number;
+  isMvp: boolean;
+}
+
+export interface RematchVoteState {
+  votedPlayerIds: string[];
+  eligiblePlayerIds: string[];
+  canRematch: boolean;
+  starting: boolean;
 }
 
 export type MatchEndReason =
@@ -213,11 +263,18 @@ export interface MatchEndSummary {
   durationPlayedSeconds: number;
   goals: GoalRecord[];
   reason: MatchEndReason;
+  playerStats: PlayerMatchStats[];
+  mvpPlayerId: string | null;
 }
 
 export type ErrorCode =
   | 'INVALID_NICKNAME'
   | 'INVALID_ROOM_NAME'
+  | 'INVALID_TEAM_NAME'
+  | 'INVALID_TEAM_COLOR'
+  | 'TEAM_COLOR_CONFLICT'
+  | 'UNAUTHORIZED_TEAM_EDIT'
+  | 'REMATCH_NOT_AVAILABLE'
   | 'INVALID_PASSWORD'
   | 'INVALID_SETTINGS'
   | 'INVALID_MESSAGE'

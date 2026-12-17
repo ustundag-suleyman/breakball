@@ -23,11 +23,14 @@ import type {
   MatchSnapshot,
   PlayerInput,
   PlayerRole,
+  RematchVoteState,
   RoomState,
   RoomSummary,
+  RoomTeams,
   ServerToClientEvents,
   TeamId,
   UpdateSettingsPayload,
+  UpdateTeamPayload,
 } from '@breakball/shared';
 import { useSound } from './SoundContext.tsx';
 import { useToast } from './ToastContext.tsx';
@@ -59,6 +62,7 @@ interface SocketContextValue {
   matchField: FieldConfig | null;
   matchHud: MatchHudState | null;
   matchEndSummary: MatchEndSummary | null;
+  rematchState: RematchVoteState | null;
   kickedReason: string | null;
   clearKickedReason: () => void;
   latestSnapshotRef: MutableRefObject<MatchSnapshot | null>;
@@ -74,10 +78,12 @@ interface SocketContextValue {
   leaveRoom: () => Promise<void>;
   switchRole: (role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   updateSettings: (payload: UpdateSettingsPayload) => Promise<AckResponse<{ ok: true }>>;
+  updateTeam: (payload: UpdateTeamPayload) => Promise<AckResponse<{ teams: RoomTeams }>>;
   assignRole: (targetPlayerId: string, role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   kickPlayer: (targetPlayerId: string) => Promise<AckResponse<{ ok: true }>>;
   startMatch: () => Promise<AckResponse<{ ok: true }>>;
   returnToLobby: () => Promise<AckResponse<{ ok: true }>>;
+  voteRematch: () => Promise<AckResponse<{ rematch: RematchVoteState }>>;
   sendInput: (input: PlayerInput) => void;
   sendChat: (text: string) => Promise<AckResponse<{ message: ChatMessage }>>;
 }
@@ -145,6 +151,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [matchField, setMatchField] = useState<FieldConfig | null>(null);
   const [matchHud, setMatchHud] = useState<MatchHudState | null>(null);
   const [matchEndSummary, setMatchEndSummary] = useState<MatchEndSummary | null>(null);
+  const [rematchState, setRematchState] = useState<RematchVoteState | null>(null);
   const [kickedReason, setKickedReason] = useState<string | null>(null);
 
   const applySnapshot = useCallback(
@@ -198,6 +205,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
       if (room.status === 'waiting') {
         setMatchEndSummary(null);
+        setRematchState(null);
         setMatchHud(null);
         latestSnapshotRef.current = null;
       }
@@ -214,6 +222,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     setMatchField(null);
     setMatchHud(null);
     setMatchEndSummary(null);
+    setRematchState(null);
   }, []);
 
   useEffect(() => {
@@ -299,6 +308,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     socket.on('match:started', ({ field, snapshot }) => {
       setMatchField(field);
       setMatchEndSummary(null);
+      setRematchState(null);
       applySnapshot(snapshot, true);
     });
 
@@ -308,6 +318,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     socket.on('match:ended', (summary) => {
       setMatchEndSummary(summary);
+    });
+
+    socket.on('match:rematch_updated', (state) => {
+      setRematchState(state);
     });
 
     const pingInterval = window.setInterval(measurePing, 3000);
@@ -462,6 +476,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [emitWithAck]
   );
 
+  const updateTeam = useCallback(
+    (payload: UpdateTeamPayload) =>
+      emitWithAck<{ teams: RoomTeams }>((socket, done) => {
+        socket.emit('room:update_team', payload, done);
+      }),
+    [emitWithAck]
+  );
+
   const assignRole = useCallback(
     (targetPlayerId: string, role: PlayerRole) =>
       emitWithAck<{ ok: true }>((socket, done) => {
@@ -494,6 +516,16 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [emitWithAck]
   );
 
+  const voteRematch = useCallback(async () => {
+    const res = await emitWithAck<{ rematch: RematchVoteState }>((socket, done) => {
+      socket.emit('match:vote_rematch', done);
+    });
+    if (res.ok) {
+      setRematchState(res.data.rematch);
+    }
+    return res;
+  }, [emitWithAck]);
+
   const sendInput = useCallback((input: PlayerInput) => {
     const socket = socketRef.current;
     if (socket && socket.connected) {
@@ -523,6 +555,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       matchField,
       matchHud,
       matchEndSummary,
+      rematchState,
       kickedReason,
       clearKickedReason,
       latestSnapshotRef,
@@ -536,10 +569,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       leaveRoom,
       switchRole,
       updateSettings,
+      updateTeam,
       assignRole,
       kickPlayer,
       startMatch,
       returnToLobby,
+      voteRematch,
       sendInput,
       sendChat,
     }),
@@ -554,6 +589,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       matchField,
       matchHud,
       matchEndSummary,
+      rematchState,
       kickedReason,
       clearKickedReason,
       subscribeSnapshot,
@@ -566,10 +602,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       leaveRoom,
       switchRole,
       updateSettings,
+      updateTeam,
       assignRole,
       kickPlayer,
       startMatch,
       returnToLobby,
+      voteRematch,
       sendInput,
       sendChat,
     ]
