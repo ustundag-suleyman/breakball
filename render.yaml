@@ -3,7 +3,7 @@ services:
     name: breakball-backend
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build --workspace=@breakball/shared && npm run build --workspace=@breakball/backend
+    buildCommand: npm ci --include=dev && npm run build --workspace=@breakball/shared && npm run build --workspace=@breakball/backend
     startCommand: npm run start --workspace=@breakball/backend
     healthCheckPath: /health
     envVars:
