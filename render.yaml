@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: breakball-backend
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build --workspace=@breakball/shared && npm run build --workspace=@breakball/backend
+    startCommand: npm run start --workspace=@breakball/backend
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        sync: false

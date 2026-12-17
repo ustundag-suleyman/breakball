@@ -53,3 +53,11 @@ npm run build
 2. İlk tarayıcı sekmesinde `http://localhost:5173` adresini açın, kullanıcı adı belirleyip **Lobi Oluştur** üzerinden format (`1v1`, `2v2`, `3v3`), isteğe bağlı şifre, süre ve gol limitini seçin.
 3. Bekleme lobisindeki **Davet Linkini Kopyala** (`/room/:code`) butonunu veya 6 karakterli oda kodunu kullanarak ikinci tarayıcı sekmesinden farklı bir kullanıcı adıyla katılın.
 4. Oyuncuları **Takım A** / **Takım B** sütunlarına yerleştirip host olarak **Maçı Başlat** butonuna basın.
+
+## Canlı Dağıtım (Vercel + Render / Railway / Fly.io)
+
+- **Frontend (Vercel)**: Kök dizindeki `vercel.json` dosyası `@breakball/shared` ve `@breakball/frontend` paketlerini derler, çıktıyı `frontend/dist` klasöründen sunar ve `/room/:code` davet bağlantıları için SPA yönlendirmesini yapar.
+  - Backend hazır olduğunda Vercel proje ayarlarına `VITE_BACKEND_URL` ortam değişkenini (ör. `https://breakball-backend.onrender.com`) ekleyip yeniden dağıtın.
+- **Backend (Render / Railway / Fly.io)**: Gerçek zamanlı 60 Hz oyun motoru ve Socket.IO sunucusu için kalıcı Node.js servisi gerekir.
+  - **Render (Blueprint)**: Kök dizindeki `render.yaml` ile depoyu bağlayıp `CORS_ORIGIN` değerine canlı Vercel adresini (ör. `https://breakball.vercel.app`) girmeniz yeterlidir.
+  - **Railway / Fly.io**: Derleme komutu `npm ci && npm run build --workspace=@breakball/shared && npm run build --workspace=@breakball/backend`, başlatma komutu `npm run start --workspace=@breakball/backend`, sağlık kontrolü `/health`, ortam değişkeni `CORS_ORIGIN=<vercel-url>`.
