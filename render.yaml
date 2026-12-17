@@ -2,6 +2,7 @@ services:
   - type: web
     name: breakball-backend
     runtime: node
+    region: frankfurt
     plan: free
     buildCommand: npm ci --include=dev && npm run build --workspace=@breakball/shared && npm run build --workspace=@breakball/backend
     startCommand: npm run start --workspace=@breakball/backend

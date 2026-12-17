@@ -6,6 +6,7 @@ import {
   FORMAT_MAX_PLAYERS,
   FORMAT_TEAM_CAPACITY,
   MAX_SPECTATORS_PER_ROOM,
+  SNAPSHOT_INTERVAL_TICKS,
   VALIDATION,
   getFieldConfig,
   normalizeRoomCode,
@@ -19,8 +20,10 @@ import {
   type CreateRoomPayload,
   type ErrorCode,
   type FieldConfig,
+  type GameSoundEvent,
   type JoinRoomPayload,
   type MatchEndSummary,
+  type MatchPhase,
   type MatchSettings,
   type MatchSnapshot,
   type PlayerInput,
@@ -39,6 +42,10 @@ import {
   type PasswordHash,
 } from '../security/password.js';
 
+export interface MatchSnapshotEmitOptions {
+  volatile?: boolean;
+}
+
 export interface RoomManagerHooks {
   onRoomsChanged?: (rooms: RoomSummary[]) => void;
   onRoomStateChanged?: (roomCode: string, state: RoomState) => void;
@@ -48,8 +55,74 @@ export interface RoomManagerHooks {
     roomCode: string,
     payload: { field: FieldConfig; settings: MatchSettings; snapshot: MatchSnapshot }
   ) => void;
-  onMatchSnapshot?: (roomCode: string, snapshot: MatchSnapshot) => void;
+  onMatchSnapshot?: (
+    roomCode: string,
+    snapshot: MatchSnapshot,
+    options?: MatchSnapshotEmitOptions
+  ) => void;
   onMatchEnded?: (roomCode: string, summary: MatchEndSummary) => void;
+}
+
+function round1(value: number): number {
+  const rounded = Math.round(value * 10) / 10;
+  return rounded === 0 ? 0 : rounded;
+}
+
+function round2(value: number): number {
+  const rounded = Math.round(value * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * Produces a schema-identical network copy of a MatchSnapshot with quantized decimals
+ * without mutating PhysicsEngine's internal full-precision state.
+ */
+export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapshot {
+  return {
+    tick: snapshot.tick,
+    serverTime: snapshot.serverTime,
+    phase: snapshot.phase,
+    timeRemaining: round2(snapshot.timeRemaining),
+    overtimeElapsed: round2(snapshot.overtimeElapsed),
+    countdownRemaining: round2(snapshot.countdownRemaining),
+    score: {
+      A: snapshot.score.A,
+      B: snapshot.score.B,
+    },
+    lastGoal: snapshot.lastGoal ? { ...snapshot.lastGoal } : null,
+    winner: snapshot.winner,
+    ball: {
+      x: round1(snapshot.ball.x),
+      y: round1(snapshot.ball.y),
+      vx: round1(snapshot.ball.vx),
+      vy: round1(snapshot.ball.vy),
+      lastTouchedBy: snapshot.ball.lastTouchedBy,
+      lastTouchedTeam: snapshot.ball.lastTouchedTeam,
+    },
+    players: snapshot.players.map((p) => ({
+      id: p.id,
+      nickname: p.nickname,
+      team: p.team,
+      x: round1(p.x),
+      y: round1(p.y),
+      vx: round1(p.vx),
+      vy: round1(p.vy),
+      facingX: round2(p.facingX),
+      facingY: round2(p.facingY),
+      kickActive: p.kickActive,
+      kickTriggered: p.kickTriggered,
+      dashCharges: p.dashCharges,
+      dashRechargeProgress: round2(p.dashRechargeProgress),
+      isDashing: p.isDashing,
+      dashTriggered: p.dashTriggered,
+    })),
+    events: snapshot.events.map((ev) => ({
+      ...ev,
+      ...(ev.x !== undefined ? { x: round1(ev.x) } : {}),
+      ...(ev.y !== undefined ? { y: round1(ev.y) } : {}),
+      ...(ev.intensity !== undefined ? { intensity: round2(ev.intensity) } : {}),
+    })),
+  };
 }
 
 export interface RoomManagerOptions {
@@ -72,6 +145,12 @@ interface InternalRoom {
   loopTimer: ReturnType<typeof setInterval> | null;
   lastLoopTimestamp: number;
   accumulatorMs: number;
+  ticksSinceBroadcast: number;
+  lastBroadcastPhase: MatchPhase | null;
+  lastBroadcastScore: { A: number; B: number } | null;
+  pendingEvents: GameSoundEvent[];
+  pendingKickTriggered: Set<string>;
+  pendingDashTriggered: Set<string>;
 }
 
 function fail<T>(code: ErrorCode, message: string): AckResponse<T> {
@@ -184,6 +263,12 @@ export class RoomManager {
       loopTimer: null,
       lastLoopTimestamp: 0,
       accumulatorMs: 0,
+      ticksSinceBroadcast: 0,
+      lastBroadcastPhase: null,
+      lastBroadcastScore: null,
+      pendingEvents: [],
+      pendingKickTriggered: new Set(),
+      pendingDashTriggered: new Set(),
     };
 
     this.rooms.set(code, room);
@@ -216,7 +301,7 @@ export class RoomManager {
       return ok({
         room: this.toRoomState(room),
         playerId,
-        snapshot: room.engine ? room.engine.getSnapshot() : undefined,
+        snapshot: room.engine ? compactSnapshotForNetwork(room.engine.getSnapshot()) : undefined,
       });
     }
 
@@ -257,7 +342,7 @@ export class RoomManager {
     return ok({
       room: this.toRoomState(room),
       playerId,
-      snapshot: room.engine ? room.engine.getSnapshot() : undefined,
+      snapshot: room.engine ? compactSnapshotForNetwork(room.engine.getSnapshot()) : undefined,
     });
   }
 
@@ -461,7 +546,14 @@ export class RoomManager {
     room.status = 'playing';
     room.engine = new PhysicsEngine(room.settings, participants);
 
-    const initialSnapshot = room.engine.getSnapshot();
+    const initialSnapshot = compactSnapshotForNetwork(room.engine.getSnapshot());
+    room.ticksSinceBroadcast = 0;
+    room.lastBroadcastPhase = initialSnapshot.phase;
+    room.lastBroadcastScore = { ...initialSnapshot.score };
+    room.pendingEvents.length = 0;
+    room.pendingKickTriggered.clear();
+    room.pendingDashTriggered.clear();
+
     this.hooks.onMatchStarted?.(room.code, {
       field: room.engine.field,
       settings: { ...room.settings },
@@ -493,6 +585,12 @@ export class RoomManager {
     this.stopMatchLoop(room);
     room.engine = null;
     room.status = 'waiting';
+    room.ticksSinceBroadcast = 0;
+    room.lastBroadcastPhase = null;
+    room.lastBroadcastScore = null;
+    room.pendingEvents.length = 0;
+    room.pendingKickTriggered.clear();
+    room.pendingDashTriggered.clear();
 
     this.pushSystemMessage(room, 'Maç sona erdi, lobiye dönüldü.');
     this.emitRoomStateChanged(room);
@@ -571,6 +669,21 @@ export class RoomManager {
   public getRoomEngine(rawCode: string): PhysicsEngine | null {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     return room?.engine ?? null;
+  }
+
+  /**
+   * Deterministic helper to advance a room's match simulation and snapshot broadcast pipeline
+   * by N authoritative 60Hz ticks when enableGameLoop is false.
+   */
+  public stepRoomSimulation(rawCode: string, steps = 1, serverTime = Date.now()): void {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return;
+    for (let i = 0; i < steps; i++) {
+      const finished = this.stepMatchTick(room, serverTime + Math.round(i * FIXED_DT_MS));
+      if (finished) {
+        return;
+      }
+    }
   }
 
   private getPlayerRoom(playerId: string): InternalRoom | null {
@@ -689,9 +802,88 @@ export class RoomManager {
       const winner: TeamId | null = countA > 0 ? 'A' : countB > 0 ? 'B' : null;
       const summary = room.engine.forceFinish(winner, 'forfeit');
       this.stopMatchLoop(room);
-      this.hooks.onMatchSnapshot?.(room.code, room.engine.getSnapshot());
+      const forfeitSnapshot = room.engine.getSnapshot();
+      if (forfeitSnapshot.events.length > 0) {
+        room.pendingEvents.push(...forfeitSnapshot.events);
+      }
+      const outbound = this.flushOutboundSnapshot(room, forfeitSnapshot);
+      this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
       this.hooks.onMatchEnded?.(room.code, summary);
     }
+  }
+
+  private flushOutboundSnapshot(room: InternalRoom, snapshot: MatchSnapshot): MatchSnapshot {
+    const merged: MatchSnapshot = {
+      ...snapshot,
+      events: room.pendingEvents.slice(),
+      players: snapshot.players.map((p) => ({
+        ...p,
+        kickTriggered: p.kickTriggered || room.pendingKickTriggered.has(p.id),
+        dashTriggered: p.dashTriggered || room.pendingDashTriggered.has(p.id),
+      })),
+    };
+
+    room.pendingEvents.length = 0;
+    room.pendingKickTriggered.clear();
+    room.pendingDashTriggered.clear();
+    room.ticksSinceBroadcast = 0;
+    room.lastBroadcastPhase = snapshot.phase;
+    room.lastBroadcastScore = { ...snapshot.score };
+
+    return compactSnapshotForNetwork(merged);
+  }
+
+  private stepMatchTick(room: InternalRoom, serverTime: number): boolean {
+    if (!room.engine || room.status !== 'playing') {
+      this.stopMatchLoop(room);
+      return true;
+    }
+
+    const snapshot = room.engine.step(FIXED_DT, serverTime);
+
+    if (snapshot.events.length > 0) {
+      room.pendingEvents.push(...snapshot.events);
+    }
+    for (const player of snapshot.players) {
+      if (player.kickTriggered) {
+        room.pendingKickTriggered.add(player.id);
+      }
+      if (player.dashTriggered) {
+        room.pendingDashTriggered.add(player.id);
+      }
+    }
+
+    const summary = room.engine.consumeEndSummaryIfFinished();
+    if (summary) {
+      const outbound = this.flushOutboundSnapshot(room, snapshot);
+      this.stopMatchLoop(room);
+      this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
+      this.hooks.onMatchEnded?.(room.code, summary);
+      return true;
+    }
+
+    room.ticksSinceBroadcast += 1;
+
+    const phaseChanged =
+      room.lastBroadcastPhase !== null && snapshot.phase !== room.lastBroadcastPhase;
+    const scoreChanged =
+      room.lastBroadcastScore !== null &&
+      (snapshot.score.A !== room.lastBroadcastScore.A ||
+        snapshot.score.B !== room.lastBroadcastScore.B);
+    const hasCriticalEvents =
+      room.pendingEvents.length > 0 ||
+      room.pendingKickTriggered.size > 0 ||
+      room.pendingDashTriggered.size > 0;
+
+    if (hasCriticalEvents || phaseChanged || scoreChanged) {
+      const outbound = this.flushOutboundSnapshot(room, snapshot);
+      this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
+    } else if (room.ticksSinceBroadcast >= SNAPSHOT_INTERVAL_TICKS) {
+      const outbound = this.flushOutboundSnapshot(room, snapshot);
+      this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: true });
+    }
+
+    return false;
   }
 
   private startMatchLoop(room: InternalRoom): void {
@@ -711,25 +903,12 @@ export class RoomManager {
       room.lastLoopTimestamp = now;
       room.accumulatorMs += deltaMs;
 
-      let stepped = false;
-      let latestSnapshot: MatchSnapshot | null = null;
-
       while (room.accumulatorMs >= FIXED_DT_MS) {
         room.accumulatorMs -= FIXED_DT_MS;
-        latestSnapshot = room.engine.step(FIXED_DT, Date.now());
-        stepped = true;
-
-        const summary = room.engine.consumeEndSummaryIfFinished();
-        if (summary) {
-          this.stopMatchLoop(room);
-          this.hooks.onMatchSnapshot?.(room.code, latestSnapshot);
-          this.hooks.onMatchEnded?.(room.code, summary);
+        const finished = this.stepMatchTick(room, Date.now());
+        if (finished) {
           return;
         }
-      }
-
-      if (stepped && latestSnapshot) {
-        this.hooks.onMatchSnapshot?.(room.code, latestSnapshot);
       }
     }, 8);
   }

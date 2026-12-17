@@ -61,6 +61,8 @@ export function createBreakballServer(
       origin: corsOrigin,
       credentials: true,
     },
+    perMessageDeflate: false,
+    httpCompression: false,
     pingInterval: 10_000,
     pingTimeout: 15_000,
   });
@@ -91,8 +93,12 @@ export function createBreakballServer(
       onMatchStarted: (roomCode, payload) => {
         io.to(socketRoomKey(roomCode)).emit('match:started', payload);
       },
-      onMatchSnapshot: (roomCode, snapshot) => {
-        io.to(socketRoomKey(roomCode)).emit('match:snapshot', snapshot);
+      onMatchSnapshot: (roomCode, snapshot, options) => {
+        if (options?.volatile) {
+          io.to(socketRoomKey(roomCode)).volatile.emit('match:snapshot', snapshot);
+        } else {
+          io.to(socketRoomKey(roomCode)).emit('match:snapshot', snapshot);
+        }
       },
       onMatchEnded: (roomCode, summary) => {
         io.to(socketRoomKey(roomCode)).emit('match:ended', summary);

@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { RoomManager } from '../rooms/RoomManager.js';
+import {
+  SNAPSHOT_INTERVAL_TICKS,
+  SNAPSHOT_RATE,
+  TICK_RATE,
+  type MatchSnapshot,
+} from '@breakball/shared';
+import {
+  RoomManager,
+  compactSnapshotForNetwork,
+  type MatchSnapshotEmitOptions,
+} from '../rooms/RoomManager.js';
 
 describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () => {
   it('creates rooms with 6-char code, validates nicknames/names, and never exposes passwords', () => {
@@ -227,5 +237,167 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const [, summary] = onMatchEnded.mock.calls[0];
     expect(summary.reason).toBe('forfeit');
     expect(summary.winner).toBe('A');
+  });
+
+  it('runs 60Hz physics while broadcasting quiet snapshots at 30Hz as volatile and critical events immediately as reliable', () => {
+    expect(TICK_RATE).toBe(60);
+    expect(SNAPSHOT_RATE).toBe(30);
+    expect(SNAPSHOT_INTERVAL_TICKS).toBe(2);
+
+    const emitted: Array<{ snapshot: MatchSnapshot; options?: MatchSnapshotEmitOptions }> = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchSnapshot: (_code, snapshot, options) => {
+          emitted.push({ snapshot, options });
+        },
+      },
+    });
+
+    const created = manager.createRoom('pA', 'TakimA', { name: 'Optimizasyon', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('pB', 'TakimB', { code });
+    expect(manager.startMatch('pA').ok).toBe(true);
+
+    // 1. 10 quiet countdown ticks (no whole-second change yet) -> 5 volatile broadcasts (30Hz)
+    manager.stepRoomSimulation(code, 10, 10_000);
+    const engine = manager.getRoomEngine(code)!;
+    expect(engine.getSnapshot().tick).toBe(10);
+    expect(emitted).toHaveLength(5);
+    expect(emitted.map((e) => e.snapshot.tick)).toEqual([2, 4, 6, 8, 10]);
+    expect(emitted.every((e) => e.options?.volatile === true)).toBe(true);
+
+    // 2. Step through remaining 170 ticks of 3s countdown -> countdown_tick & whistle_start must be reliable
+    emitted.length = 0;
+    manager.stepRoomSimulation(code, 175, 11_000);
+    const countdownEvents = emitted.filter((e) =>
+      e.snapshot.events.some((ev) => ev.type === 'countdown_tick')
+    );
+    const whistleStart = emitted.filter((e) =>
+      e.snapshot.events.some((ev) => ev.type === 'whistle_start')
+    );
+    expect(countdownEvents.length).toBeGreaterThanOrEqual(2);
+    expect(countdownEvents.every((e) => e.options?.volatile === false)).toBe(true);
+    expect(whistleStart).toHaveLength(1);
+    expect(whistleStart[0].options?.volatile).toBe(false);
+    expect(whistleStart[0].snapshot.phase).toBe('playing');
+
+    // Align to a fresh broadcast boundary so the very next tick would normally be skipped
+    const alignStartCount = emitted.length;
+    while (emitted.length === alignStartCount) {
+      manager.stepRoomSimulation(code, 1, 20_000);
+    }
+
+    // 3. Trigger dash on a normally-skipped odd tick -> flushed immediately & reliably with dashTriggered=true
+    emitted.length = 0;
+    manager.handlePlayerInput('pA', { seq: 1, moveX: 1, moveY: 0, kick: false, dash: true });
+    manager.stepRoomSimulation(code, 1, 21_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.events.some((ev) => ev.type === 'dash')).toBe(true);
+    expect(emitted[0].snapshot.players.find((p) => p.id === 'pA')?.dashTriggered).toBe(true);
+
+    // 4. Trigger kick on the very next (normally-skipped) tick -> flushed immediately & reliably with kickTriggered=true
+    emitted.length = 0;
+    const debug = engine.getDebugState();
+    const playerA = debug.players.get('pA')!;
+    debug.ball.x = playerA.x + 25;
+    debug.ball.y = playerA.y;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+    manager.handlePlayerInput('pA', { seq: 2, moveX: 0, moveY: 0, kick: true, dash: false });
+    manager.stepRoomSimulation(code, 1, 22_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.events.some((ev) => ev.type === 'kick')).toBe(true);
+    expect(emitted[0].snapshot.players.find((p) => p.id === 'pA')?.kickTriggered).toBe(true);
+
+    // 5. Score a goal on the very next (normally-skipped) tick -> immediate reliable broadcast with score & phase change
+    emitted.length = 0;
+    debug.ball.x = engine.field.width + 20;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 100;
+    debug.ball.vy = 0;
+    manager.handlePlayerInput('pA', { seq: 3, moveX: 0, moveY: 0, kick: false, dash: false });
+    manager.stepRoomSimulation(code, 1, 23_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.phase).toBe('goal_scored');
+    expect(emitted[0].snapshot.score.A).toBe(1);
+    expect(emitted[0].snapshot.events.some((ev) => ev.type === 'goal')).toBe(true);
+  });
+
+  it('quantizes network snapshot decimals without mutating original snapshot or breaking schema', () => {
+    const raw: MatchSnapshot = {
+      tick: 42,
+      serverTime: 1_700_000_000_000,
+      phase: 'playing',
+      timeRemaining: 179.98333,
+      overtimeElapsed: 12.346,
+      countdownRemaining: 2.984,
+      score: { A: 1, B: 2 },
+      lastGoal: null,
+      winner: null,
+      ball: {
+        x: 480.46,
+        y: -0.004,
+        vx: 312.74,
+        vy: -98.76,
+        lastTouchedBy: 'pA',
+        lastTouchedTeam: 'A',
+      },
+      players: [
+        {
+          id: 'pA',
+          nickname: 'Kaptan',
+          team: 'A',
+          x: 215.67,
+          y: 330.14,
+          vx: -145.56,
+          vy: 77.84,
+          facingX: 0.7071,
+          facingY: -0.7071,
+          kickActive: true,
+          kickTriggered: false,
+          dashCharges: 2,
+          dashRechargeProgress: 0.6667,
+          isDashing: false,
+          dashTriggered: false,
+        },
+      ],
+      events: [{ type: 'kick', x: 480.46, y: 270.14, intensity: 0.8765, team: 'A' }],
+    };
+
+    const compacted = compactSnapshotForNetwork(raw);
+
+    // Quantized values
+    expect(compacted.timeRemaining).toBe(179.98);
+    expect(compacted.overtimeElapsed).toBe(12.35);
+    expect(compacted.countdownRemaining).toBe(2.98);
+    expect(compacted.ball.x).toBe(480.5);
+    expect(Object.is(compacted.ball.y, 0)).toBe(true);
+    expect(compacted.ball.vx).toBe(312.7);
+    expect(compacted.ball.vy).toBe(-98.8);
+    expect(compacted.players[0].x).toBe(215.7);
+    expect(compacted.players[0].y).toBe(330.1);
+    expect(compacted.players[0].vx).toBe(-145.6);
+    expect(compacted.players[0].vy).toBe(77.8);
+    expect(compacted.players[0].facingX).toBe(0.71);
+    expect(compacted.players[0].facingY).toBe(-0.71);
+    expect(compacted.players[0].dashRechargeProgress).toBe(0.67);
+    expect(compacted.events[0]).toEqual({
+      type: 'kick',
+      x: 480.5,
+      y: 270.1,
+      intensity: 0.88,
+      team: 'A',
+    });
+
+    // Original object remains unmutated
+    expect(raw.ball.x).toBe(480.46);
+    expect(raw.players[0].facingX).toBe(0.7071);
+    expect(raw.timeRemaining).toBe(179.98333);
+    expect(Object.keys(compacted).sort()).toEqual(Object.keys(raw).sort());
   });
 });

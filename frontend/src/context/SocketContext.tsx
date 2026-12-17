@@ -218,7 +218,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const socket: TypedSocket = io(getBackendUrl(), {
-      transports: ['websocket', 'polling'],
+      transports: ['websocket'],
+      upgrade: false,
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 600,

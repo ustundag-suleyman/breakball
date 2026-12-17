@@ -1,5 +1,6 @@
 import {
   PHYSICS,
+  SNAPSHOT_RATE,
   type FieldConfig,
   type MatchSnapshot,
   type PlayerPhysicsState,
@@ -73,6 +74,10 @@ const PAD_BOTTOM = 28;
 const PAD_X = 36;
 const WALL_MARGIN = 22;
 const TELEPORT_THRESHOLD = 110;
+const EXPECTED_SNAPSHOT_INTERVAL_MS = 1000 / SNAPSHOT_RATE;
+const MIN_SNAPSHOT_INTERVAL_MS = 16;
+const MAX_SNAPSHOT_INTERVAL_MS = 100;
+const MAX_EXTRAPOLATION_MS = 20;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -144,8 +149,11 @@ export class ArenaRenderer {
 
   private prevSnapshot: MatchSnapshot | null = null;
   private currSnapshot: MatchSnapshot | null = null;
-  private prevSnapshotTime = 0;
   private currSnapshotTime = 0;
+  private smoothedSnapshotIntervalMs = Math.max(
+    MIN_SNAPSHOT_INTERVAL_MS,
+    Math.min(MAX_SNAPSHOT_INTERVAL_MS, EXPECTED_SNAPSHOT_INTERVAL_MS)
+  );
 
   private dashGhosts: DashGhost[] = [];
   private kickShockwaves: KickShockwave[] = [];
@@ -182,22 +190,43 @@ export class ArenaRenderer {
 
   public pushSnapshot(snapshot: MatchSnapshot, nowMs = performance.now()): void {
     const prev = this.currSnapshot;
+    let isReset = false;
 
     // Detect kickoff/goal reset teleport to clear visual trails cleanly
     if (prev) {
       const ballJump = Math.hypot(snapshot.ball.x - prev.ball.x, snapshot.ball.y - prev.ball.y);
-      if (ballJump > TELEPORT_THRESHOLD || snapshot.phase !== prev.phase && snapshot.phase === 'countdown') {
+      if (ballJump > TELEPORT_THRESHOLD || (snapshot.phase !== prev.phase && snapshot.phase === 'countdown')) {
+        isReset = true;
         this.ballTrail = [];
         this.dashGhosts = [];
         this.prevSnapshot = snapshot;
-        this.prevSnapshotTime = nowMs;
       } else {
         this.prevSnapshot = prev;
-        this.prevSnapshotTime = this.currSnapshotTime;
+        const measuredDelta = nowMs - this.currSnapshotTime;
+        if (measuredDelta > 0) {
+          const clampedDelta = Math.max(
+            MIN_SNAPSHOT_INTERVAL_MS,
+            Math.min(MAX_SNAPSHOT_INTERVAL_MS, measuredDelta)
+          );
+          this.smoothedSnapshotIntervalMs = Math.max(
+            MIN_SNAPSHOT_INTERVAL_MS,
+            Math.min(
+              MAX_SNAPSHOT_INTERVAL_MS,
+              this.smoothedSnapshotIntervalMs * 0.8 + clampedDelta * 0.2
+            )
+          );
+        }
       }
     } else {
+      isReset = true;
       this.prevSnapshot = snapshot;
-      this.prevSnapshotTime = nowMs;
+    }
+
+    if (isReset) {
+      this.smoothedSnapshotIntervalMs = Math.max(
+        MIN_SNAPSHOT_INTERVAL_MS,
+        Math.min(MAX_SNAPSHOT_INTERVAL_MS, EXPECTED_SNAPSHOT_INTERVAL_MS)
+      );
     }
 
     this.currSnapshot = snapshot;
@@ -208,9 +237,12 @@ export class ArenaRenderer {
       if (p.kickTriggered) {
         this.kickShockwaves.push({ x: p.x, y: p.y, createdAt: nowMs });
       }
-      if (p.isDashing) {
+      if (p.dashTriggered) {
+        this.dashGhosts.push({ x: p.x, y: p.y, team: p.team, createdAt: nowMs });
+        this.lastDashGhostTime.set(p.id, nowMs);
+      } else if (p.isDashing) {
         const lastTime = this.lastDashGhostTime.get(p.id) ?? 0;
-        if (nowMs - lastTime >= 32) {
+        if (nowMs - lastTime >= 24) {
           this.dashGhosts.push({ x: p.x, y: p.y, team: p.team, createdAt: nowMs });
           this.lastDashGhostTime.set(p.id, nowMs);
         }
@@ -364,14 +396,44 @@ export class ArenaRenderer {
       };
     }
 
-    const interval = Math.max(8, Math.min(80, this.currSnapshotTime - this.prevSnapshotTime || 16.67));
-    const t = Math.max(0, Math.min(1, (nowMs - this.currSnapshotTime) / interval + 0.5));
-    // Smooth interpolation between previous and current authoritative snapshot
-    const alpha = Math.max(0, Math.min(1, t));
+    const interval = Math.max(
+      MIN_SNAPSHOT_INTERVAL_MS,
+      Math.min(
+        MAX_SNAPSHOT_INTERVAL_MS,
+        this.smoothedSnapshotIntervalMs || EXPECTED_SNAPSHOT_INTERVAL_MS
+      )
+    );
+    const elapsed = Math.max(0, nowMs - this.currSnapshotTime);
+    const alpha = Math.max(0, Math.min(1, elapsed / interval));
+
+    const canExtrapolate =
+      elapsed > interval &&
+      (curr.phase === 'playing' || curr.phase === 'overtime' || curr.phase === 'goal_scored');
+    const extraSec = canExtrapolate
+      ? Math.min(MAX_EXTRAPOLATION_MS, elapsed - interval) / 1000
+      : 0;
 
     const ballDist = Math.hypot(curr.ball.x - prev.ball.x, curr.ball.y - prev.ball.y);
-    const ballX = ballDist > TELEPORT_THRESHOLD ? curr.ball.x : lerp(prev.ball.x, curr.ball.x, alpha);
-    const ballY = ballDist > TELEPORT_THRESHOLD ? curr.ball.y : lerp(prev.ball.y, curr.ball.y, alpha);
+    let ballX: number;
+    let ballY: number;
+    if (ballDist > TELEPORT_THRESHOLD) {
+      ballX = curr.ball.x;
+      ballY = curr.ball.y;
+    } else if (extraSec > 0) {
+      const extrapolated = this.extrapolatePosition(
+        curr.ball.x,
+        curr.ball.y,
+        curr.ball.vx,
+        curr.ball.vy,
+        extraSec,
+        PHYSICS.ballRadius
+      );
+      ballX = extrapolated.x;
+      ballY = extrapolated.y;
+    } else {
+      ballX = lerp(prev.ball.x, curr.ball.x, alpha);
+      ballY = lerp(prev.ball.y, curr.ball.y, alpha);
+    }
 
     const prevMap = new Map<string, PlayerPhysicsState>();
     for (const p of prev.players) {
@@ -387,6 +449,17 @@ export class ArenaRenderer {
       if (dist > TELEPORT_THRESHOLD) {
         return this.toRenderPlayer(cp, cp.x, cp.y);
       }
+      if (extraSec > 0) {
+        const extrapolated = this.extrapolatePosition(
+          cp.x,
+          cp.y,
+          cp.vx,
+          cp.vy,
+          extraSec,
+          PHYSICS.playerRadius
+        );
+        return this.toRenderPlayer(cp, extrapolated.x, extrapolated.y);
+      }
       return this.toRenderPlayer(cp, lerp(pp.x, cp.x, alpha), lerp(pp.y, cp.y, alpha));
     });
 
@@ -394,6 +467,86 @@ export class ArenaRenderer {
       ball: { x: ballX, y: ballY, vx: curr.ball.vx, vy: curr.ball.vy },
       players,
     };
+  }
+
+  private extrapolatePosition(
+    baseX: number,
+    baseY: number,
+    vx: number,
+    vy: number,
+    extraSec: number,
+    radius: number
+  ): { x: number; y: number } {
+    if (extraSec <= 0 || (vx === 0 && vy === 0)) {
+      return { x: baseX, y: baseY };
+    }
+
+    let dx = vx * extraSec;
+    let dy = vy * extraSec;
+    const stepDist = Math.hypot(dx, dy);
+    if (stepDist > TELEPORT_THRESHOLD) {
+      const ratio = TELEPORT_THRESHOLD / stepDist;
+      dx *= ratio;
+      dy *= ratio;
+    }
+
+    return this.clampToFieldBounds(baseX + dx, baseY + dy, radius);
+  }
+
+  private clampToFieldBounds(
+    x: number,
+    y: number,
+    radius: number
+  ): { x: number; y: number } {
+    const { width, height, goalWidth, goalDepth, cornerRadius } = this.field;
+    const goalTop = (height - goalWidth) / 2;
+    const goalBottom = (height + goalWidth) / 2;
+
+    let cx = x;
+    let cy = y;
+
+    if (cx < 0 || cx > width) {
+      cx = Math.max(-goalDepth + radius, Math.min(width + goalDepth - radius, cx));
+      cy = Math.max(goalTop + radius, Math.min(goalBottom - radius, cy));
+      return { x: cx, y: cy };
+    }
+
+    cy = Math.max(radius, Math.min(height - radius, cy));
+    const inGoalOpening = cy >= goalTop && cy <= goalBottom;
+    if (!inGoalOpening) {
+      cx = Math.max(radius, Math.min(width - radius, cx));
+    }
+
+    const maxCornerDist = cornerRadius - radius;
+    if (maxCornerDist > 0) {
+      let cornerCx: number | null = null;
+      let cornerCy: number | null = null;
+      if (cx < cornerRadius && cy < cornerRadius) {
+        cornerCx = cornerRadius;
+        cornerCy = cornerRadius;
+      } else if (cx > width - cornerRadius && cy < cornerRadius) {
+        cornerCx = width - cornerRadius;
+        cornerCy = cornerRadius;
+      } else if (cx < cornerRadius && cy > height - cornerRadius) {
+        cornerCx = cornerRadius;
+        cornerCy = height - cornerRadius;
+      } else if (cx > width - cornerRadius && cy > height - cornerRadius) {
+        cornerCx = width - cornerRadius;
+        cornerCy = height - cornerRadius;
+      }
+
+      if (cornerCx !== null && cornerCy !== null) {
+        const cdx = cx - cornerCx;
+        const cdy = cy - cornerCy;
+        const cdist = Math.hypot(cdx, cdy);
+        if (cdist > maxCornerDist && cdist > 1e-6) {
+          cx = cornerCx + (cdx / cdist) * maxCornerDist;
+          cy = cornerCy + (cdy / cdist) * maxCornerDist;
+        }
+      }
+    }
+
+    return { x: cx, y: cy };
   }
 
   private toRenderPlayer(p: PlayerPhysicsState, x: number, y: number): RenderPlayer {

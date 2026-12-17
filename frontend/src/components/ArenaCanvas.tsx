@@ -47,6 +47,14 @@ export function ArenaCanvas({
   });
   const seqRef = useRef(1);
   const sentZeroAfterSuspendRef = useRef(false);
+  const lastSentRef = useRef({
+    moveX: 0,
+    moveY: 0,
+    kick: false,
+    dash: false,
+    combo: false,
+  });
+  const ticksSinceSendRef = useRef(0);
 
   // Canvas setup, resize observer, snapshot subscription, and 60 FPS rAF render loop
   useEffect(() => {
@@ -127,6 +135,14 @@ export function ArenaCanvas({
           dash: false,
           combo: false,
         });
+        lastSentRef.current = {
+          moveX: 0,
+          moveY: 0,
+          kick: false,
+          dash: false,
+          combo: false,
+        };
+        ticksSinceSendRef.current = 0;
         sentZeroAfterSuspendRef.current = true;
       }
     } else {
@@ -134,10 +150,13 @@ export function ArenaCanvas({
     }
   }, [inputSuspended, canControl, sendInput]);
 
-  // Keyboard & mouse listeners + 60Hz input dispatch loop
+  // Keyboard & mouse listeners with immediate state-change dispatch + refresh/keepalive interval
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    const ACTIVE_REFRESH_TICKS = 6; // ~10 Hz refresh (~100ms) while holding identical active input
+    const IDLE_KEEPALIVE_TICKS = 15; // ~4 Hz keepalive (~250ms) while idle
 
     const resetAllInputs = () => {
       const k = keysRef.current;
@@ -154,11 +173,73 @@ export function ArenaCanvas({
       k.comboLatch = false;
     };
 
+    const dispatchInput = (fromInterval: boolean, forceSend = false) => {
+      if (!canControlRef.current) return;
+      if (suspendedRef.current && !forceSend) return;
+
+      const k = keysRef.current;
+      const moveX = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+      const moveY = (k.down ? 1 : 0) - (k.up ? 1 : 0);
+      const kick = k.kickKey || k.kickMouse;
+      const dash = k.dashKey || k.dashMouse || k.dashLatch;
+      const combo = k.comboMouse || k.comboLatch;
+
+      const latched = k.dashLatch || k.comboLatch;
+      k.dashLatch = false;
+      k.comboLatch = false;
+
+      const last = lastSentRef.current;
+      const changed =
+        moveX !== last.moveX ||
+        moveY !== last.moveY ||
+        kick !== last.kick ||
+        dash !== last.dash ||
+        combo !== last.combo ||
+        latched;
+
+      const active = moveX !== 0 || moveY !== 0 || kick || dash || combo;
+
+      if (forceSend || changed) {
+        sendInput({
+          seq: seqRef.current++,
+          moveX,
+          moveY,
+          kick,
+          dash,
+          combo,
+        });
+        last.moveX = moveX;
+        last.moveY = moveY;
+        last.kick = kick;
+        last.dash = dash;
+        last.combo = combo;
+        ticksSinceSendRef.current = 0;
+        return;
+      }
+
+      if (!fromInterval) return;
+
+      ticksSinceSendRef.current++;
+      const refreshThreshold = active ? ACTIVE_REFRESH_TICKS : IDLE_KEEPALIVE_TICKS;
+      if (ticksSinceSendRef.current >= refreshThreshold) {
+        sendInput({
+          seq: seqRef.current++,
+          moveX,
+          moveY,
+          kick,
+          dash,
+          combo,
+        });
+        ticksSinceSendRef.current = 0;
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (!canControlRef.current || suspendedRef.current || isEditableElement(document.activeElement)) {
         return;
       }
       const k = keysRef.current;
+      let handled = true;
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -191,11 +272,18 @@ export function ArenaCanvas({
           k.dashKey = true;
           e.preventDefault();
           break;
+        default:
+          handled = false;
+          break;
+      }
+      if (handled) {
+        dispatchInput(false);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       const k = keysRef.current;
+      let handled = true;
       switch (e.code) {
         case 'KeyW':
         case 'ArrowUp':
@@ -221,6 +309,12 @@ export function ArenaCanvas({
         case 'KeyB':
           k.dashKey = false;
           break;
+        default:
+          handled = false;
+          break;
+      }
+      if (handled && !suspendedRef.current && !isEditableElement(document.activeElement)) {
+        dispatchInput(false);
       }
     };
 
@@ -242,6 +336,7 @@ export function ArenaCanvas({
         return;
       }
       const k = keysRef.current;
+      let handled = true;
       if (e.button === 0) {
         k.kickMouse = true;
       } else if (e.button === 2) {
@@ -250,32 +345,34 @@ export function ArenaCanvas({
       } else if (e.button === 1) {
         if (!k.comboMouse) k.comboLatch = true;
         k.comboMouse = true;
+      } else {
+        handled = false;
+      }
+      if (handled) {
+        dispatchInput(false);
       }
     };
 
     const onMouseUp = (e: MouseEvent) => {
       const k = keysRef.current;
+      let handled = true;
       if (e.button === 0) {
         k.kickMouse = false;
       } else if (e.button === 2) {
         k.dashMouse = false;
       } else if (e.button === 1) {
         k.comboMouse = false;
+      } else {
+        handled = false;
+      }
+      if (handled && !suspendedRef.current && !isEditableElement(document.activeElement)) {
+        dispatchInput(false);
       }
     };
 
     const onWindowBlur = () => {
       resetAllInputs();
-      if (canControlRef.current) {
-        sendInput({
-          seq: seqRef.current++,
-          moveX: 0,
-          moveY: 0,
-          kick: false,
-          dash: false,
-          combo: false,
-        });
-      }
+      dispatchInput(false, true);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -286,55 +383,8 @@ export function ArenaCanvas({
     canvas.addEventListener('mousedown', onMouseDown);
     canvas.addEventListener('auxclick', onAuxClick);
 
-    let lastSentMoveX = 0;
-    let lastSentMoveY = 0;
-    let lastSentKick = false;
-    let lastSentDash = false;
-    let lastSentCombo = false;
-    let idleTicks = 0;
-
     const timer = window.setInterval(() => {
-      if (!canControlRef.current || suspendedRef.current) return;
-
-      const k = keysRef.current;
-      const moveX = (k.right ? 1 : 0) - (k.left ? 1 : 0);
-      const moveY = (k.down ? 1 : 0) - (k.up ? 1 : 0);
-      const kick = k.kickKey || k.kickMouse;
-      const dash = k.dashKey || k.dashMouse || k.dashLatch;
-      const combo = k.comboMouse || k.comboLatch;
-
-      k.dashLatch = false;
-      k.comboLatch = false;
-
-      const changed =
-        moveX !== lastSentMoveX ||
-        moveY !== lastSentMoveY ||
-        kick !== lastSentKick ||
-        dash !== lastSentDash ||
-        combo !== lastSentCombo;
-
-      const active = moveX !== 0 || moveY !== 0 || kick || dash || combo;
-
-      // Send immediately on state change, continuously at 60Hz while active,
-      // and as a light keepalive while idle so server state never drifts.
-      if (changed || active || idleTicks >= 12) {
-        sendInput({
-          seq: seqRef.current++,
-          moveX,
-          moveY,
-          kick,
-          dash,
-          combo,
-        });
-        lastSentMoveX = moveX;
-        lastSentMoveY = moveY;
-        lastSentKick = kick;
-        lastSentDash = dash;
-        lastSentCombo = combo;
-        idleTicks = 0;
-      } else {
-        idleTicks++;
-      }
+      dispatchInput(true);
     }, FIXED_DT_MS);
 
     return () => {

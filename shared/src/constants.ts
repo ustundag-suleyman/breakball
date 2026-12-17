@@ -15,7 +15,9 @@ export const FIXED_DT = 1 / TICK_RATE;
 export const FIXED_DT_MS = 1000 / TICK_RATE;
 
 /** Server-to-client snapshot broadcast rate (Hz) */
-export const SNAPSHOT_RATE = 60;
+export const SNAPSHOT_RATE = 30;
+/** Authoritative 60Hz ticks per periodic network snapshot */
+export const SNAPSHOT_INTERVAL_TICKS = Math.max(1, Math.round(TICK_RATE / SNAPSHOT_RATE));
 
 export const MATCH_FORMATS: readonly MatchFormat[] = ['1v1', '2v2', '3v3'] as const;
 

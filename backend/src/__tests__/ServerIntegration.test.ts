@@ -202,4 +202,62 @@ describe('Breakball Express + Socket.IO integration', () => {
     const hostAfterWindow = updatedState.players.find((p) => p.id === hostClient.id);
     expect(hostAfterWindow?.ping).toBe(55);
   });
+
+  it('disables Socket.IO compression and streams 30Hz snapshots over live 60Hz simulation', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: true });
+    const port = await server.start(0);
+
+    // Verify Socket.IO engine compression is explicitly disabled for low latency
+    const engineOpts = server.io.engine.opts as {
+      perMessageDeflate?: unknown;
+      httpCompression?: unknown;
+    };
+    expect(engineOpts.perMessageDeflate).toBe(false);
+    expect(engineOpts.httpCompression).toBe(false);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    clients.push(hostClient, guestClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'HostHz', name: 'Rate Test Room', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'GuestHz', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    const snapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (snap) => {
+      snapshots.push(snap);
+    });
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 320));
+
+    // At 60Hz physics & 30Hz broadcast (~320ms => ~18-20 ticks, ~9-11 snapshots),
+    // received snapshot count should be roughly half the elapsed simulation ticks
+    expect(snapshots.length).toBeGreaterThanOrEqual(5);
+    const lastTick = snapshots[snapshots.length - 1].tick;
+    const firstTick = snapshots[0].tick;
+    const tickSpan = lastTick - firstTick;
+    expect(tickSpan).toBeGreaterThanOrEqual(8);
+    expect(snapshots.length).toBeLessThan(tickSpan);
+  });
 });
