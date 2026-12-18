@@ -7,6 +7,7 @@ import type { GameSoundEvent, GameSoundEventType } from '@breakball/shared';
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private crowdNoiseBuffer: AudioBuffer | null = null;
   private muted: boolean;
 
   constructor(initialMuted = false) {
@@ -118,6 +119,55 @@ export class SoundEngine {
       data[i] = Math.random() * 2 - 1;
     }
     this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  private getCrowdNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.crowdNoiseBuffer && this.crowdNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.crowdNoiseBuffer;
+    }
+    // ~2.95s smooth pink-tinted noise buffer (Paul Kellet filter) for warm, hiss-free stadium crowd roar
+    const durationSec = 2.95;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    let prevSmooth = 0;
+    const fadeSamples = Math.min(Math.floor(ctx.sampleRate * 0.02), Math.floor(length * 0.1));
+
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+      b6 = white * 0.115926;
+
+      // Gentle 1-pole smoothing removes harsh ultrasonic grit before formant filtering
+      const smoothed = prevSmooth * 0.24 + pink * 0.135 * 0.76;
+      prevSmooth = smoothed;
+
+      let env = 1;
+      if (i < fadeSamples) {
+        env = i / fadeSamples;
+      } else if (i > length - fadeSamples) {
+        env = (length - i) / fadeSamples;
+      }
+
+      data[i] = Math.max(-0.92, Math.min(0.92, smoothed * env));
+    }
+
+    this.crowdNoiseBuffer = buffer;
     return buffer;
   }
 
@@ -573,43 +623,153 @@ export class SoundEngine {
   }
 
   private playGoal(ctx: AudioContext, now: number): void {
-    // Rising major arpeggio C5 -> E5 -> G5 -> C6 + stadium swell
+    // v0.8 Multi-layered, click-free & clip-free stadium crowd roar/scream (~2.5s) + soft supportive goal chime
+    const crowdBuffer = this.getCrowdNoiseBuffer(ctx);
+    const totalDur = 2.58;
+
+    // Shared master gain prevents clipping and guarantees silky click-free entry/exit
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.84, now + 0.04);
+    master.gain.setValueAtTime(0.84, now + 2.15);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + totalDur);
+    master.connect(ctx.destination);
+
+    // 1. Stadium roar bed (wide warm bandpass 340Hz -> 580Hz -> 360Hz, ~0.30s soft fade-in, ~2.48s soft decay)
+    const bedSrc = ctx.createBufferSource();
+    bedSrc.buffer = crowdBuffer;
+    const bedFilter = ctx.createBiquadFilter();
+    bedFilter.type = 'bandpass';
+    bedFilter.Q.setValueAtTime(0.72, now);
+    bedFilter.frequency.setValueAtTime(340, now);
+    bedFilter.frequency.exponentialRampToValueAtTime(580, now + 0.38);
+    bedFilter.frequency.exponentialRampToValueAtTime(500, now + 1.15);
+    bedFilter.frequency.exponentialRampToValueAtTime(360, now + 2.46);
+
+    const bedGain = ctx.createGain();
+    bedGain.gain.setValueAtTime(0.0001, now);
+    bedGain.gain.linearRampToValueAtTime(0.36, now + 0.30);
+    bedGain.gain.linearRampToValueAtTime(0.31, now + 1.05);
+    bedGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.48);
+
+    bedSrc.connect(bedFilter);
+    bedFilter.connect(bedGain);
+    bedGain.connect(master);
+    bedSrc.start(now, 0);
+    bedSrc.stop(now + 2.54);
+
+    // 2. Vocal-formant cheering chorus (3 parallel human-voice formant bands + subtle 5.2Hz LFO swell)
+    const chorusBus = ctx.createGain();
+    chorusBus.gain.setValueAtTime(1.0, now);
+
+    const chorusMod = ctx.createGain();
+    chorusMod.gain.setValueAtTime(0.87, now);
+
+    const lfo = ctx.createOscillator();
+    const lfoDepth = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(5.4, now);
+    lfo.frequency.linearRampToValueAtTime(4.6, now + 2.45);
+    lfoDepth.gain.setValueAtTime(0.13, now);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(chorusMod.gain);
+    lfo.start(now);
+    lfo.stop(now + 2.54);
+
+    const chorusEnv = ctx.createGain();
+    chorusEnv.gain.setValueAtTime(0.0001, now);
+    chorusEnv.gain.linearRampToValueAtTime(1.0, now + 0.34);
+    chorusEnv.gain.linearRampToValueAtTime(0.88, now + 1.12);
+    chorusEnv.gain.exponentialRampToValueAtTime(0.0001, now + 2.46);
+
+    chorusBus.connect(chorusMod);
+    chorusMod.connect(chorusEnv);
+    chorusEnv.connect(master);
+
+    const formants: ReadonlyArray<{
+      offset: number;
+      fStart: number;
+      fPeak: number;
+      fEnd: number;
+      peakAt: number;
+      q: number;
+      gain: number;
+    }> = [
+      { offset: 0.06, fStart: 780, fPeak: 1120, fEnd: 860, peakAt: 0.42, q: 2.5, gain: 0.24 },
+      { offset: 0.14, fStart: 1150, fPeak: 1580, fEnd: 1240, peakAt: 0.48, q: 2.8, gain: 0.17 },
+      { offset: 0.22, fStart: 1480, fPeak: 2020, fEnd: 1520, peakAt: 0.46, q: 2.9, gain: 0.19 },
+    ];
+
+    for (let i = 0; i < formants.length; i++) {
+      const f = formants[i];
+      const src = ctx.createBufferSource();
+      src.buffer = crowdBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(f.q, now);
+      bp.frequency.setValueAtTime(f.fStart, now);
+      bp.frequency.exponentialRampToValueAtTime(f.fPeak, now + f.peakAt);
+      bp.frequency.exponentialRampToValueAtTime(f.fEnd, now + 2.42);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(f.gain, now);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(chorusBus);
+      src.start(now, f.offset);
+      src.stop(now + 2.52);
+    }
+
+    // 3. Excited crowd scream / upper cheer layer (2100Hz -> 2750Hz -> 1950Hz + 3700Hz lowpass smoothing)
+    const screamSrc = ctx.createBufferSource();
+    screamSrc.buffer = crowdBuffer;
+
+    const screamBp = ctx.createBiquadFilter();
+    screamBp.type = 'bandpass';
+    screamBp.Q.setValueAtTime(2.0, now);
+    screamBp.frequency.setValueAtTime(2100, now);
+    screamBp.frequency.exponentialRampToValueAtTime(2750, now + 0.40);
+    screamBp.frequency.exponentialRampToValueAtTime(2520, now + 0.95);
+    screamBp.frequency.exponentialRampToValueAtTime(1950, now + 2.40);
+
+    const screamLp = ctx.createBiquadFilter();
+    screamLp.type = 'lowpass';
+    screamLp.Q.setValueAtTime(0.7, now);
+    screamLp.frequency.setValueAtTime(3700, now);
+    screamLp.frequency.exponentialRampToValueAtTime(3200, now + 2.40);
+
+    const screamGain = ctx.createGain();
+    screamGain.gain.setValueAtTime(0.0001, now);
+    screamGain.gain.linearRampToValueAtTime(0.21, now + 0.36);
+    screamGain.gain.linearRampToValueAtTime(0.17, now + 0.98);
+    screamGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.44);
+
+    screamSrc.connect(screamBp);
+    screamBp.connect(screamLp);
+    screamLp.connect(screamGain);
+    screamGain.connect(master);
+    screamSrc.start(now, 0.30);
+    screamSrc.stop(now + 2.52);
+
+    // 4. Soft supportive background major arpeggio (C5 -> E5 -> G5 -> C6) letting crowd roar lead
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, i) => {
-      const start = now + i * 0.075;
+      const start = now + i * 0.082;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
+      osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
 
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.058, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.38);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(master);
       osc.start(start);
-      osc.stop(start + 0.36);
+      osc.stop(start + 0.40);
     });
-
-    // Short filtered crowd noise swell
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.getNoiseBuffer(ctx);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(650, now);
-    filter.frequency.linearRampToValueAtTime(1100, now + 0.28);
-    filter.Q.setValueAtTime(0.8, now);
-
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.001, now);
-    nGain.gain.linearRampToValueAtTime(0.12, now + 0.15);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(ctx.destination);
-    noise.start(now);
-    noise.stop(now + 0.56);
   }
 }

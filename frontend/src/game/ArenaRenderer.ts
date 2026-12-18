@@ -87,6 +87,29 @@ interface GoalFlash {
   createdAt: number;
 }
 
+interface GoalBannerState {
+  active: boolean;
+  side: 'left' | 'right';
+  team: TeamId;
+  startedAt: number;
+}
+
+interface GoalConfettiParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  sizeW: number;
+  sizeH: number;
+  shape: 0 | 1;
+  bornAt: number;
+  lifeMs: number;
+  colorSlot: 0 | 1 | 2 | 3;
+}
+
 interface RenderPlayer {
   id: string;
   nickname: string;
@@ -169,6 +192,10 @@ const SUPERKEEPER_DURATION_SEC = PHYSICS.superKeeperDurationMs / 1000;
 const SUPERKEEPER_ENDING_WARN_SEC = 1.2;
 const ROCKET_FLAME_DURATION_MS = 1250;
 const ROCKET_SPARK_POOL_SIZE = 24;
+const GOAL_BANNER_DURATION_MS = 2000;
+const GOAL_BANNER_POP_IN_MS = 220;
+const GOAL_BANNER_FADE_OUT_MS = 420;
+const GOAL_CONFETTI_POOL_SIZE = 28;
 const EMOTE_DURATION_SEC = EMOTE_DURATION_MS / 1000;
 const EMOTE_ENTRANCE_SEC = 0.18;
 const EMOTE_EXIT_SEC = 0.35;
@@ -247,7 +274,7 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.7):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.8):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
@@ -255,6 +282,7 @@ function traceRegularPolygonPath(
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
+ * - Behind-the-goal stadium LED "GOOOL" celebration board with light rays, shimmer & pooled confetti (Z12.5)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
@@ -281,6 +309,8 @@ export class ArenaRenderer {
   private emoteSpriteSurprised: CachedSprite | null = null;
   private cachedNameFont = '600 11px Inter, system-ui, sans-serif';
   private cachedShieldTimerFont = '700 10.5px "JetBrains Mono", ui-monospace, monospace';
+  private cachedGoalBannerFontPx = 0;
+  private cachedGoalBannerFont = '800 22px "Space Grotesk", Inter, system-ui, sans-serif';
 
   private readonly adImageCache = new Map<string, HTMLImageElement>();
   private adImagesVersion = 0;
@@ -310,6 +340,13 @@ export class ArenaRenderer {
   private readonly postFlashes: PostFlash[] = [];
   private readonly ballTrail: BallTrailPoint[] = [];
   private goalFlash: GoalFlash | null = null;
+  private readonly goalBanner: GoalBannerState = {
+    active: false,
+    side: 'left',
+    team: 'A',
+    startedAt: 0,
+  };
+  private readonly goalConfetti: GoalConfettiParticle[] = [];
   private readonly lastDashGhostTime = new Map<string, number>();
   private lastBallTrailTime = 0;
   private rocketFlameStart = 0;
@@ -358,6 +395,23 @@ export class ArenaRenderer {
         heat: 0.7,
       });
     }
+    for (let i = 0; i < GOAL_CONFETTI_POOL_SIZE; i++) {
+      this.goalConfetti.push({
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        rot: 0,
+        vRot: 0,
+        sizeW: 5,
+        sizeH: 2.5,
+        shape: 1,
+        bornAt: 0,
+        lifeMs: 1200,
+        colorSlot: 0,
+      });
+    }
     this.preloadAdImages();
   }
 
@@ -403,6 +457,7 @@ export class ArenaRenderer {
       this.field = field;
       this.pitchCacheKey = '';
       this.resetNets();
+      this.clearGoalBanner();
     }
   }
 
@@ -433,6 +488,9 @@ export class ArenaRenderer {
       for (let i = 0; i < this.rocketSparks.length; i++) {
         this.rocketSparks[i].active = false;
       }
+      for (let i = 0; i < this.goalConfetti.length; i++) {
+        this.goalConfetti[i].active = false;
+      }
       this.clearNetDisplacements(this.leftNet);
       this.clearNetDisplacements(this.rightNet);
       for (const eye of this.playerEyeStates.values()) {
@@ -447,6 +505,60 @@ export class ArenaRenderer {
     this.rocketFlameUntil = 0;
     for (let i = 0; i < this.rocketSparks.length; i++) {
       this.rocketSparks[i].active = false;
+    }
+  }
+
+  private clearGoalBanner(): void {
+    this.goalBanner.active = false;
+    for (let i = 0; i < this.goalConfetti.length; i++) {
+      this.goalConfetti[i].active = false;
+    }
+  }
+
+  private triggerGoalBanner(side: 'left' | 'right', team: TeamId, nowMs: number): void {
+    this.goalBanner.active = true;
+    this.goalBanner.side = side;
+    this.goalBanner.team = team;
+    this.goalBanner.startedAt = nowMs;
+
+    if (this.reducedMotion) {
+      for (let i = 0; i < this.goalConfetti.length; i++) {
+        this.goalConfetti[i].active = false;
+      }
+      return;
+    }
+
+    const f = this.field;
+    const isLeft = side === 'left';
+    const outwardDir = isLeft ? -1 : 1;
+    const goalTop = (f.height - f.goalWidth) * 0.5;
+    const baseWorldX = isLeft ? -f.goalDepth - 16 : f.width + f.goalDepth + 16;
+
+    for (let i = 0; i < this.goalConfetti.length; i++) {
+      const p = this.goalConfetti[i];
+      const u = (i + 0.5) / this.goalConfetti.length;
+      const spreadY = goalTop + 10 + u * Math.max(20, f.goalWidth - 20);
+      const jitterY = (Math.random() - 0.5) * 18;
+      // Fan particles lively along the behind-goal corridor & gently toward the pitch
+      const towardPitch = i % 3 !== 0;
+      const baseAngle = towardPitch
+        ? (isLeft ? 0 : Math.PI) + (Math.random() - 0.5) * 1.45
+        : (isLeft ? Math.PI : 0) + (Math.random() - 0.5) * 1.6;
+      const speed = 75 + Math.random() * 145;
+
+      p.active = true;
+      p.x = baseWorldX + outwardDir * (Math.random() * 10 - 3);
+      p.y = spreadY + jitterY;
+      p.vx = Math.cos(baseAngle) * speed;
+      p.vy = Math.sin(baseAngle) * speed + (u - 0.5) * 75;
+      p.rot = Math.random() * Math.PI * 2;
+      p.vRot = (Math.random() - 0.5) * 10.5;
+      p.shape = i % 4 === 0 ? 0 : 1;
+      p.sizeW = p.shape === 0 ? 2.4 + Math.random() * 2.1 : 4.8 + Math.random() * 4.2;
+      p.sizeH = p.shape === 0 ? p.sizeW : 2.1 + Math.random() * 2.0;
+      p.bornAt = nowMs + (i % 5) * 16;
+      p.lifeMs = 920 + Math.random() * 760;
+      p.colorSlot = (i % 4) as 0 | 1 | 2 | 3;
     }
   }
 
@@ -468,6 +580,18 @@ export class ArenaRenderer {
   public pushSnapshot(snapshot: MatchSnapshot, nowMs = performance.now()): void {
     const prev = this.currSnapshot;
     let isReset = false;
+
+    // Clear behind-the-goal GOOOL banner only on a new match / full score reset
+    // (keep it running naturally through post-goal countdown fade-out)
+    const isNewMatchReset =
+      !prev ||
+      (prev.phase === 'finished' && snapshot.phase !== 'finished') ||
+      (snapshot.score.A === 0 &&
+        snapshot.score.B === 0 &&
+        (prev.score.A > 0 || prev.score.B > 0));
+    if (isNewMatchReset) {
+      this.clearGoalBanner();
+    }
 
     // Detect kickoff/goal reset teleport to clear visual trails cleanly
     if (prev) {
@@ -618,6 +742,7 @@ export class ArenaRenderer {
                 ? 'right'
                 : 'left';
           this.triggerNetImpulse(side, evt.y ?? snapshot.ball.y, 1.0, nowMs);
+          this.triggerGoalBanner(side, evt.team, nowMs);
           if (side === 'left') triggeredLeftNet = true;
           else triggeredRightNet = true;
         }
@@ -761,6 +886,7 @@ export class ArenaRenderer {
 
     this.stepNet(this.leftNet, dt);
     this.stepNet(this.rightNet, dt);
+    this.stepGoalConfetti(nowMs, dt);
 
     const m = this.metrics;
     ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
@@ -916,6 +1042,11 @@ export class ArenaRenderer {
 
     // Z12: In-match Character Emote Bubbles (above players, ball, and names)
     this.drawPlayerEmotes(ctx, m, players, nowMs);
+
+    // Z12.5: Behind-the-goal animated stadium LED "GOOOL" board, light beams & pooled confetti
+    if (this.goalBanner.active) {
+      this.drawGoalBanner(ctx, m, nowMs);
+    }
   }
 
   private compactByAge<T extends { createdAt: number }>(
@@ -4022,6 +4153,382 @@ export class ArenaRenderer {
       const drawHalf = sprite.halfSize * animScale;
       ctx.drawImage(sprite.canvas, bx - drawHalf, by - drawHalf, drawSize, drawSize);
       ctx.restore();
+    }
+  }
+
+  private stepGoalConfetti(nowMs: number, dt: number): void {
+    if (!this.goalBanner.active || this.reducedMotion || dt <= 0) return;
+    const drag = Math.exp(-2.35 * dt);
+    for (let i = 0; i < this.goalConfetti.length; i++) {
+      const p = this.goalConfetti[i];
+      if (!p.active) continue;
+      if (nowMs < p.bornAt) continue;
+      if (nowMs - p.bornAt >= p.lifeMs) {
+        p.active = false;
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= drag;
+      p.vy *= drag;
+      p.rot += p.vRot * dt;
+    }
+  }
+
+  /**
+   * Z12.5 Behind-the-goal stadium LED "GOOOL" celebration board (v0.8):
+   * - Positioned immediately behind the conceded goal's back net, aligned with the goal opening
+   *   between top & bottom ad boards, rotated -90 deg (left) / +90 deg (right) to face the pitch.
+   * - Clamped safely within viewport bounds and clear of maximum elastic net bulge across 1v1/2v2/3v3.
+   * - Strictly zero shadowBlur and zero per-frame object/array allocations.
+   */
+  private drawGoalBanner(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    nowMs: number
+  ): void {
+    const elapsed = nowMs - this.goalBanner.startedAt;
+    if (elapsed < 0 || elapsed >= GOAL_BANNER_DURATION_MS) {
+      this.clearGoalBanner();
+      return;
+    }
+
+    const f = this.field;
+    const s = m.scale;
+    const px = m.pitchOriginX;
+    const py = m.pitchOriginY;
+    const pw = f.width * s;
+    const ph = f.height * s;
+    const gd = f.goalDepth * s;
+    const gw = f.goalWidth * s;
+
+    const isLeft = this.goalBanner.side === 'left';
+    const outwardDir = isLeft ? -1 : 1;
+    const goalBackX = isLeft ? px - gd : px + pw + gd;
+    const cy = py + ph * 0.5;
+
+    // Fit cleanly inside goal opening so top/bottom perimeter ad boards are never touched
+    const boardLenPx = Math.max(72, Math.min(gw * 0.96, gw - Math.max(4, 6 * s)));
+
+    // Keep strictly clear of elastic net max bulge & viewport left/right edges across all formats/screens
+    const spaceToEdge = isLeft ? goalBackX : m.viewportW - goalBackX;
+    const viewportPad = Math.max(5, 6 * s);
+    const netClearance = (NET_MAX_DISP + 3.5) * s;
+    const availThick = spaceToEdge - netClearance - viewportPad;
+    const idealThick = clamp(44 * s, 26, 52);
+
+    let boardThickPx: number;
+    let rawCx: number;
+    if (availThick >= 24) {
+      boardThickPx = Math.min(availThick, idealThick);
+      const extraSlack = Math.max(0, availThick - boardThickPx);
+      const innerEdgeDist = netClearance + Math.min(5 * s, extraSlack * 0.25);
+      rawCx = goalBackX + outwardDir * (innerEdgeDist + boardThickPx * 0.5);
+    } else {
+      boardThickPx = clamp(spaceToEdge - viewportPad * 2, 20, 34);
+      const fallbackDist = Math.max(4 * s, spaceToEdge - viewportPad - boardThickPx * 0.5);
+      rawCx = goalBackX + outwardDir * fallbackDist;
+    }
+
+    const minCx = viewportPad + boardThickPx * 0.5;
+    const maxCx = m.viewportW - viewportPad - boardThickPx * 0.5;
+    const cx = minCx <= maxCx ? clamp(rawCx, minCx, maxCx) : m.viewportW * 0.5;
+
+    // Timing curves: elastic pop-in (220ms) -> vibrant hold -> smooth fade-out (420ms)
+    const remaining = GOAL_BANNER_DURATION_MS - elapsed;
+    const tIn = clamp(elapsed / GOAL_BANNER_POP_IN_MS, 0, 1);
+    const tOut = remaining < GOAL_BANNER_FADE_OUT_MS ? clamp(remaining / GOAL_BANNER_FADE_OUT_MS, 0, 1) : 1;
+    const alphaIn = clamp(elapsed / 145, 0, 1);
+    const alphaOut = tOut * tOut * (3 - 2 * tOut); // smoothstep fade-out
+    const masterAlpha = Math.min(alphaIn, alphaOut);
+    if (masterAlpha <= 0.008) return;
+
+    const reduced = this.reducedMotion;
+    let animScale = 1;
+    if (!reduced) {
+      // Back-out overshoot pop-in + gentle fade settle
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      const invIn = tIn - 1;
+      const backOut = 1 + c3 * invIn * invIn * invIn + c1 * invIn * invIn;
+      const scaleIn = lerp(0.56, 1.0, backOut);
+      const scaleOut = lerp(0.95, 1.0, alphaOut);
+      animScale = scaleIn * scaleOut;
+    }
+
+    // High-contrast team celebration colors (ensures Beşiktaş dark primary & White light primary both pop)
+    const preset = this.goalBanner.team === 'A' ? this.teamAColor : this.teamBColor;
+    const isDualColor = Boolean(preset.secondary);
+    const accentA = preset.id === 'besiktas' ? '#f8fafc' : preset.primary;
+    const accentB = preset.secondary ?? preset.bright;
+    const highlightColor = preset.bright;
+    const goldColor = ARENA_PALETTE.goalBannerGold;
+
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 0.015);
+    const cornerR = Math.max(4.5, Math.min(9 * s, boardThickPx * 0.24));
+
+    // 1) Soft radiating stadium spotlight beams behind the goal (skipped under reducedMotion)
+    if (!reduced) {
+      const beamAlpha = masterAlpha * (0.14 + 0.1 * pulse) * clamp(1 - elapsed / 1750, 0.2, 1);
+      if (beamAlpha > 0.01) {
+        const inwardDir = -outwardDir;
+        const beamLen = Math.max(boardLenPx * 0.85, (gd + 78 * s));
+        const rayCount = 5;
+        ctx.save();
+        ctx.translate(cx, cy);
+        for (let i = 0; i < rayCount; i++) {
+          const norm = (i / (rayCount - 1)) * 2 - 1; // -1 .. +1
+          const sway = Math.sin(elapsed * 0.0042 + i * 1.15) * 0.09;
+          const baseAngle = (inwardDir > 0 ? 0 : Math.PI) + norm * 0.62 + sway;
+          const spread = 0.085 + (1 - Math.abs(norm)) * 0.045;
+          const tipX = Math.cos(baseAngle) * beamLen;
+          const tipY = Math.sin(baseAngle) * beamLen;
+          const rayGrad = ctx.createLinearGradient(0, 0, tipX, tipY);
+          const rayColor = i % 2 === 0 ? accentB : goldColor;
+          rayGrad.addColorStop(0, rayColor);
+          rayGrad.addColorStop(0.45, accentA);
+          rayGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+          ctx.globalAlpha = beamAlpha * (i === 2 ? 1.15 : 0.85);
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(
+            Math.cos(baseAngle - spread) * beamLen,
+            Math.sin(baseAngle - spread) * beamLen
+          );
+          ctx.lineTo(
+            Math.cos(baseAngle + spread) * beamLen,
+            Math.sin(baseAngle + spread) * beamLen
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2) Behind-the-goal Stadium LED "GOOOL" Board (oriented -90 deg left / +90 deg right facing pitch)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(isLeft ? -Math.PI * 0.5 : Math.PI * 0.5);
+    ctx.scale(animScale, animScale);
+    ctx.globalAlpha = masterAlpha;
+
+    const x0 = -boardLenPx * 0.5;
+    const y0 = -boardThickPx * 0.5;
+
+    // Soft multi-ring luminous LED bloom halo (strictly zero shadowBlur)
+    const outerHaloPad = Math.max(4.5, (5.5 + pulse * 2.5) * s);
+    ctx.save();
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.16 : 0.13 + pulse * 0.11);
+    drawRoundedRectPath(
+      ctx,
+      x0 - outerHaloPad,
+      y0 - outerHaloPad,
+      boardLenPx + outerHaloPad * 2,
+      boardThickPx + outerHaloPad * 2,
+      cornerR + outerHaloPad * 0.75
+    );
+    ctx.fillStyle = accentA;
+    ctx.fill();
+
+    const innerHaloPad = Math.max(2.2, 2.8 * s);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.24 : 0.22 + pulse * 0.14);
+    drawRoundedRectPath(
+      ctx,
+      x0 - innerHaloPad,
+      y0 - innerHaloPad,
+      boardLenPx + innerHaloPad * 2,
+      boardThickPx + innerHaloPad * 2,
+      cornerR + innerHaloPad * 0.7
+    );
+    ctx.fillStyle = accentB;
+    ctx.fill();
+    ctx.restore();
+
+    // Dark obsidian stadium LED housing base (guarantees crisp contrast on classic/futsal/ice & all 15 presets)
+    drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+    const panelGrad = ctx.createLinearGradient(0, y0, 0, y0 + boardThickPx);
+    panelGrad.addColorStop(0, ARENA_PALETTE.goalBannerBgTop);
+    panelGrad.addColorStop(1, ARENA_PALETTE.goalBannerBgBottom);
+    ctx.fillStyle = panelGrad;
+    ctx.fill();
+
+    // Clip inner LED screen details (team glow wash, dual-color trim, GOOOL text, and flowing shimmer)
+    ctx.save();
+    drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+    ctx.clip();
+
+    // Team-tinted backlit stadium wash inside LED screen
+    const washGrad = ctx.createLinearGradient(x0, 0, x0 + boardLenPx, 0);
+    washGrad.addColorStop(0, accentA);
+    washGrad.addColorStop(0.5, isDualColor ? accentB : highlightColor);
+    washGrad.addColorStop(1, isDualColor ? accentB : accentA);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.22 : 0.2 + pulse * 0.12);
+    ctx.fillStyle = washGrad;
+    ctx.fillRect(x0, y0, boardLenPx, boardThickPx);
+
+    // Top & bottom stadium LED accent strips (shows both club colors cleanly on GS/FB/BJK)
+    const stripH = Math.max(2.2, 3.0 * s);
+    ctx.globalAlpha = masterAlpha * 0.92;
+    ctx.fillStyle = preset.primary;
+    ctx.fillRect(x0, y0, boardLenPx, stripH);
+    ctx.fillStyle = isDualColor ? accentB : goldColor;
+    ctx.fillRect(x0, y0 + boardThickPx - stripH, boardLenPx, stripH);
+
+    // Subtle LED scanline sheen along upper edge
+    ctx.globalAlpha = masterAlpha * 0.22;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x0, y0 + stripH, boardLenPx, Math.max(1, 1.2 * s));
+
+    // Bold athletic "GOOOL" typography
+    const padX = Math.max(7, 9 * s);
+    const maxTextW = Math.max(24, boardLenPx - padX * 2);
+    const targetFontPx = Math.max(
+      11,
+      Math.round(Math.min(boardThickPx * 0.66, maxTextW / 3.45))
+    );
+    if (targetFontPx !== this.cachedGoalBannerFontPx) {
+      this.cachedGoalBannerFontPx = targetFontPx;
+      this.cachedGoalBannerFont = `800 ${targetFontPx}px "Space Grotesk", Inter, system-ui, sans-serif`;
+    }
+
+    ctx.globalAlpha = masterAlpha;
+    ctx.font = this.cachedGoalBannerFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    // Crisp drop offset + dark outer contour for rock-solid legibility on any color
+    const textY = 0.5;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillText('GOOOL', 0, textY + Math.max(1.2, 1.6 * s), maxTextW);
+
+    ctx.lineWidth = Math.max(2.6, targetFontPx * 0.15);
+    ctx.strokeStyle = ARENA_PALETTE.goalBannerTextStroke;
+    ctx.strokeText('GOOOL', 0, textY, maxTextW);
+
+    // Luminous white -> bright -> gold/accent athletic letter gradient
+    const textGrad = ctx.createLinearGradient(0, -targetFontPx * 0.52, 0, targetFontPx * 0.52);
+    textGrad.addColorStop(0, '#ffffff');
+    textGrad.addColorStop(0.48, highlightColor);
+    textGrad.addColorStop(1, isDualColor ? accentB : goldColor);
+    ctx.fillStyle = textGrad;
+    ctx.fillText('GOOOL', 0, textY, maxTextW);
+
+    // Flowing light / shimmer wave sweeping across the "GOOOL" letters (skipped under reducedMotion)
+    if (!reduced) {
+      const cyclePos = ((elapsed * 0.00125) % 1); // ~2.5 smooth passes over 2000ms
+      const sweepSpan = boardLenPx + boardThickPx * 1.6;
+      const sweepX = x0 - boardThickPx * 0.8 + cyclePos * sweepSpan;
+      const bandW = Math.max(18, boardLenPx * 0.24);
+      const skew = boardThickPx * 0.42;
+
+      // Translucent diagonal LED panel sheen
+      const sheenGrad = ctx.createLinearGradient(sweepX - bandW, 0, sweepX + bandW, 0);
+      sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.30)');
+      sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheenGrad;
+      ctx.beginPath();
+      ctx.moveTo(sweepX - bandW + skew, y0);
+      ctx.lineTo(sweepX + bandW + skew, y0);
+      ctx.lineTo(sweepX + bandW - skew, y0 + boardThickPx);
+      ctx.lineTo(sweepX - bandW - skew, y0 + boardThickPx);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bright clipped gleam directly over the "GOOOL" letterforms
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(sweepX - bandW * 0.65 + skew, y0);
+      ctx.lineTo(sweepX + bandW * 0.65 + skew, y0);
+      ctx.lineTo(sweepX + bandW * 0.65 - skew, y0 + boardThickPx);
+      ctx.lineTo(sweepX - bandW * 0.65 - skew, y0 + boardThickPx);
+      ctx.closePath();
+      ctx.clip();
+      ctx.globalAlpha = masterAlpha * 0.78;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('GOOOL', 0, textY, maxTextW);
+      ctx.restore();
+    }
+
+    ctx.restore(); // end LED inner clip
+
+    // Outer dark separation rim + bright luminous LED frame border
+    drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+    ctx.lineWidth = Math.max(2.2, 2.8 * s);
+    ctx.strokeStyle = ARENA_PALETTE.goalBannerOuterStroke;
+    ctx.stroke();
+
+    const borderGrad = ctx.createLinearGradient(x0, y0, x0 + boardLenPx, y0 + boardThickPx);
+    borderGrad.addColorStop(0, accentB);
+    borderGrad.addColorStop(0.5, '#ffffff');
+    borderGrad.addColorStop(1, isDualColor ? accentA : goldColor);
+    ctx.lineWidth = Math.max(1.35, 1.75 * s);
+    ctx.strokeStyle = borderGrad;
+    ctx.stroke();
+
+    ctx.restore(); // end rotated LED board
+
+    // 3) Pooled team-color & gold confetti / spark burst (zero GC, skipped under reducedMotion)
+    if (!reduced) {
+      let drewConfetti = false;
+      for (let i = 0; i < this.goalConfetti.length; i++) {
+        const p = this.goalConfetti[i];
+        if (!p.active || nowMs < p.bornAt) continue;
+        const ageFrac = clamp((nowMs - p.bornAt) / p.lifeMs, 0, 1);
+        const pAlpha = (1 - ageFrac * ageFrac) * masterAlpha;
+        if (pAlpha <= 0.015) continue;
+
+        if (!drewConfetti) {
+          ctx.save();
+          drewConfetti = true;
+        }
+
+        const sx = this.worldToScreenX(p.x, m);
+        const sy = this.worldToScreenY(p.y, m);
+        const color =
+          p.colorSlot === 0
+            ? accentA
+            : p.colorSlot === 1
+              ? accentB
+              : p.colorSlot === 2
+                ? goldColor
+                : '#ffffff';
+
+        if (p.shape === 0) {
+          // Luminous spark dot with soft outer ring
+          const rad = Math.max(1.2, p.sizeW * (1 - ageFrac * 0.4) * s);
+          ctx.globalAlpha = pAlpha * 0.34;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(sx, sy, rad * 2.0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = pAlpha * 0.96;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rad * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Fluttering 3D-tumbling confetti ribbon
+          const rw = Math.max(2.6, p.sizeW * s);
+          const tumble = Math.max(0.28, Math.abs(Math.cos(p.rot * 1.45)));
+          const rh = Math.max(1.2, p.sizeH * s * tumble);
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(p.rot);
+          ctx.globalAlpha = pAlpha * 0.94;
+          ctx.fillStyle = color;
+          ctx.fillRect(-rw * 0.5, -rh * 0.5, rw, rh);
+          ctx.restore();
+        }
+      }
+      if (drewConfetti) {
+        ctx.restore();
+      }
     }
   }
 }

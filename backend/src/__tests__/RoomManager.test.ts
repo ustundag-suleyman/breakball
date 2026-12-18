@@ -1040,4 +1040,139 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(expiryBroadcast).toBeDefined();
     expect(expiryBroadcast?.options?.volatile).toBe(false);
   });
+
+  it('broadcasts goal events reliably (volatile: false) with accurate x, y, team for normal and own goals', () => {
+    const emitted: Array<{ snapshot: MatchSnapshot; options?: MatchSnapshotEmitOptions }> = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchSnapshot: (_code, snapshot, options) => {
+          emitted.push({ snapshot, options });
+        },
+      },
+    });
+
+    const created = manager.createRoom('pA', 'OyuncuA', {
+      name: 'Gol Yayin Testi',
+      format: '1v1',
+      scoreLimit: 5,
+    });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('pB', 'OyuncuB', { code });
+    expect(manager.startMatch('pA').ok).toBe(true);
+
+    const engine = manager.getRoomEngine(code)!;
+
+    const advanceToOpenPlay = (baseTime: number): void => {
+      // Advance through countdown into playing and align to an even broadcast boundary
+      manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, baseTime);
+    };
+
+    const scoreAndAssert = (params: {
+      ballX: number;
+      ballY: number;
+      ballVx: number;
+      lastTouchedBy: string;
+      lastTouchedTeam: 'A' | 'B';
+      expectedTeam: 'A' | 'B';
+      expectedOwnGoal: boolean;
+      expectRightGoal: boolean;
+      baseTime: number;
+    }): void => {
+      const debug = engine.getDebugState();
+      debug.ball.x = params.ballX;
+      debug.ball.y = params.ballY;
+      debug.ball.vx = params.ballVx;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = params.lastTouchedBy;
+      debug.ball.lastTouchedTeam = params.lastTouchedTeam;
+
+      emitted.length = 0;
+      manager.stepRoomSimulation(code, 1, params.baseTime);
+
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0].options?.volatile).toBe(false);
+      expect(emitted[0].snapshot.phase).toBe('goal_scored');
+      expect(emitted[0].snapshot.lastGoal?.scoringTeam).toBe(params.expectedTeam);
+      expect(emitted[0].snapshot.lastGoal?.isOwnGoal).toBe(params.expectedOwnGoal);
+
+      const goalEvent = emitted[0].snapshot.events.find((ev) => ev.type === 'goal');
+      expect(goalEvent).toBeDefined();
+      expect(goalEvent?.team).toBe(params.expectedTeam);
+      expect(goalEvent?.x).toBeTypeOf('number');
+      expect(goalEvent?.y).toBeTypeOf('number');
+      if (params.expectRightGoal) {
+        expect(goalEvent!.x!).toBeGreaterThanOrEqual(engine.field.width);
+      } else {
+        expect(goalEvent!.x!).toBeLessThanOrEqual(0);
+      }
+      const goalTop = (engine.field.height - engine.field.goalWidth) / 2;
+      const goalBottom = (engine.field.height + engine.field.goalWidth) / 2;
+      expect(goalEvent!.y!).toBeGreaterThan(goalTop);
+      expect(goalEvent!.y!).toBeLessThan(goalBottom);
+
+      // Finish celebration so next scenario can run cleanly
+      manager.stepRoomSimulation(
+        code,
+        Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1,
+        params.baseTime + 1_000
+      );
+      advanceToOpenPlay(params.baseTime + 3_000);
+    };
+
+    advanceToOpenPlay(10_000);
+
+    // 1. Normal goal by Team A into right goal (Team B's net)
+    scoreAndAssert({
+      ballX: engine.field.width + PHYSICS.ballRadius + 2,
+      ballY: engine.field.height / 2 + 12,
+      ballVx: 120,
+      lastTouchedBy: 'pA',
+      lastTouchedTeam: 'A',
+      expectedTeam: 'A',
+      expectedOwnGoal: false,
+      expectRightGoal: true,
+      baseTime: 20_000,
+    });
+
+    // 2. Own goal by Team A into left goal (Team A's net) -> credited to Team B at x < 0
+    scoreAndAssert({
+      ballX: -PHYSICS.ballRadius - 2,
+      ballY: engine.field.height / 2 - 15,
+      ballVx: -120,
+      lastTouchedBy: 'pA',
+      lastTouchedTeam: 'A',
+      expectedTeam: 'B',
+      expectedOwnGoal: true,
+      expectRightGoal: false,
+      baseTime: 30_000,
+    });
+
+    // 3. Own goal by Team B into right goal (Team B's net) -> credited to Team A at x > width
+    scoreAndAssert({
+      ballX: engine.field.width + PHYSICS.ballRadius + 3,
+      ballY: engine.field.height / 2,
+      ballVx: 140,
+      lastTouchedBy: 'pB',
+      lastTouchedTeam: 'B',
+      expectedTeam: 'A',
+      expectedOwnGoal: true,
+      expectRightGoal: true,
+      baseTime: 40_000,
+    });
+
+    // 4. Normal goal by Team B into left goal (Team A's net)
+    scoreAndAssert({
+      ballX: -PHYSICS.ballRadius - 3,
+      ballY: engine.field.height / 2 + 20,
+      ballVx: -140,
+      lastTouchedBy: 'pB',
+      lastTouchedTeam: 'B',
+      expectedTeam: 'B',
+      expectedOwnGoal: false,
+      expectRightGoal: false,
+      baseTime: 50_000,
+    });
+  });
 });

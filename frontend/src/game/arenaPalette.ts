@@ -166,4 +166,12 @@ export const ARENA_PALETTE = {
   shadow: 'rgba(0, 0, 0, 0.38)',
   nameText: '#eef7f1',
   nameShadow: 'rgba(5, 12, 8, 0.90)',
+
+  // Kale Arkası GOOOL Stadyum LED Panosu Renkleri (shadowBlur YOK)
+  goalBannerBgTop: 'rgba(8, 13, 22, 0.95)',
+  goalBannerBgBottom: 'rgba(13, 20, 32, 0.94)',
+  goalBannerOuterStroke: 'rgba(4, 7, 12, 0.92)',
+  goalBannerTextStroke: 'rgba(5, 9, 16, 0.92)',
+  goalBannerGold: '#fde047',
+  goalBannerGoldDeep: '#f59e0b',
 } as const;
