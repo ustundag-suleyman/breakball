@@ -11,7 +11,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.6';
+export const APP_VERSION = 'v0.7';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -115,9 +115,9 @@ export const PHYSICS = {
   ballMass: 1.0,
 
   /** Player movement acceleration (px/s^2) */
-  playerAcceleration: 1470,
+  playerAcceleration: 1323,
   /** Normal movement top speed (px/s) */
-  playerMaxSpeed: 220.5,
+  playerMaxSpeed: 198.45,
   /** Slight speed factor while holding kick ring */
   kickHoldSpeedFactor: 0.9,
   /** Per-60Hz-tick velocity damping for players */
@@ -125,7 +125,7 @@ export const PHYSICS = {
   /** Per-60Hz-tick velocity damping for the ball */
   ballDamping: 0.986,
   /** Maximum ball speed clamp (px/s) */
-  ballMaxSpeed: 784,
+  ballMaxSpeed: 744.8,
 
   /** Restitution (bounciness) coefficients */
   playerPlayerRestitution: 0.55,
@@ -139,7 +139,7 @@ export const PHYSICS = {
   /** Max center-to-center distance between player and ball for a kick to connect */
   kickRange: 45,
   /** Base shot speed applied along (ball - player) vector (px/s) */
-  kickImpulse: 496,
+  kickImpulse: 471.2,
   /** Fraction of player's own velocity added to the shot */
   kickPlayerVelocityFactor: 0.25,
   /** Cooldown between kicks (ms) */
@@ -149,25 +149,34 @@ export const PHYSICS = {
   dashMaxCharges: 3,
   dashRechargeMs: 5000,
   /** Instantaneous dash burst speed (px/s) */
-  dashImpulse: 406,
+  dashImpulse: 365.4,
   /** Active dash burst window (ms) */
   dashDurationMs: 180,
   /** Minimum delay between consecutive dash activations (ms) */
   dashCooldownMs: 260,
   /** Speed cap during active dash burst (px/s) */
-  dashMaxSpeed: 476,
+  dashMaxSpeed: 428.4,
 
   /** Number of collision solver sub-iterations per 60Hz tick */
   collisionIterations: 2,
 
   /** PowerShot (Güçlü Şut) pickup & buff parameters */
   powerShotRadius: 11.73,
-  powerShotDurationMs: 15_000,
-  powerShotKickMultiplier: 1.3,
+  powerShotDurationMs: 10_000,
+  powerShotKickMultiplier: 1.25,
   powerShotFirstSpawnMinMs: 8_000,
   powerShotFirstSpawnMaxMs: 12_000,
   powerShotRespawnMinMs: 18_000,
   powerShotRespawnMaxMs: 24_000,
+
+  /** SuperKeeper (Süper Kaleci) goal shield pickup & buff parameters */
+  superKeeperRadius: 11.73,
+  superKeeperDurationMs: 5_000,
+  superKeeperRestitution: 0.88,
+  superKeeperFirstSpawnMinMs: 12_000,
+  superKeeperFirstSpawnMaxMs: 18_000,
+  superKeeperRespawnMinMs: 22_000,
+  superKeeperRespawnMaxMs: 30_000,
 } as const;
 
 export const VALIDATION = {

@@ -21,6 +21,7 @@ import {
   type PlayerMatchStats,
   type PlayerPhysicsState,
   type PowerShotPickupState,
+  type SuperKeeperPickupState,
   type TeamId,
 } from '@breakball/shared';
 
@@ -113,6 +114,12 @@ export class PhysicsEngine {
   private powerShotSpawnTimerMs: number;
   private powerShotCollectedThisTick = false;
 
+  private superKeeperPickup: SuperKeeperPickupState | null = null;
+  private nextSuperKeeperId = 1;
+  private superKeeperSpawnTimerMs: number;
+  private superKeeperCollectedThisTick = false;
+  private superKeeperRemainingMs: { A: number; B: number } = { A: 0, B: 0 };
+
   private ball: BallState;
   private readonly participantRoster: MatchParticipant[];
   private players: Map<string, InternalPlayer> = new Map();
@@ -132,6 +139,10 @@ export class PhysicsEngine {
     this.powerShotSpawnTimerMs = this.randomRange(
       PHYSICS.powerShotFirstSpawnMinMs,
       PHYSICS.powerShotFirstSpawnMaxMs
+    );
+    this.superKeeperSpawnTimerMs = this.randomRange(
+      PHYSICS.superKeeperFirstSpawnMinMs,
+      PHYSICS.superKeeperFirstSpawnMaxMs
     );
     this.ball = this.createCenterBall();
     this.participantRoster = participants.map((p) => ({ ...p }));
@@ -295,6 +306,8 @@ export class PhysicsEngine {
     this.clearKickoffLock();
     this.pendingKickoffTeam = null;
     this.powerShotPickup = null;
+    this.superKeeperPickup = null;
+    this.superKeeperRemainingMs = { A: 0, B: 0 };
     this.finishedEmitted = true;
     this.tickEvents.push({ type: 'whistle_end' });
     return this.getEndSummary();
@@ -426,12 +439,16 @@ export class PhysicsEngine {
     players: Map<string, InternalPlayer>;
     phase: MatchPhase;
     powerShotPickup: PowerShotPickupState | null;
+    superKeeperPickup: SuperKeeperPickupState | null;
+    superKeeperRemainingMs: { A: number; B: number };
   } {
     return {
       ball: this.ball,
       players: this.players,
       phase: this.phase,
       powerShotPickup: this.powerShotPickup,
+      superKeeperPickup: this.superKeeperPickup,
+      superKeeperRemainingMs: this.superKeeperRemainingMs,
     };
   }
 
@@ -442,6 +459,7 @@ export class PhysicsEngine {
     this.tick += 1;
     this.tickEvents = [];
     this.powerShotCollectedThisTick = false;
+    this.superKeeperCollectedThisTick = false;
 
     const dtMs = dt * 1000;
 
@@ -484,6 +502,7 @@ export class PhysicsEngine {
     if (clockActiveBeforePhysics) {
       this.durationPlayedSeconds += dt;
       this.tickActivePowerShotDurations(dtMs);
+      this.tickActiveSuperKeeperDurations(dtMs);
     }
 
     this.stepActivePhysics(dt);
@@ -504,6 +523,8 @@ export class PhysicsEngine {
             this.winner = this.score.A > this.score.B ? 'A' : 'B';
             this.endReason = 'time_up';
             this.powerShotPickup = null;
+            this.superKeeperPickup = null;
+            this.superKeeperRemainingMs = { A: 0, B: 0 };
             this.tickEvents.push({ type: 'whistle_end' });
           } else {
             this.phase = 'overtime';
@@ -523,6 +544,14 @@ export class PhysicsEngine {
       !this.powerShotCollectedThisTick
     ) {
       this.tickPowerShotSpawn(dtMs);
+    }
+
+    if (
+      (this.phase === 'playing' || this.phase === 'overtime') &&
+      this.kickoffTeam === null &&
+      !this.superKeeperCollectedThisTick
+    ) {
+      this.tickSuperKeeperSpawn(dtMs);
     }
 
     return this.buildSnapshot(serverTime);
@@ -603,6 +632,9 @@ export class PhysicsEngine {
         this.pendingEndReason = null;
         this.pendingKickoffTeam = null;
         this.clearKickoffLock();
+        this.powerShotPickup = null;
+        this.superKeeperPickup = null;
+        this.superKeeperRemainingMs = { A: 0, B: 0 };
         this.tickEvents.push({ type: 'whistle_end' });
         return;
       }
@@ -863,6 +895,42 @@ export class PhysicsEngine {
         });
       }
     }
+
+    // 6. SuperKeeper pickup collection during open play
+    if (allowActions && this.kickoffTeam === null && this.superKeeperPickup !== null) {
+      const collectRadius = PHYSICS.playerRadius + PHYSICS.superKeeperRadius;
+      const collectRadiusSq = collectRadius * collectRadius;
+      let closestPlayer: InternalPlayer | null = null;
+      let closestDistSq = Infinity;
+
+      for (const player of playerList) {
+        const dx = player.x - this.superKeeperPickup.x;
+        const dy = player.y - this.superKeeperPickup.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= collectRadiusSq && distSq < closestDistSq) {
+          closestDistSq = distSq;
+          closestPlayer = player;
+        }
+      }
+
+      if (closestPlayer) {
+        const pickupX = this.superKeeperPickup.x;
+        const pickupY = this.superKeeperPickup.y;
+        this.superKeeperRemainingMs[closestPlayer.team] = PHYSICS.superKeeperDurationMs;
+        this.superKeeperPickup = null;
+        this.superKeeperCollectedThisTick = true;
+        this.superKeeperSpawnTimerMs = this.randomRange(
+          PHYSICS.superKeeperRespawnMinMs,
+          PHYSICS.superKeeperRespawnMaxMs
+        );
+        this.tickEvents.push({
+          type: 'superkeeper_pickup',
+          x: pickupX,
+          y: pickupY,
+          team: closestPlayer.team,
+        });
+      }
+    }
   }
 
   private randomRange(min: number, max: number): number {
@@ -897,6 +965,7 @@ export class PhysicsEngine {
 
     const minPlayerDist = PHYSICS.playerRadius + PHYSICS.powerShotRadius + 40;
     const minBallDist = PHYSICS.ballRadius + PHYSICS.powerShotRadius + 30;
+    const minSuperKeeperDist = PHYSICS.powerShotRadius + PHYSICS.superKeeperRadius + 60;
     const playerList = Array.from(this.players.values());
 
     let bestCandidate: { x: number; y: number } = {
@@ -912,6 +981,19 @@ export class PhysicsEngine {
       const ballDist = Math.hypot(x - this.ball.x, y - this.ball.y);
       let minDistToEntities = ballDist;
       let isSafe = ballDist >= minBallDist;
+
+      if (this.superKeeperPickup !== null) {
+        const superKeeperDist = Math.hypot(
+          x - this.superKeeperPickup.x,
+          y - this.superKeeperPickup.y
+        );
+        if (superKeeperDist < minDistToEntities) {
+          minDistToEntities = superKeeperDist;
+        }
+        if (superKeeperDist < minSuperKeeperDist) {
+          isSafe = false;
+        }
+      }
 
       for (const player of playerList) {
         const playerDist = Math.hypot(x - player.x, y - player.y);
@@ -942,6 +1024,94 @@ export class PhysicsEngine {
       x: clampedX,
       y: clampedY,
       radius: PHYSICS.powerShotRadius,
+    };
+  }
+
+  private tickActiveSuperKeeperDurations(dtMs: number): void {
+    for (const team of ['A', 'B'] as const) {
+      if (this.superKeeperRemainingMs[team] > 0) {
+        const next = this.superKeeperRemainingMs[team] - dtMs;
+        this.superKeeperRemainingMs[team] = next <= TIMER_EPSILON_MS ? 0 : next;
+      }
+    }
+  }
+
+  private tickSuperKeeperSpawn(dtMs: number): void {
+    if (this.superKeeperPickup !== null) return;
+    this.superKeeperSpawnTimerMs -= dtMs;
+    if (this.superKeeperSpawnTimerMs <= TIMER_EPSILON_MS) {
+      this.superKeeperSpawnTimerMs = 0;
+      this.spawnSuperKeeperPickup();
+    }
+  }
+
+  private spawnSuperKeeperPickup(): void {
+    const minX = this.field.penaltyAreaWidth * 0.85;
+    const maxX = this.field.width - minX;
+    const minY = 70;
+    const maxY = this.field.height - 70;
+
+    const minPlayerDist = PHYSICS.playerRadius + PHYSICS.superKeeperRadius + 40;
+    const minBallDist = PHYSICS.ballRadius + PHYSICS.superKeeperRadius + 30;
+    const minPowerShotDist = PHYSICS.powerShotRadius + PHYSICS.superKeeperRadius + 60;
+    const playerList = Array.from(this.players.values());
+
+    let bestCandidate: { x: number; y: number } = {
+      x: this.field.width / 2,
+      y: this.field.height / 2,
+    };
+    let bestClearance = -Infinity;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const x = this.randomRange(minX, maxX);
+      const y = this.randomRange(minY, maxY);
+
+      const ballDist = Math.hypot(x - this.ball.x, y - this.ball.y);
+      let minDistToEntities = ballDist;
+      let isSafe = ballDist >= minBallDist;
+
+      if (this.powerShotPickup !== null) {
+        const powerShotDist = Math.hypot(
+          x - this.powerShotPickup.x,
+          y - this.powerShotPickup.y
+        );
+        if (powerShotDist < minDistToEntities) {
+          minDistToEntities = powerShotDist;
+        }
+        if (powerShotDist < minPowerShotDist) {
+          isSafe = false;
+        }
+      }
+
+      for (const player of playerList) {
+        const playerDist = Math.hypot(x - player.x, y - player.y);
+        if (playerDist < minDistToEntities) {
+          minDistToEntities = playerDist;
+        }
+        if (playerDist < minPlayerDist) {
+          isSafe = false;
+        }
+      }
+
+      if (isSafe) {
+        bestCandidate = { x, y };
+        break;
+      }
+
+      if (minDistToEntities > bestClearance) {
+        bestClearance = minDistToEntities;
+        bestCandidate = { x, y };
+      }
+    }
+
+    const clampedX = Math.max(minX, Math.min(maxX, Math.round(bestCandidate.x * 100) / 100));
+    const clampedY = Math.max(minY, Math.min(maxY, Math.round(bestCandidate.y * 100) / 100));
+
+    this.superKeeperPickup = {
+      id: this.nextSuperKeeperId++,
+      x: clampedX,
+      y: clampedY,
+      radius: PHYSICS.superKeeperRadius,
     };
   }
 
@@ -1059,6 +1229,52 @@ export class PhysicsEngine {
     const wallRestitution = isBall ? PHYSICS.ballWallRestitution : PHYSICS.playerWallRestitution;
     const postRestitution = isBall ? PHYSICS.ballPostRestitution : PHYSICS.playerWallRestitution;
     const netRestitution = isBall ? PHYSICS.ballNetRestitution : 0.1;
+
+    // 0. SuperKeeper goal shield (before goal pocket branch so fast shots cannot tunnel past the goal line)
+    if (
+      isBall &&
+      (this.phase === 'playing' || this.phase === 'overtime') &&
+      body.y >= goalTop &&
+      body.y <= goalBottom
+    ) {
+      if (this.superKeeperRemainingMs.A > 0 && body.x < radius) {
+        const wasPastLine = body.x < 0;
+        const impact = body.vx < 0 ? Math.abs(body.vx) : 0;
+        body.x = radius;
+        if (body.vx < 0) {
+          body.vx = Math.max(-body.vx * PHYSICS.superKeeperRestitution, wasPastLine ? 180 : 0);
+        } else if (wasPastLine) {
+          body.vx = Math.max(body.vx, 180);
+        }
+        if (emitSounds && (impact > 40 || wasPastLine)) {
+          this.tickEvents.push({
+            type: 'superkeeper_block',
+            x: 0,
+            y: body.y,
+            intensity: Math.min(1, Math.max(impact, 180) / 600),
+            team: 'A',
+          });
+        }
+      } else if (this.superKeeperRemainingMs.B > 0 && body.x > width - radius) {
+        const wasPastLine = body.x > width;
+        const impact = body.vx > 0 ? Math.abs(body.vx) : 0;
+        body.x = width - radius;
+        if (body.vx > 0) {
+          body.vx = -Math.max(body.vx * PHYSICS.superKeeperRestitution, wasPastLine ? 180 : 0);
+        } else if (wasPastLine) {
+          body.vx = Math.min(body.vx, -180);
+        }
+        if (emitSounds && (impact > 40 || wasPastLine)) {
+          this.tickEvents.push({
+            type: 'superkeeper_block',
+            x: width,
+            y: body.y,
+            intensity: Math.min(1, Math.max(impact, 180) / 600),
+            team: 'B',
+          });
+        }
+      }
+    }
 
     // 1. Goal pocket nets when past x = 0 or x = width
     if (body.x < 0 || body.x > width) {
@@ -1307,6 +1523,12 @@ export class PhysicsEngine {
     }
 
     if (!scoringTeam) return;
+    if (
+      (scoringTeam === 'B' && this.superKeeperRemainingMs.A > 0) ||
+      (scoringTeam === 'A' && this.superKeeperRemainingMs.B > 0)
+    ) {
+      return;
+    }
 
     const wasOvertime = this.phase === 'overtime';
     this.score[scoringTeam] += 1;
@@ -1360,6 +1582,13 @@ export class PhysicsEngine {
       this.powerShotSpawnTimerMs = this.randomRange(
         PHYSICS.powerShotFirstSpawnMinMs,
         PHYSICS.powerShotFirstSpawnMaxMs
+      );
+    }
+    if (this.superKeeperPickup !== null) {
+      this.superKeeperPickup = null;
+      this.superKeeperSpawnTimerMs = this.randomRange(
+        PHYSICS.superKeeperFirstSpawnMinMs,
+        PHYSICS.superKeeperFirstSpawnMaxMs
       );
     }
     if (wasOvertime) {
@@ -1422,6 +1651,11 @@ export class PhysicsEngine {
       kickoffTeam: this.kickoffTeam,
       kickoffLockRemaining: Math.max(0, Math.round(this.kickoffLockRemaining * 100) / 100),
       powerShotPickup: this.powerShotPickup ? { ...this.powerShotPickup } : null,
+      superKeeperPickup: this.superKeeperPickup ? { ...this.superKeeperPickup } : null,
+      superKeeperRemaining: {
+        A: Math.max(0, Number((this.superKeeperRemainingMs.A / 1000).toFixed(2))),
+        B: Math.max(0, Number((this.superKeeperRemainingMs.B / 1000).toFixed(2))),
+      },
       score: { ...this.score },
       lastGoal: this.lastGoal ? { ...this.lastGoal } : null,
       winner: this.winner,

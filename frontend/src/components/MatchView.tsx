@@ -26,6 +26,7 @@ import {
   FullscreenIcon,
   MenuIcon,
   RefreshIcon,
+  ShieldIcon,
   StarIcon,
   VolumeOffIcon,
   VolumeOnIcon,
@@ -324,6 +325,15 @@ export function MatchView({
   const powerShotProgressPct = Math.min(100, Math.max(0, (myPowerShotSec / maxPowerShotSec) * 100));
   const showPowerShotHud = !endSummary && myPowerShotSec > 0;
 
+  const mySuperKeeperSec = hud?.mySuperKeeperSec ?? 0;
+  const maxSuperKeeperSec = Math.max(1, Math.round(PHYSICS.superKeeperDurationMs / 1000));
+  const superKeeperProgressPct = Math.min(
+    100,
+    Math.max(0, (mySuperKeeperSec / maxSuperKeeperSec) * 100)
+  );
+  const showSuperKeeperHud = !endSummary && mySuperKeeperSec > 0;
+  const showPowerupHudStack = showPowerShotHud || showSuperKeeperHud;
+
   const fpsTier = fps !== null ? getFpsTier(fps) : 'good';
   const pingTier = pingMs !== null ? getPingTier(pingMs) : 'good';
   const inputSuspended = chatOpen || menuOpen || endSummary !== null;
@@ -566,25 +576,53 @@ export function MatchView({
         )}
       </div>
 
-      {/* PowerShot Active Countdown HUD */}
-      {showPowerShotHud && (
-        <div
-          className={`powershot-hud-badge${myPowerShotSec <= 3 ? ' is-ending' : ''}`}
-          role="status"
-          aria-live="polite"
-          aria-label={`PowerShot aktif, kalan süre ${myPowerShotSec} saniye`}
-        >
-          <div className="powershot-hud-top">
-            <ZapIcon size={14} className="powershot-hud-icon" />
-            <span className="powershot-hud-label">POWERSHOT</span>
-            <span className="powershot-hud-timer tabular-nums">{myPowerShotSec} sn</span>
-          </div>
-          <div className="powershot-hud-track" aria-hidden="true">
+      {/* Active Power-Up Countdown HUD Stack (PowerShot & SuperKeeper) */}
+      {showPowerupHudStack && (
+        <div className="powerup-hud-stack" aria-label="Aktif güçlendirmeler">
+          {showPowerShotHud && (
             <div
-              className="powershot-hud-fill"
-              style={{ width: `${powerShotProgressPct}%` }}
-            />
-          </div>
+              className={`powershot-hud-badge${myPowerShotSec <= 3 ? ' is-ending' : ''}`}
+              role="status"
+              aria-live="polite"
+              aria-label={`PowerShot aktif, kalan süre ${myPowerShotSec} saniye`}
+            >
+              <div className="powershot-hud-top">
+                <ZapIcon size={14} className="powershot-hud-icon" />
+                <span className="powershot-hud-label">POWERSHOT</span>
+                <span className="powershot-hud-timer tabular-nums">{myPowerShotSec} sn</span>
+              </div>
+              <div className="powershot-hud-track" aria-hidden="true">
+                <div
+                  className="powershot-hud-fill"
+                  style={{ width: `${powerShotProgressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {showSuperKeeperHud && (
+            <div
+              className={`superkeeper-hud-badge${mySuperKeeperSec <= 2 ? ' is-ending' : ''}`}
+              role="status"
+              aria-live="polite"
+              aria-label={`Süper Kaleci aktif, kalan süre ${mySuperKeeperSec} saniye`}
+            >
+              <div className="superkeeper-hud-top">
+                <ShieldIcon size={14} className="superkeeper-hud-icon" />
+                <span className="superkeeper-hud-label">SÜPER KALECİ</span>
+                <span className="superkeeper-hud-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="superkeeper-hud-timer tabular-nums">{mySuperKeeperSec} sn</span>
+              </div>
+              <div className="superkeeper-hud-track" aria-hidden="true">
+                <div
+                  className="superkeeper-hud-fill"
+                  style={{ width: `${superKeeperProgressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

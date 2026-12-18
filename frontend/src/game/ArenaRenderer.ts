@@ -11,6 +11,7 @@ import {
   type MatchSnapshot,
   type PlayerPhysicsState,
   type PowerShotPickupState,
+  type SuperKeeperPickupState,
   type TeamColorPreset,
   type TeamId,
 } from '@breakball/shared';
@@ -46,6 +47,26 @@ interface PowerShotBurst {
   y: number;
   createdAt: number;
   kind: 'pickup' | 'kick';
+}
+
+interface SuperKeeperEffect {
+  x: number;
+  y: number;
+  createdAt: number;
+  kind: 'pickup' | 'block';
+  team?: TeamId;
+}
+
+interface RocketSpark {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  bornAt: number;
+  lifeMs: number;
+  size: number;
+  heat: number;
 }
 
 interface PostFlash {
@@ -144,6 +165,10 @@ const EYE_BLINK_DURATION_MS = 130;
 const EYE_BLINK_MIN_PERIOD_MS = 3200;
 const EYE_BLINK_PERIOD_RANGE_MS = 1600;
 const POWERSHOT_DURATION_SEC = PHYSICS.powerShotDurationMs / 1000;
+const SUPERKEEPER_DURATION_SEC = PHYSICS.superKeeperDurationMs / 1000;
+const SUPERKEEPER_ENDING_WARN_SEC = 1.2;
+const ROCKET_FLAME_DURATION_MS = 1250;
+const ROCKET_SPARK_POOL_SIZE = 24;
 const EMOTE_DURATION_SEC = EMOTE_DURATION_MS / 1000;
 const EMOTE_ENTRANCE_SEC = 0.18;
 const EMOTE_EXIT_SEC = 0.35;
@@ -222,13 +247,13 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.6):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.7):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
- *   PowerShot orb, and vector emote sprites
+ *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
  * - Cached offscreen static pitch for 3 themes: classic / futsal / ice + image LED ad boards (Z0-Z4)
- * - Dynamic 1D spring-mass elastic goal nets (Z5) & post-goal kickoff barrier visuals
- * - PowerShot pickup orb, golden countdown aura arc, and super-shot burst/trail effects
+ * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
+ * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
@@ -250,10 +275,12 @@ export class ArenaRenderer {
   private ballPatternSprite: CachedSprite | null = null;
   private ballShadingSprite: CachedSprite | null = null;
   private powerShotSprite: CachedSprite | null = null;
+  private superKeeperSprite: CachedSprite | null = null;
   private emoteSpriteLaugh: CachedSprite | null = null;
   private emoteSpriteAngry: CachedSprite | null = null;
   private emoteSpriteSurprised: CachedSprite | null = null;
   private cachedNameFont = '600 11px Inter, system-ui, sans-serif';
+  private cachedShieldTimerFont = '700 10.5px "JetBrains Mono", ui-monospace, monospace';
 
   private readonly adImageCache = new Map<string, HTMLImageElement>();
   private adImagesVersion = 0;
@@ -279,12 +306,19 @@ export class ArenaRenderer {
   private readonly dashGhosts: DashGhost[] = [];
   private readonly kickShockwaves: KickShockwave[] = [];
   private readonly powerShotBursts: PowerShotBurst[] = [];
+  private readonly superKeeperEffects: SuperKeeperEffect[] = [];
   private readonly postFlashes: PostFlash[] = [];
   private readonly ballTrail: BallTrailPoint[] = [];
   private goalFlash: GoalFlash | null = null;
   private readonly lastDashGhostTime = new Map<string, number>();
   private lastBallTrailTime = 0;
-  private powerShotBallUntil = 0;
+  private rocketFlameStart = 0;
+  private rocketFlameUntil = 0;
+  private rocketDirX = 1;
+  private rocketDirY = 0;
+  private lastRocketSparkAt = 0;
+  private rocketSparkCursor = 0;
+  private readonly rocketSparks: RocketSpark[] = [];
 
   // Reusable hot-loop buffers to eliminate per-frame GC allocations
   private readonly prevPlayerMap = new Map<string, PlayerPhysicsState>();
@@ -294,6 +328,7 @@ export class ArenaRenderer {
   private readonly playerEyeStates = new Map<string, PlayerEyeState>();
   private readonly kickoffDashLine: [number, number] = [10, 7];
   private readonly kickoffDashArc: [number, number] = [8, 6];
+  private readonly shieldDashLine: [number, number] = [10, 8];
   private readonly emptyDash: number[] = [];
 
   constructor(
@@ -310,6 +345,19 @@ export class ArenaRenderer {
     this.reducedMotion = reducedMotion;
     this.teamAColor = teamAColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.A);
     this.teamBColor = teamBColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.B);
+    for (let i = 0; i < ROCKET_SPARK_POOL_SIZE; i++) {
+      this.rocketSparks.push({
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        bornAt: 0,
+        lifeMs: 300,
+        size: 2,
+        heat: 0.7,
+      });
+    }
     this.preloadAdImages();
   }
 
@@ -382,12 +430,23 @@ export class ArenaRenderer {
     this.reducedMotion = reduced;
     if (reduced) {
       this.ballRollAngle = 0;
+      for (let i = 0; i < this.rocketSparks.length; i++) {
+        this.rocketSparks[i].active = false;
+      }
       this.clearNetDisplacements(this.leftNet);
       this.clearNetDisplacements(this.rightNet);
       for (const eye of this.playerEyeStates.values()) {
         eye.leanX = 0;
         eye.leanY = 0;
       }
+    }
+  }
+
+  private clearRocketFlame(): void {
+    this.rocketFlameStart = 0;
+    this.rocketFlameUntil = 0;
+    for (let i = 0; i < this.rocketSparks.length; i++) {
+      this.rocketSparks[i].active = false;
     }
   }
 
@@ -417,7 +476,7 @@ export class ArenaRenderer {
         isReset = true;
         this.ballTrail.length = 0;
         this.dashGhosts.length = 0;
-        this.powerShotBallUntil = 0;
+        this.clearRocketFlame();
         this.prevSnapshot = snapshot;
       } else {
         this.prevSnapshot = prev;
@@ -482,11 +541,27 @@ export class ArenaRenderer {
     let triggeredLeftNet = false;
     let triggeredRightNet = false;
 
+    if (snapshot.phase === 'countdown' || snapshot.phase === 'goal_scored') {
+      this.clearRocketFlame();
+    }
+
     if (snapshot.events && snapshot.events.length > 0) {
+      let hasPowerShotKickInSnap = false;
+      for (let i = 0; i < snapshot.events.length; i++) {
+        if (snapshot.events[i].type === 'powershot_kick') {
+          hasPowerShotKickInSnap = true;
+          break;
+        }
+      }
+
       for (let i = 0; i < snapshot.events.length; i++) {
         const evt = snapshot.events[i];
         if (evt.type === 'bounce_post' && evt.x !== undefined && evt.y !== undefined) {
           this.postFlashes.push({ x: evt.x, y: evt.y, createdAt: nowMs });
+        } else if (evt.type === 'kick') {
+          if (!hasPowerShotKickInSnap) {
+            this.clearRocketFlame();
+          }
         } else if (evt.type === 'powershot_pickup') {
           this.powerShotBursts.push({
             x: evt.x ?? snapshot.ball.x,
@@ -501,7 +576,29 @@ export class ArenaRenderer {
             createdAt: nowMs,
             kind: 'kick',
           });
-          this.powerShotBallUntil = nowMs + 750;
+          this.rocketFlameStart = nowMs;
+          this.rocketFlameUntil = nowMs + ROCKET_FLAME_DURATION_MS;
+          const bSpeed = Math.hypot(snapshot.ball.vx, snapshot.ball.vy);
+          if (bSpeed > 1) {
+            this.rocketDirX = snapshot.ball.vx / bSpeed;
+            this.rocketDirY = snapshot.ball.vy / bSpeed;
+          }
+        } else if (evt.type === 'superkeeper_pickup') {
+          this.superKeeperEffects.push({
+            x: evt.x ?? snapshot.ball.x,
+            y: evt.y ?? snapshot.ball.y,
+            createdAt: nowMs,
+            kind: 'pickup',
+            team: evt.team,
+          });
+        } else if (evt.type === 'superkeeper_block') {
+          this.superKeeperEffects.push({
+            x: evt.x ?? snapshot.ball.x,
+            y: evt.y ?? snapshot.ball.y,
+            createdAt: nowMs,
+            kind: 'block',
+            team: evt.team,
+          });
         } else if (evt.type === 'bounce_net') {
           const refX = evt.x ?? snapshot.ball.x;
           const side: 'left' | 'right' = refX < this.field.width * 0.5 ? 'left' : 'right';
@@ -509,6 +606,7 @@ export class ArenaRenderer {
           if (side === 'left') triggeredLeftNet = true;
           else triggeredRightNet = true;
         } else if (evt.type === 'goal' && evt.team) {
+          this.clearRocketFlame();
           this.goalFlash = { team: evt.team, createdAt: nowMs };
           // Team A scores into the RIGHT goal; Team B scores into the LEFT goal
           const side: 'left' | 'right' =
@@ -643,6 +741,8 @@ export class ArenaRenderer {
 
     const fontPx = Math.max(10, Math.round(11 * Math.min(1.2, Math.max(0.9, scale))));
     this.cachedNameFont = `600 ${fontPx}px Inter, system-ui, sans-serif`;
+    const shieldFontPx = Math.max(9.5, Math.round(10.5 * clamp(scale, 0.85, 1.25) * 10) / 10);
+    this.cachedShieldTimerFont = `700 ${shieldFontPx}px "JetBrains Mono", ui-monospace, monospace`;
 
     this.rebuildStaticCacheIfNeeded();
     this.rebuildSpritesIfNeeded();
@@ -729,19 +829,19 @@ export class ArenaRenderer {
     this.prevBallRenderY = ball.y;
     this.hasPrevBallRenderPos = true;
 
-    // Update ball trail when moving fast (or glowing golden right after PowerShot kick)
+    // Update rocket flame ember particles & regular high-speed ball trail
     const ballSpeed = Math.hypot(ball.vx, ball.vy);
-    const isPowerShotBall = nowMs < this.powerShotBallUntil;
-    const trailThreshold = isPowerShotBall ? 250 : 360;
-    const maxTrailLen = isPowerShotBall ? 7 : 5;
-    if (ballSpeed > trailThreshold && nowMs - this.lastBallTrailTime >= 16) {
+    const isRocketFlameActive = nowMs < this.rocketFlameUntil;
+    this.stepRocketSparks(ball, ballSpeed, nowMs, dt);
+
+    if (!isRocketFlameActive && ballSpeed > 360 && nowMs - this.lastBallTrailTime >= 16) {
       this.ballTrail.push({
         x: ball.x,
         y: ball.y,
         createdAt: nowMs,
-        isPowerShot: isPowerShotBall,
+        isPowerShot: false,
       });
-      while (this.ballTrail.length > maxTrailLen) {
+      while (this.ballTrail.length > 5) {
         this.ballTrail.shift();
       }
       this.lastBallTrailTime = nowMs;
@@ -752,9 +852,10 @@ export class ArenaRenderer {
     this.compactByAge(this.dashGhosts, nowMs, 180);
     this.compactByAge(this.kickShockwaves, nowMs, 165);
     this.compactByAge(this.powerShotBursts, nowMs, 360);
+    this.compactByAge(this.superKeeperEffects, nowMs, 400);
     this.compactByAge(this.postFlashes, nowMs, 220);
 
-    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, PowerShot bursts, ball trail)
+    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, PowerShot & SuperKeeper bursts, ball trail)
     this.drawGroundEffects(ctx, m, nowMs);
 
     // Z7: Ground Shadows
@@ -765,10 +866,15 @@ export class ArenaRenderer {
       this.drawPowerShotPickup(ctx, m, snap.powerShotPickup, nowMs);
     }
 
+    // Z7.6: Active SuperKeeper Pickup Orb on pitch (ball-sized, turquoise-emerald shield sphere)
+    if (snap.superKeeperPickup) {
+      this.drawSuperKeeperPickup(ctx, m, snap.superKeeperPickup, nowMs);
+    }
+
     // Z8: Prominent Tight 3-Layer Active Kick Rings (no shadowBlur)
     this.drawKickRings(ctx, m, players, nowMs);
 
-    // Z8.2: Active PowerShot Player Aura & 15s Circular Countdown Arc
+    // Z8.2: Active PowerShot Player Aura & 10s Circular Countdown Arc
     this.drawPowerShotAuras(ctx, m, players, nowMs);
 
     // Z9: Pre-rendered Player Discs & Expressive Animated Eyes
@@ -779,9 +885,31 @@ export class ArenaRenderer {
       this.drawKickoffBallRing(ctx, m, ball, kickoffTeam, nowMs);
     }
 
+    // Z9.8: Multi-layer soft rocket flame plume & ember sparks behind PowerShot ball
+    this.drawBallRocketFlame(ctx, m, ball, ballSpeed, nowMs);
+
+    // Z9.9: Active SuperKeeper goal-line energy barriers (capped neatly by goalposts)
+    const skA = snap.superKeeperRemaining?.A ?? 0;
+    const skB = snap.superKeeperRemaining?.B ?? 0;
+    if (skA > 0) {
+      this.drawSuperKeeperGoalBarrier(ctx, m, 'A', skA, nowMs);
+    }
+    if (skB > 0) {
+      this.drawSuperKeeperGoalBarrier(ctx, m, 'B', skB, nowMs);
+    }
+
     // Z10: Pre-rendered Classic Rolling Soccer Ball & Goalposts
     this.drawBall(ctx, m, ball, nowMs);
     this.drawGoalposts(ctx, m, nowMs);
+
+    // Z10.3: SuperKeeper shield-block impact ripples & compact on-pitch countdown pills
+    this.drawSuperKeeperBlockEffects(ctx, m, nowMs);
+    if (skA > 0) {
+      this.drawSuperKeeperGoalTimerBadge(ctx, m, 'A', skA, nowMs);
+    }
+    if (skB > 0) {
+      this.drawSuperKeeperGoalTimerBadge(ctx, m, 'B', skB, nowMs);
+    }
 
     // Z11: Player Names & 3-Dot Dash Charge Indicators
     this.drawPlayerOverlays(ctx, m, players);
@@ -1362,6 +1490,7 @@ export class ArenaRenderer {
       this.ballPatternSprite &&
       this.ballShadingSprite &&
       this.powerShotSprite &&
+      this.superKeeperSprite &&
       this.emoteSpriteLaugh &&
       this.emoteSpriteAngry &&
       this.emoteSpriteSurprised
@@ -1375,6 +1504,7 @@ export class ArenaRenderer {
     this.ballPatternSprite = this.createBallPatternSprite(m.scale, m.dpr);
     this.ballShadingSprite = this.createBallShadingSprite(m.scale, m.dpr, theme.ballStroke);
     this.powerShotSprite = this.createPowerShotSprite(m.scale, m.dpr, theme.ballStroke);
+    this.superKeeperSprite = this.createSuperKeeperSprite(m.scale, m.dpr, theme.ballStroke);
     this.emoteSpriteLaugh = this.createEmoteSprite(m.scale, m.dpr, 'laugh');
     this.emoteSpriteAngry = this.createEmoteSprite(m.scale, m.dpr, 'angry');
     this.emoteSpriteSurprised = this.createEmoteSprite(m.scale, m.dpr, 'surprised');
@@ -1544,6 +1674,87 @@ export class ArenaRenderer {
     ctx.stroke();
     ctx.fillStyle = ARENA_PALETTE.powerShotBoltFill;
     ctx.fill();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  private createSuperKeeperSprite(
+    scale: number,
+    dpr: number,
+    outerStroke: string
+  ): CachedSprite | null {
+    const r = PHYSICS.superKeeperRadius * scale;
+    const strokeW = Math.max(1.3, 1.65 * scale);
+    const pad = Math.ceil(strokeW + 3 * scale + 2);
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    // Bright turquoise-emerald energy sphere (clearly distinct from golden PowerShot orb)
+    const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, '#ecfeff');
+    grad.addColorStop(0.36, '#22d3ee');
+    grad.addColorStop(0.76, '#10b981');
+    grad.addColorStop(1, '#047857');
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Inner bright mint-cyan rim
+    ctx.lineWidth = Math.max(1.1, 1.35 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1, r - 1.1 * scale), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Outer separation border
+    ctx.lineWidth = strokeW;
+    ctx.strokeStyle = outerStroke;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp centered protective shield emblem
+    const ss = r * 0.68;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - ss * 0.88);
+    ctx.lineTo(cx + ss * 0.72, cy - ss * 0.56);
+    ctx.lineTo(cx + ss * 0.66, cy + ss * 0.06);
+    ctx.quadraticCurveTo(cx + ss * 0.52, cy + ss * 0.62, cx, cy + ss * 0.94);
+    ctx.quadraticCurveTo(cx - ss * 0.52, cy + ss * 0.62, cx - ss * 0.66, cy + ss * 0.06);
+    ctx.lineTo(cx - ss * 0.72, cy - ss * 0.56);
+    ctx.closePath();
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1.25, 1.55 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperShieldStroke;
+    ctx.stroke();
+    ctx.fillStyle = ARENA_PALETTE.superKeeperShieldFill;
+    ctx.fill();
+
+    // Inner emerald shield accent cross for instant visual readability
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperPrimary;
+    ctx.lineWidth = Math.max(1.0, 1.25 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - ss * 0.42);
+    ctx.lineTo(cx, cy + ss * 0.42);
+    ctx.moveTo(cx - ss * 0.34, cy - ss * 0.02);
+    ctx.lineTo(cx + ss * 0.34, cy - ss * 0.02);
+    ctx.stroke();
 
     return { canvas, logicalSize, halfSize };
   }
@@ -2325,6 +2536,37 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
+    // Z6.3 SuperKeeper pickup turquoise-emerald shockwave bursts (NO shadowBlur)
+    for (let i = 0; i < this.superKeeperEffects.length; i++) {
+      const fx = this.superKeeperEffects[i];
+      if (fx.kind !== 'pickup') continue;
+      const progress = clamp((nowMs - fx.createdAt) / 360, 0, 1);
+      if (progress >= 1) continue;
+      const easeOut = 1 - (1 - progress) * (1 - progress);
+      const sx = this.worldToScreenX(fx.x, m);
+      const sy = this.worldToScreenY(fx.y, m);
+      const outerR = lerp(PHYSICS.superKeeperRadius, PHYSICS.playerRadius + 30, easeOut) * s;
+      const innerR = outerR * 0.72;
+      const alpha = (1 - progress) * 0.88;
+      if (alpha <= 0.01) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = ARENA_PALETTE.superKeeperPrimary;
+      ctx.lineWidth = Math.max(2.0, lerp(6.0, 1.5, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+      ctx.lineWidth = Math.max(1.2, lerp(2.6, 0.9, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Ball speed trail (turns golden-amber after a PowerShot kick)
     const ballR = PHYSICS.ballRadius * s;
     const trailLen = this.ballTrail.length;
@@ -2470,7 +2712,83 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z8.2 Golden-amber PowerShot aura and smooth 15s circular countdown arc around powered-up players.
+   * Z7.6 SuperKeeper Pickup Orb on the pitch (radius = 11.73, ball-sized).
+   * Pre-rendered turquoise-emerald shield sphere + soft pulsing aura halo (zero shadowBlur).
+   */
+  private drawSuperKeeperPickup(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    pickup: SuperKeeperPickupState,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const sx = this.worldToScreenX(pickup.x, m);
+    const sy = this.worldToScreenY(pickup.y, m);
+    const r = pickup.radius * s;
+    const reduced = this.reducedMotion;
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowMs * 0.0046 + 1.1);
+    const bobY = reduced ? 0 : Math.sin(nowMs * 0.004 + 0.7) * 1.5 * s;
+    const orbY = sy + bobY;
+
+    // Soft ground shadow
+    ctx.fillStyle = ARENA_PALETTE.shadow;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 3.0 * s, r * (0.94 - pulse * 0.08), r * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft turquoise-emerald pulsing outer aura + protective orbital arcs
+    ctx.save();
+    const softAuraR = r + (6.4 + pulse * 3.4) * s;
+    ctx.globalAlpha = reduced ? 0.16 : 0.1 + (1 - pulse) * 0.16;
+    ctx.fillStyle = ARENA_PALETTE.superKeeperCyan;
+    ctx.beginPath();
+    ctx.arc(sx, orbY, softAuraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    const haloR = r + (3.6 + pulse * 2.6) * s;
+    ctx.globalAlpha = reduced ? 0.4 : 0.24 + (1 - pulse) * 0.3;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperPrimary;
+    ctx.lineWidth = Math.max(2.2, 3.0 * s);
+    ctx.beginPath();
+    ctx.arc(sx, orbY, haloR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const orbitR = r + 4.5 * s;
+    const rot = reduced ? -0.5 : -nowMs * 0.0019;
+    ctx.globalAlpha = 0.86;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperBright;
+    ctx.lineWidth = Math.max(1.4, 1.75 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot, rot + 1.15);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot + Math.PI, rot + Math.PI + 1.15);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pre-rendered turquoise-emerald shield sphere
+    if (this.superKeeperSprite) {
+      const ratio = pickup.radius / PHYSICS.superKeeperRadius;
+      const drawSize = this.superKeeperSprite.logicalSize * ratio;
+      const drawHalf = this.superKeeperSprite.halfSize * ratio;
+      ctx.drawImage(
+        this.superKeeperSprite.canvas,
+        sx - drawHalf,
+        orbY - drawHalf,
+        drawSize,
+        drawSize
+      );
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, orbY, r, 0, Math.PI * 2);
+      ctx.fillStyle = ARENA_PALETTE.superKeeperPrimary;
+      ctx.fill();
+    }
+  }
+
+  /**
+   * Z8.2 Golden-amber PowerShot aura and smooth 10s circular countdown arc around powered-up players.
    * Cleanly sits outside both localRing and kickRing, zero shadowBlur.
    */
   private drawPowerShotAuras(
@@ -2863,6 +3181,541 @@ export class ArenaRenderer {
     }
   }
 
+  private stepRocketSparks(ball: RenderBall, ballSpeed: number, nowMs: number, dt: number): void {
+    // Update existing pooled sparks
+    for (let i = 0; i < this.rocketSparks.length; i++) {
+      const sp = this.rocketSparks[i];
+      if (!sp.active) continue;
+      if (nowMs - sp.bornAt >= sp.lifeMs) {
+        sp.active = false;
+        continue;
+      }
+      const drag = Math.exp(-3.4 * dt);
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vx *= drag;
+      sp.vy *= drag;
+    }
+
+    if (this.reducedMotion || nowMs >= this.rocketFlameUntil || ballSpeed < 60) {
+      return;
+    }
+
+    const elapsed = nowMs - this.rocketFlameStart;
+    const t = clamp(elapsed / ROCKET_FLAME_DURATION_MS, 0, 1);
+    const fade = Math.pow(1 - t, 1.3);
+    const speedNorm = clamp((ballSpeed - 45) / 500, 0, 1);
+    const intensity = fade * speedNorm;
+    if (intensity < 0.14) return;
+
+    const spawnIntervalMs = lerp(34, 17, intensity);
+    if (nowMs - this.lastRocketSparkAt < spawnIntervalMs) return;
+    this.lastRocketSparkAt = nowMs;
+
+    const ux = ball.vx / ballSpeed;
+    const uy = ball.vy / ballSpeed;
+    const px = -uy;
+    const py = ux;
+
+    const spawnCount = intensity > 0.55 ? 2 : 1;
+    for (let k = 0; k < spawnCount; k++) {
+      const sp = this.rocketSparks[this.rocketSparkCursor];
+      this.rocketSparkCursor = (this.rocketSparkCursor + 1) % ROCKET_SPARK_POOL_SIZE;
+
+      const lateral = (Math.random() - 0.5) * PHYSICS.ballRadius * 1.15;
+      const backOff = PHYSICS.ballRadius * (0.75 + Math.random() * 0.75);
+      const backSpeed = (65 + Math.random() * 135) * (0.55 + intensity * 0.65);
+      const sideSpeed = (Math.random() - 0.5) * 68;
+
+      sp.active = true;
+      sp.x = ball.x - ux * backOff + px * lateral;
+      sp.y = ball.y - uy * backOff + py * lateral;
+      sp.vx = -ux * backSpeed + px * sideSpeed;
+      sp.vy = -uy * backSpeed + py * sideSpeed;
+      sp.bornAt = nowMs;
+      sp.lifeMs = 220 + Math.random() * 210;
+      sp.size = 1.6 + Math.random() * 2.1;
+      sp.heat = 0.45 + Math.random() * 0.55;
+    }
+  }
+
+  /**
+   * Z9.8 Multi-layer soft rocket flame plume behind the PowerShot ball (-vx, -vy) + pooled drifting embers.
+   * Zero shadowBlur, zero per-frame object allocations; reducedMotion draws a calm steady shorter tail.
+   */
+  private drawBallRocketFlame(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    ball: RenderBall,
+    ballSpeed: number,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+
+    // 1. Drifting glowing embers/sparks in world space (pooled, zero allocation)
+    if (!this.reducedMotion) {
+      let drewSpark = false;
+      for (let i = 0; i < this.rocketSparks.length; i++) {
+        const sp = this.rocketSparks[i];
+        if (!sp.active) continue;
+        const ageFrac = clamp((nowMs - sp.bornAt) / sp.lifeMs, 0, 1);
+        const alpha = (1 - ageFrac) * (1 - ageFrac);
+        if (alpha <= 0.02) continue;
+        if (!drewSpark) {
+          ctx.save();
+          drewSpark = true;
+        }
+        const ex = this.worldToScreenX(sp.x, m);
+        const ey = this.worldToScreenY(sp.y, m);
+        const rad = Math.max(1.0, sp.size * (1 - ageFrac * 0.45) * s);
+
+        // Soft outer ember halo
+        ctx.globalAlpha = alpha * 0.36;
+        ctx.fillStyle = sp.heat > 0.7 ? '#f97316' : '#dc2626';
+        ctx.beginPath();
+        ctx.arc(ex, ey, rad * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Warm bright ember core
+        ctx.globalAlpha = alpha * 0.92;
+        ctx.fillStyle = ageFrac < 0.35 && sp.heat > 0.68 ? '#fef08a' : '#fb923c';
+        ctx.beginPath();
+        ctx.arc(ex, ey, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (drewSpark) {
+        ctx.restore();
+      }
+    }
+
+    if (nowMs >= this.rocketFlameUntil) return;
+
+    const elapsed = nowMs - this.rocketFlameStart;
+    const t = clamp(elapsed / ROCKET_FLAME_DURATION_MS, 0, 1);
+    const rampIn = clamp(elapsed / 26, 0, 1);
+    const fade = rampIn * Math.pow(1 - t, 1.32);
+
+    if (ballSpeed > 40) {
+      this.rocketDirX = ball.vx / ballSpeed;
+      this.rocketDirY = ball.vy / ballSpeed;
+    }
+    const speedNorm = clamp((ballSpeed - 35) / 500, 0, 1.15);
+    const intensity = fade * clamp(speedNorm, 0, 1);
+    if (intensity <= 0.02) return;
+
+    const sx = this.worldToScreenX(ball.x, m);
+    const sy = this.worldToScreenY(ball.y, m);
+    const r = PHYSICS.ballRadius * s;
+    const flameAngle = Math.atan2(-this.rocketDirY, -this.rocketDirX);
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(flameAngle);
+
+    if (this.reducedMotion) {
+      // Calm, flicker-free shorter soft gradient tail
+      const outerLen = r * (1.7 + 1.9 * intensity);
+      const outerW = r * 0.9;
+      const outerGrad = ctx.createLinearGradient(0, 0, outerLen, 0);
+      outerGrad.addColorStop(0, `rgba(251, 146, 60, ${(0.72 * intensity).toFixed(3)})`);
+      outerGrad.addColorStop(0.55, `rgba(234, 88, 12, ${(0.36 * intensity).toFixed(3)})`);
+      outerGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      this.traceFlamePlume(ctx, outerLen, outerW, 0);
+      ctx.fillStyle = outerGrad;
+      ctx.fill();
+
+      const coreLen = r * (0.95 + 1.1 * intensity);
+      const coreW = r * 0.48;
+      const coreGrad = ctx.createLinearGradient(0, 0, coreLen, 0);
+      coreGrad.addColorStop(0, `rgba(254, 249, 195, ${(0.86 * intensity).toFixed(3)})`);
+      coreGrad.addColorStop(0.6, `rgba(251, 191, 36, ${(0.42 * intensity).toFixed(3)})`);
+      coreGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      this.traceFlamePlume(ctx, coreLen, coreW, 0);
+      ctx.fillStyle = coreGrad;
+      ctx.fill();
+
+      ctx.restore();
+      return;
+    }
+
+    // Subtle organic rocket flame flicker & gentle wave
+    const f1 = Math.sin(nowMs * 0.044);
+    const f2 = Math.sin(nowMs * 0.073 + 1.4);
+    const lenFlicker = 1 + f1 * 0.08 + f2 * 0.05;
+    const widFlicker = 1 + f2 * 0.06;
+    const swayOuter = (f1 * 0.14 + f2 * 0.08) * r;
+    const swayMid = Math.sin(nowMs * 0.058 + 2.2) * 0.1 * r;
+
+    const baseLen = r * (2.5 + 4.7 * intensity) * lenFlicker;
+
+    // Layer 1: Wide soft outer heat / smoke halo (feathered alpha, zero shadowBlur)
+    const hazeLen = baseLen * 1.24;
+    const hazeW = r * 1.38 * widFlicker;
+    const hazeGrad = ctx.createLinearGradient(-r * 0.15, 0, hazeLen, 0);
+    hazeGrad.addColorStop(0, `rgba(234, 88, 12, ${(0.26 * intensity).toFixed(3)})`);
+    hazeGrad.addColorStop(0.38, `rgba(180, 65, 25, ${(0.14 * intensity).toFixed(3)})`);
+    hazeGrad.addColorStop(0.74, `rgba(95, 50, 40, ${(0.05 * intensity).toFixed(3)})`);
+    hazeGrad.addColorStop(1, 'rgba(60, 40, 35, 0)');
+    this.traceFlamePlume(ctx, hazeLen, hazeW, swayOuter * 1.15);
+    ctx.fillStyle = hazeGrad;
+    ctx.fill();
+
+    // Layer 2: Crimson-orange outer rocket flame plume
+    const outerW = r * 0.94 * widFlicker;
+    const outerGrad = ctx.createLinearGradient(0, 0, baseLen, 0);
+    outerGrad.addColorStop(0, `rgba(255, 125, 24, ${(0.88 * intensity).toFixed(3)})`);
+    outerGrad.addColorStop(0.36, `rgba(249, 72, 22, ${(0.72 * intensity).toFixed(3)})`);
+    outerGrad.addColorStop(0.74, `rgba(220, 38, 38, ${(0.32 * intensity).toFixed(3)})`);
+    outerGrad.addColorStop(1, 'rgba(185, 28, 28, 0)');
+    this.traceFlamePlume(ctx, baseLen, outerW, swayOuter);
+    ctx.fillStyle = outerGrad;
+    ctx.fill();
+
+    // Layer 3: Bright orange-amber mid flame tongue
+    const midLen = baseLen * 0.72;
+    const midW = r * 0.66 * widFlicker;
+    const midGrad = ctx.createLinearGradient(0, 0, midLen, 0);
+    midGrad.addColorStop(0, `rgba(255, 218, 88, ${(0.94 * intensity).toFixed(3)})`);
+    midGrad.addColorStop(0.46, `rgba(251, 146, 60, ${(0.78 * intensity).toFixed(3)})`);
+    midGrad.addColorStop(0.84, `rgba(245, 101, 20, ${(0.22 * intensity).toFixed(3)})`);
+    midGrad.addColorStop(1, 'rgba(245, 101, 20, 0)');
+    this.traceFlamePlume(ctx, midLen, midW, swayMid);
+    ctx.fillStyle = midGrad;
+    ctx.fill();
+
+    // Layer 4: Incandescent white-yellow hot inner jet core
+    const coreLen = baseLen * 0.43;
+    const coreW = r * 0.39;
+    const coreGrad = ctx.createLinearGradient(0, 0, coreLen, 0);
+    coreGrad.addColorStop(0, `rgba(255, 255, 245, ${(0.98 * intensity).toFixed(3)})`);
+    coreGrad.addColorStop(0.48, `rgba(254, 240, 138, ${(0.78 * intensity).toFixed(3)})`);
+    coreGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    this.traceFlamePlume(ctx, coreLen, coreW, swayMid * 0.45);
+    ctx.fillStyle = coreGrad;
+    ctx.fill();
+
+    // Soft radial nozzle bloom bridging ball edge into the jet core
+    const nozzleR = r * 1.15;
+    const nozzleGrad = ctx.createRadialGradient(r * 0.3, 0, r * 0.08, r * 0.3, 0, nozzleR);
+    nozzleGrad.addColorStop(0, `rgba(254, 249, 195, ${(0.38 * intensity).toFixed(3)})`);
+    nozzleGrad.addColorStop(0.55, `rgba(251, 146, 60, ${(0.16 * intensity).toFixed(3)})`);
+    nozzleGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = nozzleGrad;
+    ctx.beginPath();
+    ctx.arc(r * 0.3, 0, nozzleR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private traceFlamePlume(
+    ctx: CanvasRenderingContext2D,
+    length: number,
+    halfWidth: number,
+    tipSwayY: number
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(0, -halfWidth);
+    ctx.bezierCurveTo(
+      length * 0.28,
+      -halfWidth * 1.04,
+      length * 0.68,
+      -halfWidth * 0.36 + tipSwayY * 0.55,
+      length,
+      tipSwayY
+    );
+    ctx.bezierCurveTo(
+      length * 0.68,
+      halfWidth * 0.36 + tipSwayY * 0.55,
+      length * 0.28,
+      halfWidth * 1.04,
+      0,
+      halfWidth
+    );
+    ctx.closePath();
+  }
+
+  /**
+   * Z9.9 Active SuperKeeper goal-line energy shield wall (Team A = left x=0, Team B = right x=field.width).
+   * Renders soft protective light wash, flowing vertical energy ribbons, solid core beam, and last-1.2s warning blink.
+   */
+  private drawSuperKeeperGoalBarrier(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    team: TeamId,
+    remainingSec: number,
+    nowMs: number
+  ): void {
+    const f = this.field;
+    const s = m.scale;
+    const isLeft = team === 'A';
+    const inwardDir = isLeft ? 1 : -1;
+    const goalLineX = isLeft ? m.pitchOriginX : m.pitchOriginX + f.width * s;
+    const goalTop = m.pitchOriginY + (f.height - f.goalWidth) * 0.5 * s;
+    const gw = f.goalWidth * s;
+    const goalBottom = goalTop + gw;
+    const gd = f.goalDepth * s;
+    const reduced = this.reducedMotion;
+
+    const isEnding = remainingSec <= SUPERKEEPER_ENDING_WARN_SEC;
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+    const blinkMult = isEnding
+      ? reduced
+        ? 0.72
+        : 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(nowMs * 0.024))
+      : 0.9 + 0.1 * pulse;
+
+    ctx.save();
+
+    // 1. Soft protective light wash spanning goal mouth & crease (zero shadowBlur)
+    const backSpan = gd * 0.55;
+    const frontSpan = 26 * s;
+    const xStart = goalLineX - inwardDir * backSpan;
+    const xEnd = goalLineX + inwardDir * frontSpan;
+    const washGrad = ctx.createLinearGradient(xStart, 0, xEnd, 0);
+    const lineStop = backSpan / (backSpan + frontSpan);
+    washGrad.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    washGrad.addColorStop(
+      clamp(lineStop - 0.14, 0.05, 0.9),
+      `rgba(16, 185, 129, ${(0.22 * blinkMult).toFixed(3)})`
+    );
+    washGrad.addColorStop(lineStop, `rgba(34, 211, 238, ${(0.40 * blinkMult).toFixed(3)})`);
+    washGrad.addColorStop(
+      clamp(lineStop + 0.18, 0.1, 0.95),
+      `rgba(16, 185, 129, ${(0.18 * blinkMult).toFixed(3)})`
+    );
+    washGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+    ctx.fillStyle = washGrad;
+    ctx.fillRect(Math.min(xStart, xEnd), goalTop, Math.abs(xEnd - xStart), gw);
+
+    // 2. Flowing energy lines along the goal mouth (clipped cleanly between posts)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(
+      goalLineX - 18 * s,
+      goalTop,
+      36 * s,
+      gw
+    );
+    ctx.clip();
+
+    const dashLen = Math.max(9, 13 * s);
+    const dashGap = Math.max(6, 9 * s);
+    this.shieldDashLine[0] = dashLen;
+    this.shieldDashLine[1] = dashGap;
+    const flowOffset = reduced ? 0 : ((nowMs * 0.065) % (dashLen + dashGap)) * (isLeft ? -1 : 1);
+
+    ctx.lineCap = 'round';
+    ctx.setLineDash(this.shieldDashLine);
+    ctx.lineDashOffset = flowOffset;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperBright;
+    ctx.globalAlpha = 0.56 * blinkMult;
+    ctx.lineWidth = Math.max(1.3, 1.7 * s);
+    ctx.beginPath();
+    ctx.moveTo(goalLineX + inwardDir * 4.2 * s, goalTop);
+    ctx.lineTo(goalLineX + inwardDir * 4.2 * s, goalBottom);
+    ctx.stroke();
+
+    ctx.lineDashOffset = -flowOffset * 1.15;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperCyan;
+    ctx.globalAlpha = 0.48 * blinkMult;
+    ctx.beginPath();
+    ctx.moveTo(goalLineX - inwardDir * 3.8 * s, goalTop);
+    ctx.lineTo(goalLineX - inwardDir * 3.8 * s, goalBottom);
+    ctx.stroke();
+
+    ctx.setLineDash(this.emptyDash);
+    ctx.lineDashOffset = 0;
+
+    // Gentle sinusoidal energy ribbon weaving along the shield wall
+    if (!reduced) {
+      const wavePhase = nowMs * 0.007;
+      const amp = 3.2 * s;
+      const steps = 16;
+      ctx.globalAlpha = 0.52 * blinkMult;
+      ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+      ctx.lineWidth = Math.max(1.1, 1.35 * s);
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const wy = goalTop + frac * gw;
+        const wx = goalLineX + Math.sin(frac * Math.PI * 4 - wavePhase) * amp;
+        if (i === 0) ctx.moveTo(wx, wy);
+        else ctx.lineTo(wx, wy);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3. Solid multi-layer energy barrier beam on the exact goal line
+    ctx.lineCap = 'butt';
+    ctx.globalAlpha = 0.34 * blinkMult;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperPrimary;
+    ctx.lineWidth = Math.max(8, 10.5 * s);
+    ctx.beginPath();
+    ctx.moveTo(goalLineX, goalTop);
+    ctx.lineTo(goalLineX, goalBottom);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.88 * blinkMult;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperCyan;
+    ctx.lineWidth = Math.max(3.6, 4.6 * s);
+    ctx.beginPath();
+    ctx.moveTo(goalLineX, goalTop);
+    ctx.lineTo(goalLineX, goalBottom);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.96 * blinkMult;
+    ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+    ctx.lineWidth = Math.max(1.5, 1.9 * s);
+    ctx.beginPath();
+    ctx.moveTo(goalLineX, goalTop);
+    ctx.lineTo(goalLineX, goalBottom);
+    ctx.stroke();
+
+    // Subtle remaining-time progress bar inlaid subtly along outer edge of goal line
+    const timeFrac = clamp(remainingSec / SUPERKEEPER_DURATION_SEC, 0, 1);
+    const halfActive = (gw * 0.5) * timeFrac;
+    const midY = goalTop + gw * 0.5;
+    ctx.globalAlpha = 0.95 * blinkMult;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.2, 1.5 * s);
+    ctx.beginPath();
+    ctx.moveTo(goalLineX, midY - halfActive);
+    ctx.lineTo(goalLineX, midY + halfActive);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Z10.3 Expanding shield deflection ripple & barrier light flare when a ball bounces off SuperKeeper.
+   */
+  private drawSuperKeeperBlockEffects(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const f = this.field;
+    const goalTop = m.pitchOriginY + (f.height - f.goalWidth) * 0.5 * s;
+    const gw = f.goalWidth * s;
+    const goalBottom = goalTop + gw;
+
+    for (let i = 0; i < this.superKeeperEffects.length; i++) {
+      const fx = this.superKeeperEffects[i];
+      if (fx.kind !== 'block') continue;
+      const progress = clamp((nowMs - fx.createdAt) / 360, 0, 1);
+      if (progress >= 1) continue;
+      const easeOut = 1 - (1 - progress) * (1 - progress);
+      const alpha = 1 - progress;
+      if (alpha <= 0.01) continue;
+
+      const sx = this.worldToScreenX(fx.x, m);
+      const sy = this.worldToScreenY(fx.y, m);
+      const isLeft = fx.team ? fx.team === 'A' : fx.x < f.width * 0.5;
+      const goalLineX = isLeft ? m.pitchOriginX : m.pitchOriginX + f.width * s;
+      const clampedY = clamp(sy, goalTop, goalBottom);
+
+      ctx.save();
+
+      // 1. Soft radial deflection flash centered at impact point (zero shadowBlur)
+      const flashR = lerp(12, 36, easeOut) * s;
+      const flashGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, flashR);
+      flashGrad.addColorStop(0, `rgba(236, 254, 255, ${(0.72 * alpha).toFixed(3)})`);
+      flashGrad.addColorStop(0.45, `rgba(34, 211, 238, ${(0.38 * alpha).toFixed(3)})`);
+      flashGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = flashGrad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, flashR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Expanding concentric turquoise-emerald deflection rings
+      const outerR = lerp(10, 44, easeOut) * s;
+      ctx.globalAlpha = alpha * 0.52;
+      ctx.strokeStyle = ARENA_PALETTE.superKeeperPrimary;
+      ctx.lineWidth = Math.max(2.0, lerp(5.8, 1.4, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.94;
+      ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+      ctx.lineWidth = Math.max(1.2, lerp(2.8, 0.9, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 3. Localized bright vertical energy surge along the goal barrier
+      const surgeHalfH = lerp(18, 52, easeOut) * s;
+      const y0 = Math.max(goalTop, clampedY - surgeHalfH);
+      const y1 = Math.min(goalBottom, clampedY + surgeHalfH);
+      if (y1 > y0) {
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = ARENA_PALETTE.superKeeperCore;
+        ctx.lineWidth = Math.max(2.6, lerp(6.0, 1.8, progress) * s);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(goalLineX, y0);
+        ctx.lineTo(goalLineX, y1);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Z10.3 Compact on-pitch countdown badge ("5 sn", "4 sn"...) inside the protected goal pocket
+   * so both teams and spectators immediately see which goal is shielded and for how long.
+   */
+  private drawSuperKeeperGoalTimerBadge(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    team: TeamId,
+    remainingSec: number,
+    nowMs: number
+  ): void {
+    const f = this.field;
+    const s = m.scale;
+    const isLeft = team === 'A';
+    const inwardDir = isLeft ? 1 : -1;
+    const goalLineX = isLeft ? m.pitchOriginX : m.pitchOriginX + f.width * s;
+    const gd = f.goalDepth * s;
+    const centerY = m.pitchOriginY + f.height * 0.5 * s;
+
+    const sec = Math.max(1, Math.ceil(remainingSec));
+    const isEnding = remainingSec <= SUPERKEEPER_ENDING_WARN_SEC;
+    const blinkAlpha = isEnding && !this.reducedMotion
+      ? 0.66 + 0.34 * (0.5 + 0.5 * Math.sin(nowMs * 0.024))
+      : 1;
+
+    const pillW = Math.max(38, 42 * s);
+    const pillH = Math.max(18, 20 * s);
+    const pillCx = goalLineX - inwardDir * (gd * 0.5);
+    const pillCy = centerY;
+    const x0 = pillCx - pillW * 0.5;
+    const y0 = pillCy - pillH * 0.5;
+
+    ctx.save();
+    ctx.globalAlpha = blinkAlpha;
+
+    drawRoundedRectPath(ctx, x0, y0, pillW, pillH, pillH * 0.5);
+    ctx.fillStyle = ARENA_PALETTE.superKeeperBadgeBg;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, 1.45 * s);
+    ctx.strokeStyle = isEnding ? ARENA_PALETTE.superKeeperCore : ARENA_PALETTE.superKeeperBadgeBorder;
+    ctx.stroke();
+
+    ctx.font = this.cachedShieldTimerFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isEnding ? '#ffffff' : ARENA_PALETTE.superKeeperBadgeText;
+    ctx.fillText(`${sec} sn`, pillCx, pillCy + 0.5);
+
+    ctx.restore();
+  }
+
   private drawBall(
     ctx: CanvasRenderingContext2D,
     m: LayoutMetrics,
@@ -2912,15 +3765,15 @@ export class ArenaRenderer {
       ctx.fill();
     }
 
-    // Subtle crisp golden rim highlight while ball is supercharged from a PowerShot kick (zero shadowBlur)
-    if (nowMs < this.powerShotBallUntil) {
-      const rem = clamp((this.powerShotBallUntil - nowMs) / 750, 0, 1);
+    // Subtle warm golden rim highlight while ball is supercharged from a PowerShot rocket kick (zero shadowBlur)
+    if (nowMs < this.rocketFlameUntil) {
+      const rem = clamp((this.rocketFlameUntil - nowMs) / ROCKET_FLAME_DURATION_MS, 0, 1);
       ctx.save();
-      ctx.globalAlpha = 0.25 + rem * 0.58;
+      ctx.globalAlpha = 0.18 + rem * 0.62;
       ctx.strokeStyle = ARENA_PALETTE.powerShotBright;
       ctx.lineWidth = Math.max(1.5, 2.0 * m.scale);
       ctx.beginPath();
-      ctx.arc(sx, sy, r + 1.6 * m.scale, 0, Math.PI * 2);
+      ctx.arc(sx, sy, r + 1.5 * m.scale, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }

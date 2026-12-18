@@ -47,6 +47,7 @@ export interface MatchHudState {
   kickoffTeam: TeamId | null;
   kickoffLockSec: number;
   myPowerShotSec: number;
+  mySuperKeeperSec: number;
   scoreA: number;
   scoreB: number;
   lastGoal: GoalRecord | null;
@@ -110,15 +111,20 @@ function getBackendUrl(): string {
 
 function snapshotToHud(snapshot: MatchSnapshot, myPlayerId: string | null): MatchHudState {
   let myPowerShotSec = 0;
+  let myTeam: TeamId | null = null;
   if (myPlayerId && snapshot.players) {
     for (let i = 0; i < snapshot.players.length; i++) {
       const p = snapshot.players[i];
       if (p.id === myPlayerId) {
+        myTeam = p.team;
         myPowerShotSec = p.powerShotRemaining > 0 ? Math.ceil(p.powerShotRemaining) : 0;
         break;
       }
     }
   }
+  const superKeeperRem =
+    myTeam && snapshot.superKeeperRemaining ? (snapshot.superKeeperRemaining[myTeam] ?? 0) : 0;
+  const mySuperKeeperSec = superKeeperRem > 0 ? Math.ceil(superKeeperRem) : 0;
   const kickoffTeam = snapshot.kickoffTeam ?? null;
   const kickoffLockSec =
     kickoffTeam !== null && (snapshot.kickoffLockRemaining ?? 0) > 0
@@ -132,6 +138,7 @@ function snapshotToHud(snapshot: MatchSnapshot, myPlayerId: string | null): Matc
     kickoffTeam,
     kickoffLockSec,
     myPowerShotSec,
+    mySuperKeeperSec,
     scoreA: snapshot.score.A,
     scoreB: snapshot.score.B,
     lastGoal: snapshot.lastGoal,
@@ -149,6 +156,7 @@ function isSameHud(a: MatchHudState | null, b: MatchHudState): boolean {
     a.kickoffTeam === b.kickoffTeam &&
     a.kickoffLockSec === b.kickoffLockSec &&
     a.myPowerShotSec === b.myPowerShotSec &&
+    a.mySuperKeeperSec === b.mySuperKeeperSec &&
     a.scoreA === b.scoreA &&
     a.scoreB === b.scoreB &&
     a.winner === b.winner &&

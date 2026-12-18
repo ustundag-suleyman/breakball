@@ -62,7 +62,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.6');
+    expect(healthJson.version).toBe('v0.7');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -607,7 +607,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(spawnSnap).toBeDefined();
     expect(spawnSnap?.powerShotPickup?.radius).toBe(PHYSICS.powerShotRadius);
 
-    // Move host onto the spawned pickup and step 1 tick -> WebSocket receives powershot_pickup + powerShotRemaining === 15
+    // Move host onto the spawned pickup and step 1 tick -> WebSocket receives powershot_pickup + powerShotRemaining === 10
     const engine = server.roomManager.getRoomEngine(roomCode)!;
     const debug = engine.getDebugState();
     const pickup = debug.powerShotPickup!;
@@ -629,7 +629,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(pickupBroadcast?.powerShotPickup).toBeNull();
     expect(
       pickupBroadcast?.players.find((p) => p.id === hostClient.id)?.powerShotRemaining
-    ).toBe(15);
+    ).toBe(10);
 
     // Kick ball with active PowerShot -> WebSocket receives powershot_kick event
     hostPlayer.x = 300;
@@ -786,5 +786,109 @@ describe('Breakball Express + Socket.IO integration', () => {
     const unlockedSnap = snapshots[snapshots.length - 1];
     expect(unlockedSnap.kickoffTeam).toBeNull();
     expect(unlockedSnap.kickoffLockRemaining).toBe(0);
+  });
+
+  it('streams v0.7 SuperKeeper pickup, 5s shield state, shot block event, and expiry over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    clients.push(hostClient, guestClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'KaleciA', name: 'V7 Arena', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'ForvetB', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    const receivedSnapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (snap) => receivedSnapshots.push(snap));
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    // Advance past 3s countdown + up to 18.1s of open play so SuperKeeper is guaranteed to spawn
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    server.roomManager.stepRoomSimulation(roomCode, Math.ceil(18.1 * TICK_RATE), 20_000);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const spawnSnap = receivedSnapshots.find((s) => s.superKeeperPickup !== null);
+    expect(spawnSnap).toBeDefined();
+    expect(spawnSnap?.superKeeperPickup?.radius).toBe(PHYSICS.superKeeperRadius);
+
+    // Host (Team A) collects SuperKeeper -> receives superkeeper_pickup + superKeeperRemaining.A === 5
+    const engine = server.roomManager.getRoomEngine(roomCode)!;
+    const debug = engine.getDebugState();
+    const skPickup = debug.superKeeperPickup!;
+    expect(skPickup).not.toBeNull();
+    const hostPlayer = debug.players.get(hostClient.id!)!;
+    hostPlayer.x = skPickup.x;
+    hostPlayer.y = skPickup.y;
+    hostPlayer.vx = 0;
+    hostPlayer.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 1, 45_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const collectSnap = receivedSnapshots.find((s) =>
+      s.events.some((e) => e.type === 'superkeeper_pickup')
+    );
+    expect(collectSnap).toBeDefined();
+    expect(collectSnap?.superKeeperPickup).toBeNull();
+    expect(collectSnap?.superKeeperRemaining).toEqual({ A: 5, B: 0 });
+
+    // Fire fast ball into Team A goal -> blocked & superkeeper_block streamed over WebSocket
+    hostPlayer.x = 400;
+    hostPlayer.y = 100;
+    debug.ball.x = 8;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = -700;
+    debug.ball.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 1, 46_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const blockSnap = receivedSnapshots.find((s) =>
+      s.events.some((e) => e.type === 'superkeeper_block' && e.team === 'A')
+    );
+    expect(blockSnap).toBeDefined();
+    expect(blockSnap?.score).toEqual({ A: 0, B: 0 });
+    expect(blockSnap?.ball.vx).toBeGreaterThan(500);
+
+    // Advance 300 ticks (5s) -> shield expires cleanly over WebSocket
+    debug.ball.x = engine.field.width / 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 300, 50_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const finalSnap = receivedSnapshots[receivedSnapshots.length - 1];
+    expect(finalSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
   });
 });

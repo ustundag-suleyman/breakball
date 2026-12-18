@@ -54,6 +54,12 @@ export class SoundEngine {
       case 'powershot_pickup':
         this.playPowerShotPickup(ctx, now);
         break;
+      case 'superkeeper_pickup':
+        this.playSuperKeeperPickup(ctx, now);
+        break;
+      case 'superkeeper_block':
+        this.playSuperKeeperBlock(ctx, now, clampedIntensity);
+        break;
       case 'bounce_wall':
       case 'bounce_player':
         this.playBounce(ctx, now, clampedIntensity, type === 'bounce_player');
@@ -173,59 +179,207 @@ export class SoundEngine {
   }
 
   private playPowerShotKick(ctx: AudioContext, now: number): void {
-    // Deep punchy sub-bass boom (150Hz -> 36Hz) + mid-range power crack + crisp air punch
+    // Smooth rocket ignition & flame thrust whoosh (deep ignition thump + filtered jet flame sweep + warm harmonic tail)
+    // Master envelope keeps sum comfortably below clipping with zero harsh fizz.
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.84, now);
+    master.connect(ctx.destination);
+
+    // 1. Deep ignition sub-thump (155Hz -> 40Hz)
     const subOsc = ctx.createOscillator();
     const subGain = ctx.createGain();
     subOsc.type = 'sine';
-    subOsc.frequency.setValueAtTime(150, now);
-    subOsc.frequency.exponentialRampToValueAtTime(36, now + 0.15);
+    subOsc.frequency.setValueAtTime(155, now);
+    subOsc.frequency.exponentialRampToValueAtTime(40, now + 0.17);
 
-    subGain.gain.setValueAtTime(0.36, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
 
     subOsc.connect(subGain);
-    subGain.connect(ctx.destination);
+    subGain.connect(master);
     subOsc.start(now);
-    subOsc.stop(now + 0.175);
+    subOsc.stop(now + 0.2);
 
-    // Mid-range harmonic impact punch
-    const crackOsc = ctx.createOscillator();
-    const crackFilter = ctx.createBiquadFilter();
-    const crackGain = ctx.createGain();
-    crackOsc.type = 'sawtooth';
-    crackOsc.frequency.setValueAtTime(340, now);
-    crackOsc.frequency.exponentialRampToValueAtTime(78, now + 0.11);
+    // 2. Warm low-mid thrust rumble (filtered triangle 220Hz -> 64Hz)
+    const thrustOsc = ctx.createOscillator();
+    const thrustFilter = ctx.createBiquadFilter();
+    const thrustGain = ctx.createGain();
+    thrustOsc.type = 'triangle';
+    thrustOsc.frequency.setValueAtTime(220, now);
+    thrustOsc.frequency.exponentialRampToValueAtTime(64, now + 0.27);
 
-    crackFilter.type = 'lowpass';
-    crackFilter.frequency.setValueAtTime(1600, now);
-    crackFilter.frequency.exponentialRampToValueAtTime(360, now + 0.11);
+    thrustFilter.type = 'lowpass';
+    thrustFilter.frequency.setValueAtTime(920, now);
+    thrustFilter.frequency.exponentialRampToValueAtTime(240, now + 0.27);
 
-    crackGain.gain.setValueAtTime(0.18, now);
-    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    thrustGain.gain.setValueAtTime(0.001, now);
+    thrustGain.gain.linearRampToValueAtTime(0.15, now + 0.015);
+    thrustGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
 
-    crackOsc.connect(crackFilter);
-    crackFilter.connect(crackGain);
-    crackGain.connect(ctx.destination);
-    crackOsc.start(now);
-    crackOsc.stop(now + 0.13);
+    thrustOsc.connect(thrustFilter);
+    thrustFilter.connect(thrustGain);
+    thrustGain.connect(master);
+    thrustOsc.start(now);
+    thrustOsc.stop(now + 0.29);
 
-    // High-energy band-pass noise snap
+    // 3. Smooth rocket flame / jet whoosh sweep (~0.38s): bandpass + lowpass smoothing
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(420, now);
+    band.frequency.exponentialRampToValueAtTime(1550, now + 0.065);
+    band.frequency.exponentialRampToValueAtTime(480, now + 0.38);
+    band.Q.setValueAtTime(1.15, now);
+
+    const smoothLp = ctx.createBiquadFilter();
+    smoothLp.type = 'lowpass';
+    smoothLp.frequency.setValueAtTime(2300, now);
+    smoothLp.frequency.exponentialRampToValueAtTime(720, now + 0.38);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    nGain.gain.linearRampToValueAtTime(0.17, now + 0.14);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.39);
+
+    noise.connect(band);
+    band.connect(smoothLp);
+    smoothLp.connect(nGain);
+    nGain.connect(master);
+    noise.start(now);
+    noise.stop(now + 0.4);
+
+    // 4. Soft warm harmonic decay shimmer
+    const tailOsc = ctx.createOscillator();
+    const tailGain = ctx.createGain();
+    tailOsc.type = 'sine';
+    tailOsc.frequency.setValueAtTime(480, now + 0.01);
+    tailOsc.frequency.exponentialRampToValueAtTime(240, now + 0.34);
+
+    tailGain.gain.setValueAtTime(0.001, now + 0.01);
+    tailGain.gain.linearRampToValueAtTime(0.055, now + 0.04);
+    tailGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    tailOsc.connect(tailGain);
+    tailGain.connect(master);
+    tailOsc.start(now + 0.01);
+    tailOsc.stop(now + 0.36);
+  }
+
+  private playSuperKeeperPickup(ctx: AudioContext, now: number): void {
+    // Reassuring, bright crystalline shield activation (D5 -> F#5 -> A5 -> D6 + soft protective anchor & shimmer)
+    const anchor = ctx.createOscillator();
+    const anchorGain = ctx.createGain();
+    anchor.type = 'sine';
+    anchor.frequency.setValueAtTime(293.66, now); // D4
+    anchorGain.gain.setValueAtTime(0.001, now);
+    anchorGain.gain.linearRampToValueAtTime(0.09, now + 0.02);
+    anchorGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    anchor.connect(anchorGain);
+    anchorGain.connect(ctx.destination);
+    anchor.start(now);
+    anchor.stop(now + 0.31);
+
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.048;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const peak = idx === notes.length - 1 ? 0.14 : 0.11;
+      const dur = idx === notes.length - 1 ? 0.28 : 0.19;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.01);
+    });
+
+    // Subtle high energy shield shimmer
+    const shimmer = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(1760, now + 0.12);
+    shimmer.frequency.exponentialRampToValueAtTime(2349.32, now + 0.36);
+
+    sGain.gain.setValueAtTime(0.001, now + 0.12);
+    sGain.gain.linearRampToValueAtTime(0.042, now + 0.18);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.39);
+
+    shimmer.connect(sGain);
+    sGain.connect(ctx.destination);
+    shimmer.start(now + 0.12);
+    shimmer.stop(now + 0.4);
+  }
+
+  private playSuperKeeperBlock(ctx: AudioContext, now: number, intensity: number): void {
+    // Punchy energy-shield reflection thump + clean harmonic deflection resonance
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime(215, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(88, now + 0.11);
+
+    const bodyPeak = 0.17 + intensity * 0.08;
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.linearRampToValueAtTime(bodyPeak, now + 0.006);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.13);
+
+    // Harmonic forcefield deflection ping (upward sweep then settle)
+    const freqs: Array<[number, number, number, number]> = [
+      [520, 790, 650, 0.11],
+      [1040, 1460, 1240, 0.06],
+    ];
+    for (const [f0, f1, f2, peak] of freqs) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(f2, now + 0.19);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak * (0.75 + intensity * 0.25), now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.21);
+    }
+
+    // Brief crisp high-band energy sparkle
     const noise = ctx.createBufferSource();
     noise.buffer = this.getNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1350, now);
-    filter.Q.setValueAtTime(1.1, now);
+    filter.frequency.setValueAtTime(1900, now);
+    filter.frequency.exponentialRampToValueAtTime(1100, now + 0.09);
+    filter.Q.setValueAtTime(2.4, now);
 
     const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.18, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.048, now + 0.008);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
 
     noise.connect(filter);
     filter.connect(nGain);
     nGain.connect(ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.095);
+    noise.stop(now + 0.105);
   }
 
   private playBounce(

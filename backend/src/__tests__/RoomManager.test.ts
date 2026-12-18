@@ -352,6 +352,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       kickoffTeam: 'B',
       kickoffLockRemaining: 7.456,
       powerShotPickup: { id: 3, x: 512.46, y: 269.84, radius: 11.73 },
+      superKeeperPickup: { id: 2, x: 318.74, y: 190.26, radius: 11.73 },
+      superKeeperRemaining: { A: 4.986, B: 0.004 },
       score: { A: 1, B: 2 },
       lastGoal: null,
       winner: null,
@@ -397,6 +399,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.kickoffTeam).toBe('B');
     expect(compacted.kickoffLockRemaining).toBe(7.46);
     expect(compacted.powerShotPickup).toEqual({ id: 3, x: 512.5, y: 269.8, radius: 11.73 });
+    expect(compacted.superKeeperPickup).toEqual({ id: 2, x: 318.7, y: 190.3, radius: 11.73 });
+    expect(compacted.superKeeperRemaining).toEqual({ A: 4.99, B: 0 });
     expect(compacted.ball.x).toBe(480.5);
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
     expect(compacted.ball.vx).toBe(312.7);
@@ -961,5 +965,79 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     // Finish match -> further emotes rejected
     manager.getRoomEngine(code)!.forceFinish('A', 'host_ended');
     expect(manager.handleEmote('pB', 'surprised', 50_000)).toBe(false);
+  });
+
+  it('broadcasts SuperKeeper pickup spawn, collection, shot block, and shield expiry reliably (volatile: false)', () => {
+    const emitted: Array<{ snapshot: MatchSnapshot; options?: MatchSnapshotEmitOptions }> = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchSnapshot: (_code, snapshot, options) => {
+          emitted.push({ snapshot, options });
+        },
+      },
+    });
+
+    const created = manager.createRoom('pA', 'OyuncuA', { name: 'SuperKeeper Oda', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('pB', 'OyuncuB', { code });
+    expect(manager.startMatch('pA').ok).toBe(true);
+
+    // Advance past 3s countdown + up to 18.1s of open play so SuperKeeper spawns
+    manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, 10_000);
+    emitted.length = 0;
+    manager.stepRoomSimulation(code, Math.ceil(18.1 * TICK_RATE), 20_000);
+
+    const spawnBroadcast = emitted.find((e) => e.snapshot.superKeeperPickup !== null);
+    expect(spawnBroadcast).toBeDefined();
+    expect(spawnBroadcast?.options?.volatile).toBe(false);
+    expect(spawnBroadcast?.snapshot.superKeeperPickup?.radius).toBe(PHYSICS.superKeeperRadius);
+
+    // Align to a fresh broadcast boundary, then collect SuperKeeper on the very next odd tick
+    const engine = manager.getRoomEngine(code)!;
+    const debug = engine.getDebugState();
+    const sk = debug.superKeeperPickup!;
+    expect(sk).not.toBeNull();
+
+    const pA = debug.players.get('pA')!;
+    pA.x = sk.x;
+    pA.y = sk.y;
+    pA.vx = 0;
+    pA.vy = 0;
+
+    emitted.length = 0;
+    manager.stepRoomSimulation(code, 1, 45_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.superKeeperPickup).toBeNull();
+    expect(emitted[0].snapshot.superKeeperRemaining).toEqual({ A: 5, B: 0 });
+    expect(emitted[0].snapshot.events.some((ev) => ev.type === 'superkeeper_pickup')).toBe(true);
+
+    // Shoot ball into protected Team A goal on the very next odd tick -> reliable superkeeper_block broadcast
+    emitted.length = 0;
+    pA.x = 400;
+    pA.y = 100;
+    debug.ball.x = 6;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = -650;
+    debug.ball.vy = 0;
+    manager.stepRoomSimulation(code, 1, 46_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.events.some((ev) => ev.type === 'superkeeper_block' && ev.team === 'A')).toBe(
+      true
+    );
+
+    // Expire shield -> exact tick when superKeeperRemaining.A transitions >0 -> 0 flushes reliably
+    emitted.length = 0;
+    debug.ball.x = engine.field.width / 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+    manager.stepRoomSimulation(code, 300, 50_000);
+    const expiryBroadcast = emitted.find((e) => e.snapshot.superKeeperRemaining.A === 0);
+    expect(expiryBroadcast).toBeDefined();
+    expect(expiryBroadcast?.options?.volatile).toBe(false);
   });
 });

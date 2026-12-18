@@ -147,6 +147,13 @@ export interface PowerShotPickupState {
   radius: number;
 }
 
+export interface SuperKeeperPickupState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface BallState {
   x: number;
   y: number;
@@ -160,6 +167,8 @@ export type GameSoundEventType =
   | 'kick'
   | 'powershot_kick'
   | 'powershot_pickup'
+  | 'superkeeper_pickup'
+  | 'superkeeper_block'
   | 'dash'
   | 'bounce_wall'
   | 'bounce_post'
@@ -209,6 +218,13 @@ export interface MatchSnapshot {
   kickoffLockRemaining: number;
   /** Active PowerShot pickup on the pitch, or null when none is spawned */
   powerShotPickup: PowerShotPickupState | null;
+  /** Active SuperKeeper pickup on the pitch, or null when none is spawned */
+  superKeeperPickup: SuperKeeperPickupState | null;
+  /** Remaining SuperKeeper goal shield duration in seconds per team (0 when inactive) */
+  superKeeperRemaining: {
+    A: number;
+    B: number;
+  };
   score: {
     A: number;
     B: number;

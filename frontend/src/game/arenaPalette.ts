@@ -132,6 +132,18 @@ export const ARENA_PALETTE = {
   powerShotBoltFill: '#ffffff',
   powerShotBoltStroke: '#451a03',
 
+  // SuperKeeper (Süper Kaleci) Turkuaz-Zümrüt Kalkan Renkleri (shadowBlur YOK)
+  superKeeperPrimary: '#10b981',
+  superKeeperCyan: '#22d3ee',
+  superKeeperBright: '#6ee7b7',
+  superKeeperCore: '#ecfeff',
+  superKeeperDeep: '#047857',
+  superKeeperShieldFill: '#ffffff',
+  superKeeperShieldStroke: '#064e3b',
+  superKeeperBadgeBg: 'rgba(6, 26, 24, 0.88)',
+  superKeeperBadgeBorder: 'rgba(45, 212, 191, 0.78)',
+  superKeeperBadgeText: '#d1fae5',
+
   // Santra Bariyeri Renkleri (3 saha temasında yüksek kontrast, shadowBlur YOK)
   kickoffBarrierBacking: 'rgba(5, 10, 14, 0.44)',
   kickoffLockedFill: 'rgba(6, 12, 18, 0.28)',

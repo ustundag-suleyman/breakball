@@ -110,6 +110,18 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
           radius: round2(snapshot.powerShotPickup.radius),
         }
       : null,
+    superKeeperPickup: snapshot.superKeeperPickup
+      ? {
+          id: snapshot.superKeeperPickup.id,
+          x: round1(snapshot.superKeeperPickup.x),
+          y: round1(snapshot.superKeeperPickup.y),
+          radius: round2(snapshot.superKeeperPickup.radius),
+        }
+      : null,
+    superKeeperRemaining: {
+      A: round2(snapshot.superKeeperRemaining.A),
+      B: round2(snapshot.superKeeperRemaining.B),
+    },
     score: {
       A: snapshot.score.A,
       B: snapshot.score.B,
@@ -189,6 +201,8 @@ interface InternalRoom {
   lastBroadcastScore: { A: number; B: number } | null;
   lastBroadcastKickoffTeam: TeamId | null;
   lastBroadcastPowerShotPickupId: number | null;
+  lastBroadcastSuperKeeperPickupId: number | null;
+  lastBroadcastSuperKeeperActive: { A: boolean; B: boolean } | null;
   lastBroadcastEmotes: string | null;
   pendingEmoteBroadcast: boolean;
   pendingEvents: GameSoundEvent[];
@@ -318,6 +332,8 @@ export class RoomManager {
       lastBroadcastScore: null,
       lastBroadcastKickoffTeam: null,
       lastBroadcastPowerShotPickupId: null,
+      lastBroadcastSuperKeeperPickupId: null,
+      lastBroadcastSuperKeeperActive: null,
       lastBroadcastEmotes: null,
       pendingEmoteBroadcast: false,
       pendingEvents: [],
@@ -850,6 +866,8 @@ export class RoomManager {
     room.lastBroadcastScore = null;
     room.lastBroadcastKickoffTeam = null;
     room.lastBroadcastPowerShotPickupId = null;
+    room.lastBroadcastSuperKeeperPickupId = null;
+    room.lastBroadcastSuperKeeperActive = null;
     room.lastBroadcastEmotes = null;
     room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
@@ -1103,6 +1121,11 @@ export class RoomManager {
     room.lastBroadcastScore = { ...initialSnapshot.score };
     room.lastBroadcastKickoffTeam = initialSnapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = initialSnapshot.powerShotPickup?.id ?? null;
+    room.lastBroadcastSuperKeeperPickupId = initialSnapshot.superKeeperPickup?.id ?? null;
+    room.lastBroadcastSuperKeeperActive = {
+      A: initialSnapshot.superKeeperRemaining.A > 0,
+      B: initialSnapshot.superKeeperRemaining.B > 0,
+    };
     room.lastBroadcastEmotes = this.serializeEmotes(initialSnapshot);
     room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
@@ -1230,6 +1253,11 @@ export class RoomManager {
     room.lastBroadcastScore = { ...snapshot.score };
     room.lastBroadcastKickoffTeam = snapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = snapshot.powerShotPickup?.id ?? null;
+    room.lastBroadcastSuperKeeperPickupId = snapshot.superKeeperPickup?.id ?? null;
+    room.lastBroadcastSuperKeeperActive = {
+      A: snapshot.superKeeperRemaining.A > 0,
+      B: snapshot.superKeeperRemaining.B > 0,
+    };
     room.lastBroadcastEmotes = this.serializeEmotes(snapshot);
 
     return compactSnapshotForNetwork(merged);
@@ -1277,6 +1305,14 @@ export class RoomManager {
     const kickoffChanged = snapshot.kickoffTeam !== room.lastBroadcastKickoffTeam;
     const pickupChanged =
       (snapshot.powerShotPickup?.id ?? null) !== room.lastBroadcastPowerShotPickupId;
+    const superKeeperPickupChanged =
+      (snapshot.superKeeperPickup?.id ?? null) !== room.lastBroadcastSuperKeeperPickupId;
+    const superKeeperActiveA = snapshot.superKeeperRemaining.A > 0;
+    const superKeeperActiveB = snapshot.superKeeperRemaining.B > 0;
+    const superKeeperStateChanged =
+      room.lastBroadcastSuperKeeperActive !== null &&
+      (superKeeperActiveA !== room.lastBroadcastSuperKeeperActive.A ||
+        superKeeperActiveB !== room.lastBroadcastSuperKeeperActive.B);
     const emoteChanged =
       room.pendingEmoteBroadcast ||
       (room.lastBroadcastEmotes !== null &&
@@ -1292,6 +1328,8 @@ export class RoomManager {
       scoreChanged ||
       kickoffChanged ||
       pickupChanged ||
+      superKeeperPickupChanged ||
+      superKeeperStateChanged ||
       emoteChanged
     ) {
       const outbound = this.flushOutboundSnapshot(room, snapshot);

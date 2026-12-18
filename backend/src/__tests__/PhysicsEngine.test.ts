@@ -369,26 +369,33 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.6 tuned physics, kickoff timeout, emote, and PowerShot constants', () => {
+  it('uses exact v0.7 tuned physics, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
     expect(PHYSICS.playerRadius).toBe(19.95);
     expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
     expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(13.32, 5);
-    expect(PHYSICS.playerAcceleration).toBe(1470);
-    expect(PHYSICS.playerMaxSpeed).toBe(220.5);
-    expect(PHYSICS.dashImpulse).toBe(406);
-    expect(PHYSICS.dashMaxSpeed).toBe(476);
-    expect(PHYSICS.ballMaxSpeed).toBe(784);
-    expect(PHYSICS.kickImpulse).toBe(496);
+    expect(PHYSICS.playerAcceleration).toBe(1323);
+    expect(PHYSICS.playerMaxSpeed).toBe(198.45);
+    expect(PHYSICS.dashImpulse).toBe(365.4);
+    expect(PHYSICS.dashMaxSpeed).toBe(428.4);
+    expect(PHYSICS.ballMaxSpeed).toBe(744.8);
+    expect(PHYSICS.kickImpulse).toBe(471.2);
     expect(PHYSICS.playerDamping).toBe(0.9);
     expect(PHYSICS.ballDamping).toBe(0.986);
     expect(PHYSICS.powerShotRadius).toBe(11.73);
-    expect(PHYSICS.powerShotDurationMs).toBe(15_000);
-    expect(PHYSICS.powerShotKickMultiplier).toBe(1.3);
+    expect(PHYSICS.powerShotDurationMs).toBe(10_000);
+    expect(PHYSICS.powerShotKickMultiplier).toBe(1.25);
     expect(PHYSICS.powerShotFirstSpawnMinMs).toBe(8_000);
     expect(PHYSICS.powerShotFirstSpawnMaxMs).toBe(12_000);
     expect(PHYSICS.powerShotRespawnMinMs).toBe(18_000);
     expect(PHYSICS.powerShotRespawnMaxMs).toBe(24_000);
+    expect(PHYSICS.superKeeperRadius).toBe(11.73);
+    expect(PHYSICS.superKeeperDurationMs).toBe(5_000);
+    expect(PHYSICS.superKeeperRestitution).toBe(0.88);
+    expect(PHYSICS.superKeeperFirstSpawnMinMs).toBe(12_000);
+    expect(PHYSICS.superKeeperFirstSpawnMaxMs).toBe(18_000);
+    expect(PHYSICS.superKeeperRespawnMinMs).toBe(22_000);
+    expect(PHYSICS.superKeeperRespawnMaxMs).toBe(30_000);
     expect(KICKOFF_LOCK_TIMEOUT_SECONDS).toBe(10);
     expect(EMOTE_TYPES).toEqual(['laugh', 'angry', 'surprised']);
     expect(EMOTE_DURATION_MS).toBe(3_000);
@@ -1022,7 +1029,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(engine.triggerPlayerEmote('pA', 'laugh')).toBe(false);
   });
 
-  it('spawns PowerShot in safe bounds, grants 15s +30% kick buff, freezes timer across goal/countdown/kickoff, expires cleanly, and respawns', () => {
+  it('spawns PowerShot in safe bounds, grants 10s +25% kick buff, freezes timer across goal/countdown/kickoff, expires cleanly, and respawns', () => {
     // Deterministic rng returning 0 => first spawn = 8s (480 ticks), respawn = 18s (1080 ticks), safe coords at (minX, minY)
     let rngCalls = 0;
     const deterministicRng = () => {
@@ -1034,7 +1041,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       twoPlayers,
       deterministicRng
     );
-    expect(rngCalls).toBe(1);
+    expect(rngCalls).toBe(2);
 
     // 1. No pickup during countdown
     expect(engine.getSnapshot().powerShotPickup).toBeNull();
@@ -1112,7 +1119,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     }
     const pickupSnap = engine.step(FIXED_DT);
     expect(pickupSnap.powerShotPickup).toBeNull();
-    expect(pickupSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(15);
+    expect(pickupSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(10);
     expect(pickupSnap.players.find((p) => p.id === 'pB')!.powerShotRemaining).toBe(0);
     const pickupEvent = pickupSnap.events.find((e) => e.type === 'powershot_pickup');
     expect(pickupEvent).toMatchObject({
@@ -1122,13 +1129,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       team: 'A',
     });
 
-    // 5. PowerShot kick is exact +30% faster and emits powershot_kick (not kick)
+    // 5. PowerShot kick is exact +25% faster and emits powershot_kick (not kick)
     const powerKickSnap = measureStationaryKick('pA');
     expect(powerKickSnap.ball.vx).toBeCloseTo(
       PHYSICS.kickImpulse * PHYSICS.powerShotKickMultiplier,
       2
     );
-    expect(powerKickSnap.ball.vx / normalKickSnap.ball.vx).toBeCloseTo(1.3, 4);
+    expect(powerKickSnap.ball.vx / normalKickSnap.ball.vx).toBeCloseTo(1.25, 4);
     expect(powerKickSnap.events.some((e) => e.type === 'powershot_kick')).toBe(true);
     expect(powerKickSnap.events.some((e) => e.type === 'kick')).toBe(false);
 
@@ -1145,7 +1152,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const goalSnap = engine.step(FIXED_DT);
     expect(goalSnap.phase).toBe('goal_scored');
     const frozenRemaining = goalSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining;
-    expect(frozenRemaining).toBeGreaterThan(14);
+    expect(frozenRemaining).toBeGreaterThan(9);
 
     // Through goal celebration
     const afterCel = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
@@ -1178,8 +1185,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     engine.setPlayerInput('pB', createBaseInput({ kick: false }));
     expect(unlockSnap.kickoffTeam).toBeNull();
 
-    // 7. Advance remaining open play ticks past 15s total -> PowerShot expires and returns to normal kick
-    const afterExpire = advanceTicks(engine, 900);
+    // 7. Advance remaining open play ticks past 10s total -> PowerShot expires and returns to normal kick
+    const justBeforeExpire = advanceTicks(engine, 595);
+    expect(justBeforeExpire.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBeGreaterThan(0);
+
+    const afterExpire = advanceTicks(engine, 10);
     expect(afterExpire.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(0);
 
     const postExpireKick = measureStationaryKick('pA');
@@ -1188,7 +1198,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(postExpireKick.events.some((e) => e.type === 'powershot_kick')).toBe(false);
 
     // 8. Advance further open play so 18s respawn completes -> second pickup spawns with id=2
-    const respawnSnap = advanceTicks(engine, 240);
+    const respawnSnap = advanceTicks(engine, 500);
     expect(respawnSnap.powerShotPickup).not.toBeNull();
     expect(respawnSnap.powerShotPickup?.id).toBe(2);
 
@@ -1226,5 +1236,284 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const freshSpawn = advanceTicks(engine, 2);
     expect(freshSpawn.powerShotPickup).not.toBeNull();
     expect(freshSpawn.powerShotPickup?.id).toBe(3);
+  });
+
+  it('spawns SuperKeeper safely with mutual PowerShot clearance, shields goals against fast PowerShots & line crossing, pauses on goal/kickoff, and reopens goal after 5s', () => {
+    // Sequence RNG: first 2 calls (initial timers) = 0 -> PowerShot @ 8s, SuperKeeper @ 12s;
+    // then PowerShot spawn attempts return (0, 0) -> (minX, minY);
+    // SuperKeeper spawn attempts first try (0, 0) which collides with active PowerShot, then (1, 1) -> (maxX, maxY) which is clear!
+    const rngSequence = [
+      0, // PowerShot initial timer = 8s
+      0, // SuperKeeper initial timer = 12s
+      0, 0, // PowerShot spawn @ (minX, minY)
+      0, 0, // SuperKeeper attempt 0 @ (minX, minY) -> rejected because PowerShot is there!
+      1, 1, // SuperKeeper attempt 1 @ (maxX, maxY) -> accepted!
+    ];
+    let rngIdx = 0;
+    const seqRng = () => {
+      if (rngIdx < rngSequence.length) {
+        return rngSequence[rngIdx++];
+      }
+      return 0;
+    };
+
+    const engine = new PhysicsEngine(
+      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      twoPlayers,
+      seqRng
+    );
+
+    // 1. No SuperKeeper during countdown
+    expect(engine.getSnapshot().superKeeperPickup).toBeNull();
+    expect(engine.getSnapshot().superKeeperRemaining).toEqual({ A: 0, B: 0 });
+    advanceTicks(engine, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE));
+    expect(engine.getSnapshot().phase).toBe('playing');
+
+    // 2. PowerShot spawns at 8s (480 ticks); leave it uncollected to test mutual clearance when SuperKeeper spawns at 12s (720 ticks)
+    advanceTicks(engine, 480);
+    const psPickup = engine.getSnapshot().powerShotPickup;
+    expect(psPickup).not.toBeNull();
+    expect(engine.getSnapshot().superKeeperPickup).toBeNull();
+
+    // Advance 239 more ticks (11.983s total open play) -> still not spawned
+    advanceTicks(engine, 239);
+    expect(engine.getSnapshot().superKeeperPickup).toBeNull();
+
+    // Tick 720 (exact 12.0s) -> SuperKeeper spawns inside safe bounds & clears active PowerShot by >= r1 + r2 + 60
+    const skSpawnSnap = engine.step(FIXED_DT);
+    const skPickup = skSpawnSnap.superKeeperPickup;
+    expect(skPickup).not.toBeNull();
+    if (!skPickup || !psPickup) return;
+
+    const minX = engine.field.penaltyAreaWidth * 0.85;
+    const maxX = engine.field.width - minX;
+    expect(skPickup.id).toBe(1);
+    expect(skPickup.radius).toBe(PHYSICS.superKeeperRadius);
+    expect(skPickup.x).toBeGreaterThanOrEqual(minX);
+    expect(skPickup.x).toBeLessThanOrEqual(maxX);
+    expect(skPickup.y).toBeGreaterThanOrEqual(70);
+    expect(skPickup.y).toBeLessThanOrEqual(engine.field.height - 70);
+    expect(Math.hypot(skPickup.x - psPickup.x, skPickup.y - psPickup.y)).toBeGreaterThanOrEqual(
+      PHYSICS.powerShotRadius + PHYSICS.superKeeperRadius + 60 - 0.05
+    );
+
+    // 3. Team A player collects SuperKeeper -> grants 5s shield for Team A goal only + superkeeper_pickup event
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      const pB = debug.players.get('pB')!;
+      pA.x = skPickup.x + 2;
+      pA.y = skPickup.y;
+      pA.vx = 0;
+      pA.vy = 0;
+      pB.x = skPickup.x - 25;
+      pB.y = skPickup.y;
+      pB.vx = 0;
+      pB.vy = 0;
+    }
+    const collectSnap = engine.step(FIXED_DT);
+    expect(collectSnap.superKeeperPickup).toBeNull();
+    expect(collectSnap.superKeeperRemaining).toEqual({ A: 5, B: 0 });
+    expect(collectSnap.events.find((e) => e.type === 'superkeeper_pickup')).toMatchObject({
+      type: 'superkeeper_pickup',
+      x: skPickup.x,
+      y: skPickup.y,
+      team: 'A',
+    });
+
+    // 4. High-speed PowerShot into Team A goal (crossing past x=0 in one tick) is blocked & reflected without goal
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = 500;
+      pB.y = 100;
+      const pA = debug.players.get('pA')!;
+      pA.x = 500;
+      pA.y = 400;
+      debug.ball.x = 8; // at vx = -720, ball travels -12px to x = -4 (past goal line!) in a single tick
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = -720;
+      debug.ball.vy = 0;
+    }
+    const blockASnap = engine.step(FIXED_DT);
+    expect(blockASnap.phase).toBe('playing');
+    expect(blockASnap.score).toEqual({ A: 0, B: 0 });
+    expect(blockASnap.ball.x).toBeGreaterThanOrEqual(PHYSICS.ballRadius - 0.05);
+    expect(blockASnap.ball.vx).toBeGreaterThan(500);
+    const blockAEvent = blockASnap.events.find((e) => e.type === 'superkeeper_block');
+    expect(blockAEvent).toMatchObject({ type: 'superkeeper_block', x: 0, team: 'A' });
+    expect(blockAEvent?.intensity).toBeGreaterThan(0.9);
+
+    // 5. Even if ball is already past x=0 with slow velocity, shield ejects it back onto pitch at >= 180 px/s
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = -15;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = -20;
+      debug.ball.vy = 0;
+    }
+    const ejectASnap = engine.step(FIXED_DT);
+    expect(ejectASnap.score).toEqual({ A: 0, B: 0 });
+    expect(ejectASnap.ball.x).toBeGreaterThanOrEqual(PHYSICS.ballRadius - 0.05);
+    expect(ejectASnap.ball.vx).toBeGreaterThanOrEqual(180);
+    expect(ejectASnap.events.some((e) => e.type === 'superkeeper_block' && e.team === 'A')).toBe(true);
+
+    // 6. Players are NOT blocked by the SuperKeeper shield (only the ball is blocked)
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = 5;
+      pA.y = engine.field.height / 2;
+      pA.vx = -150;
+      pA.vy = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: -1 }));
+    const playerPassSnap = advanceTicks(engine, 10);
+    expect(playerPassSnap.players.find((p) => p.id === 'pA')!.x).toBeLessThan(0);
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 0 }));
+
+    // 7. Team A scores into Team B's unprotected goal -> Team A's remaining SuperKeeper timer freezes across celebration, countdown & kickoff lock
+    const remainingBeforeGoal = engine.getSnapshot().superKeeperRemaining.A;
+    expect(remainingBeforeGoal).toBeGreaterThan(4.5);
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pA';
+      debug.ball.lastTouchedTeam = 'A';
+    }
+    const goalSnap = engine.step(FIXED_DT);
+    expect(goalSnap.phase).toBe('goal_scored');
+    expect(goalSnap.score).toEqual({ A: 1, B: 0 });
+    const frozenSk = goalSnap.superKeeperRemaining.A;
+
+    const afterCel = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    expect(afterCel.phase).toBe('countdown');
+    expect(afterCel.superKeeperRemaining.A).toBe(frozenSk);
+
+    const afterCd = advancePastCountdown(engine);
+    expect(afterCd.phase).toBe('playing');
+    expect(afterCd.kickoffTeam).toBe('B');
+    expect(afterCd.superKeeperRemaining.A).toBe(frozenSk);
+
+    const duringLock = advanceTicks(engine, 120);
+    expect(duringLock.kickoffTeam).toBe('B');
+    expect(duringLock.superKeeperRemaining.A).toBe(frozenSk);
+
+    // Unlock kickoff by having Team B kick
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = engine.field.width / 2 + PHYSICS.kickRange - 6;
+      pB.y = engine.field.height / 2;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pB', createBaseInput({ kick: true }));
+    engine.step(FIXED_DT);
+    engine.setPlayerInput('pB', createBaseInput({ kick: false }));
+
+    // 8. Advance past remaining 5s duration -> Team A shield expires and Team B can now score in Team A's goal
+    const afterExpire = advanceTicks(engine, 300);
+    expect(afterExpire.superKeeperRemaining.A).toBe(0);
+
+    // Verify respawn occurs after 22s (1320 ticks) and re-collecting refreshes active shield to 5s, while goal clears uncollected pickup
+    {
+      const debug = engine.getDebugState();
+      // Park players away from spawn corner so pickup stays uncollected
+      debug.players.get('pA')!.x = engine.field.width / 2 - 120;
+      debug.players.get('pA')!.y = engine.field.height / 2;
+      debug.players.get('pB')!.x = engine.field.width / 2 + 120;
+      debug.players.get('pB')!.y = engine.field.height / 2;
+    }
+    const respawnedSnap = advanceTicks(engine, 1100);
+    expect(respawnedSnap.superKeeperPickup).not.toBeNull();
+    expect(respawnedSnap.superKeeperPickup?.id).toBe(2);
+
+    // Give Team A an active partial shield (2s) then collect respawned pickup -> refreshes to full 5s
+    {
+      const debug = engine.getDebugState();
+      debug.superKeeperRemainingMs.A = 2_000;
+      const pA = debug.players.get('pA')!;
+      pA.x = respawnedSnap.superKeeperPickup!.x;
+      pA.y = respawnedSnap.superKeeperPickup!.y;
+      pA.vx = 0;
+      pA.vy = 0;
+    }
+    const refreshSnap = engine.step(FIXED_DT);
+    expect(refreshSnap.superKeeperPickup).toBeNull();
+    expect(refreshSnap.superKeeperRemaining.A).toBe(5);
+
+    // Expire refreshed 5s shield so Team B can score into Team A's goal
+    const afterRefreshExpire = advanceTicks(engine, 300);
+    expect(afterRefreshExpire.superKeeperRemaining.A).toBe(0);
+
+    // Wait for pickup id=3 (22s respawn -> 1020 more ticks after 300), then score to verify goal clears uncollected pickup
+    {
+      const debug = engine.getDebugState();
+      debug.players.get('pA')!.x = engine.field.width / 2 - 120;
+      debug.players.get('pA')!.y = engine.field.height / 2;
+      debug.players.get('pB')!.x = engine.field.width / 2 + 120;
+      debug.players.get('pB')!.y = engine.field.height / 2;
+    }
+    const thirdSpawn = advanceTicks(engine, 1025);
+    expect(thirdSpawn.superKeeperPickup).not.toBeNull();
+    expect(thirdSpawn.superKeeperPickup?.id).toBe(3);
+
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = -PHYSICS.ballRadius - 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = -150;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pB';
+      debug.ball.lastTouchedTeam = 'B';
+    }
+    const goalAfterExpire = engine.step(FIXED_DT);
+    expect(goalAfterExpire.phase).toBe('goal_scored');
+    expect(goalAfterExpire.score).toEqual({ A: 1, B: 1 });
+    expect(goalAfterExpire.superKeeperPickup).toBeNull();
+
+    // Resume play and test symmetric Team B SuperKeeper shield blocking high-speed shot into right goal
+    advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    advancePastCountdown(engine);
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = engine.field.width / 2 - PHYSICS.kickRange + 6;
+      pA.y = engine.field.height / 2;
+      pA.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ kick: true }));
+    engine.step(FIXED_DT);
+    engine.setPlayerInput('pA', createBaseInput({ kick: false }));
+
+    {
+      const debug = engine.getDebugState();
+      debug.superKeeperRemainingMs.B = PHYSICS.superKeeperDurationMs;
+      debug.ball.x = engine.field.width - 8;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 720;
+      debug.ball.vy = 0;
+    }
+    const blockBSnap = engine.step(FIXED_DT);
+    expect(blockBSnap.phase).toBe('playing');
+    expect(blockBSnap.score).toEqual({ A: 1, B: 1 });
+    expect(blockBSnap.ball.x).toBeLessThanOrEqual(engine.field.width - PHYSICS.ballRadius + 0.05);
+    expect(blockBSnap.ball.vx).toBeLessThan(-500);
+    expect(blockBSnap.events.find((e) => e.type === 'superkeeper_block')).toMatchObject({
+      type: 'superkeeper_block',
+      x: engine.field.width,
+      team: 'B',
+    });
+
+    // 9. forceFinish resets SuperKeeper pickup & remaining shield timers
+    engine.forceFinish('A', 'host_ended');
+    const finishedSnap = engine.getSnapshot();
+    expect(finishedSnap.superKeeperPickup).toBeNull();
+    expect(finishedSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
   });
 });
