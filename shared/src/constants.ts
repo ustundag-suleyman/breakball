@@ -1,4 +1,5 @@
 import type {
+  EmoteType,
   FieldConfig,
   FieldType,
   MatchDurationOption,
@@ -10,7 +11,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.5';
+export const APP_VERSION = 'v0.6';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -59,6 +60,15 @@ export const GOAL_CELEBRATION_SECONDS = 1.5;
 /** Kickoff countdown before play starts or resumes after a goal (seconds) */
 export const KICKOFF_COUNTDOWN_SECONDS = 3;
 
+/** Maximum seconds post-goal kickoff lock lasts before auto-unlocking */
+export const KICKOFF_LOCK_TIMEOUT_SECONDS = 10;
+
+/** Allowed in-match character emote types */
+export const EMOTE_TYPES: readonly EmoteType[] = ['laugh', 'angry', 'surprised'] as const;
+
+/** Duration an in-match character emote remains visible (ms) */
+export const EMOTE_DURATION_MS = 3_000;
+
 export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
   '1v1': {
     format: '1v1',
@@ -99,7 +109,7 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
 };
 
 export const PHYSICS = {
-  playerRadius: 21,
+  playerRadius: 19.95,
   ballRadius: 11.73,
   playerMass: 2.2,
   ballMass: 1.0,
@@ -187,6 +197,10 @@ export const RATE_LIMITS = {
   actionWindowMs: 10_000,
   /** Minimum interval between accepted ping:report updates per client (ms) */
   pingReportMinIntervalMs: 1_000,
+  /** In-match emote anti-spam limits */
+  emoteMinIntervalMs: 500,
+  emoteMaxPerWindow: 8,
+  emoteWindowMs: 10_000,
 } as const;
 
 export const DEFAULT_TEAM_COLOR_IDS: Record<TeamId, TeamColorId> = {

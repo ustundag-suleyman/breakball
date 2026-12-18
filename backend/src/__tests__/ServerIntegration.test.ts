@@ -4,11 +4,13 @@ import {
   APP_VERSION,
   GOAL_CELEBRATION_SECONDS,
   KICKOFF_COUNTDOWN_SECONDS,
+  KICKOFF_LOCK_TIMEOUT_SECONDS,
   PHYSICS,
   RATE_LIMITS,
   TICK_RATE,
   type AckResponse,
   type ClientToServerEvents,
+  type EmoteType,
   type MatchEndSummary,
   type MatchSnapshot,
   type RematchVoteState,
@@ -60,7 +62,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.5');
+    expect(healthJson.version).toBe('v0.6');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -659,5 +661,130 @@ describe('Breakball Express + Socket.IO integration', () => {
       PHYSICS.kickImpulse * PHYSICS.powerShotKickMultiplier,
       1
     );
+  });
+
+  it('streams v0.6 match:emote updates (with spectator/spam protection) and 10s kickoff timeout over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    const specClient = await connectClient(port);
+    clients.push(hostClient, guestClient, specClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'HostEmote', name: 'V6 Arena', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinGuest = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'GuestEmote', code: roomCode }, resolve);
+      }
+    );
+    expect(joinGuest.ok).toBe(true);
+
+    const joinSpec = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        specClient.emit('room:join', { nickname: 'Izleyici', code: roomCode }, resolve);
+      }
+    );
+    expect(joinSpec.ok).toBe(true);
+
+    const snapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (snap) => snapshots.push(snap));
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    // Advance past kickoff countdown into playing
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    snapshots.length = 0;
+
+    // 1. Spectator & invalid payloads are ignored safely
+    specClient.emit('match:emote', { emote: 'laugh' });
+    hostClient.emit('match:emote', { emote: 'not_valid' as EmoteType });
+    hostClient.emit('match:emote', null as unknown as { emote: EmoteType });
+    await new Promise((r) => setTimeout(r, 40));
+    server.roomManager.stepRoomSimulation(roomCode, 2, 12_000);
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(snapshots.every((s) => s.players.every((p) => p.activeEmote === null))).toBe(true);
+
+    // 2. Host sends valid 'laugh', then spams 'angry' immediately (blocked by rate limit)
+    snapshots.length = 0;
+    hostClient.emit('match:emote', { emote: 'laugh' });
+    hostClient.emit('match:emote', { emote: 'angry' });
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Step single tick -> immediately broadcast reliably
+    server.roomManager.stepRoomSimulation(roomCode, 1, 13_000);
+    await new Promise((r) => setTimeout(r, 40));
+
+    const emoteSnap = snapshots.find(
+      (s) => s.players.find((p) => p.id === hostClient.id)?.activeEmote === 'laugh'
+    );
+    expect(emoteSnap).toBeDefined();
+    expect(emoteSnap?.players.find((p) => p.id === hostClient.id)?.emoteRemaining).toBeGreaterThan(2.9);
+
+    // 3. After 179 more ticks (3.0s total), emote clears to null over WebSocket
+    snapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 179, 14_000);
+    await new Promise((r) => setTimeout(r, 40));
+    const clearedSnap = snapshots[snapshots.length - 1];
+    expect(clearedSnap.players.find((p) => p.id === hostClient.id)?.activeEmote).toBeNull();
+    expect(clearedSnap.players.find((p) => p.id === hostClient.id)?.emoteRemaining).toBe(0);
+
+    // 4. Score a goal -> kickoff lock starts at 10s, stays 10s in countdown, auto-unlocks at 10s in playing
+    const engine = server.roomManager.getRoomEngine(roomCode)!;
+    const debug = engine.getDebugState();
+    debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 100;
+    debug.ball.vy = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 1, 20_000);
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1,
+      21_000
+    );
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE),
+      23_000
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const startLockSnap = snapshots[snapshots.length - 1];
+    expect(startLockSnap.phase).toBe('playing');
+    expect(startLockSnap.kickoffTeam).toBe('B');
+    expect(startLockSnap.kickoffLockRemaining).toBe(KICKOFF_LOCK_TIMEOUT_SECONDS);
+
+    snapshots.length = 0;
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      KICKOFF_LOCK_TIMEOUT_SECONDS * TICK_RATE,
+      30_000
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const unlockedSnap = snapshots[snapshots.length - 1];
+    expect(unlockedSnap.kickoffTeam).toBeNull();
+    expect(unlockedSnap.kickoffLockRemaining).toBe(0);
   });
 });

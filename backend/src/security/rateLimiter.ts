@@ -17,6 +17,7 @@ export class ClientRateLimiter {
   private readonly inputBuckets = new Map<string, TokenBucketState>();
   private readonly chatWindows = new Map<string, SlidingWindowState>();
   private readonly actionWindows = new Map<string, SlidingWindowState>();
+  private readonly emoteWindows = new Map<string, SlidingWindowState>();
   private readonly pingReportLastMs = new Map<string, number>();
 
   allowInput(clientId: string, nowMs = Date.now()): boolean {
@@ -83,6 +84,33 @@ export class ClientRateLimiter {
     return true;
   }
 
+  allowEmote(clientId: string, nowMs = Date.now()): boolean {
+    let state = this.emoteWindows.get(clientId);
+    if (!state) {
+      state = { timestamps: [], lastEventMs: 0 };
+      this.emoteWindows.set(clientId, state);
+    }
+
+    if (
+      state.lastEventMs > 0 &&
+      nowMs >= state.lastEventMs &&
+      nowMs - state.lastEventMs < RATE_LIMITS.emoteMinIntervalMs
+    ) {
+      return false;
+    }
+
+    const cutoff = nowMs - RATE_LIMITS.emoteWindowMs;
+    state.timestamps = state.timestamps.filter((ts) => ts > cutoff);
+
+    if (state.timestamps.length >= RATE_LIMITS.emoteMaxPerWindow) {
+      return false;
+    }
+
+    state.timestamps.push(nowMs);
+    state.lastEventMs = nowMs;
+    return true;
+  }
+
   allowPingReport(clientId: string, nowMs = Date.now()): boolean {
     const lastMs = this.pingReportLastMs.get(clientId);
     if (
@@ -101,6 +129,7 @@ export class ClientRateLimiter {
     this.inputBuckets.delete(clientId);
     this.chatWindows.delete(clientId);
     this.actionWindows.delete(clientId);
+    this.emoteWindows.delete(clientId);
     this.pingReportLastMs.delete(clientId);
   }
 }

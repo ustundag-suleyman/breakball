@@ -20,10 +20,9 @@ export interface FieldTheme {
   post: string;
   postStroke: string;
   ballStroke: string;
-  /** Kale arkası stadyum reklam panosu yüzeyi ve çerçevesi */
+  /** Kale arkası stadyum LED reklam panosu çerçevesi */
   adBoardBg: string;
   adBoardBorder: string;
-  adBoardText: string;
   /** Yalnızca 'futsal': parke tahta derz çizgisi */
   plankSeam?: string;
   /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
@@ -52,9 +51,8 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#e6f2ea',
     postStroke: '#09120d',
     ballStroke: '#102016',
-    adBoardBg: 'rgba(6, 15, 10, 0.80)',
-    adBoardBorder: 'rgba(230, 248, 237, 0.16)',
-    adBoardText: 'rgba(238, 247, 241, 0.86)',
+    adBoardBg: 'rgba(246, 248, 252, 0.95)',
+    adBoardBorder: 'rgba(12, 26, 18, 0.72)',
   },
   futsal: {
     id: 'futsal',
@@ -76,9 +74,8 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#f5ede0',
     postStroke: '#1a120c',
     ballStroke: '#1a120c',
-    adBoardBg: 'rgba(20, 13, 9, 0.82)',
-    adBoardBorder: 'rgba(255, 243, 224, 0.16)',
-    adBoardText: 'rgba(255, 246, 232, 0.86)',
+    adBoardBg: 'rgba(247, 246, 244, 0.95)',
+    adBoardBorder: 'rgba(26, 18, 12, 0.74)',
     plankSeam: 'rgba(15, 9, 5, 0.22)',
   },
   ice: {
@@ -101,9 +98,8 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#e6f2fa',
     postStroke: '#08111c',
     ballStroke: '#0b1624',
-    adBoardBg: 'rgba(7, 16, 28, 0.82)',
-    adBoardBorder: 'rgba(219, 242, 255, 0.18)',
-    adBoardText: 'rgba(232, 246, 255, 0.88)',
+    adBoardBg: 'rgba(244, 248, 253, 0.95)',
+    adBoardBorder: 'rgba(11, 22, 36, 0.74)',
     iceSheen: 'rgba(186, 230, 253, 0.05)',
     iceCreaseTint: 'rgba(56, 189, 248, 0.09)',
   },

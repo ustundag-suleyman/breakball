@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EMOTE_DURATION_MS,
+  EMOTE_TYPES,
   FIELD_PRESETS,
   FIXED_DT,
   GOAL_CELEBRATION_SECONDS,
   KICKOFF_COUNTDOWN_SECONDS,
+  KICKOFF_LOCK_TIMEOUT_SECONDS,
   PHYSICS,
   TICK_RATE,
   type MatchSettings,
@@ -366,11 +369,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.5 tuned physics and PowerShot constants', () => {
-    expect(PHYSICS.playerRadius).toBe(21);
+  it('uses exact v0.6 tuned physics, kickoff timeout, emote, and PowerShot constants', () => {
+    expect(PHYSICS.playerRadius).toBe(19.95);
     expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
-    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(12.27, 5);
+    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(13.32, 5);
     expect(PHYSICS.playerAcceleration).toBe(1470);
     expect(PHYSICS.playerMaxSpeed).toBe(220.5);
     expect(PHYSICS.dashImpulse).toBe(406);
@@ -386,6 +389,9 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(PHYSICS.powerShotFirstSpawnMaxMs).toBe(12_000);
     expect(PHYSICS.powerShotRespawnMinMs).toBe(18_000);
     expect(PHYSICS.powerShotRespawnMaxMs).toBe(24_000);
+    expect(KICKOFF_LOCK_TIMEOUT_SECONDS).toBe(10);
+    expect(EMOTE_TYPES).toEqual(['laugh', 'angry', 'surprised']);
+    expect(EMOTE_DURATION_MS).toBe(3_000);
   });
 
   it('emits bounce_net events with team ownership on back and side goal net impacts (including celebration)', () => {
@@ -822,8 +828,198 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
     advancePastCountdown(engine);
     expect(engine.getSnapshot().kickoffTeam).toBe('B');
+    expect(engine.getSnapshot().kickoffLockRemaining).toBeGreaterThan(0);
     engine.removePlayer('pB');
     expect(engine.getSnapshot().kickoffTeam).toBeNull();
+    expect(engine.getSnapshot().kickoffLockRemaining).toBe(0);
+  });
+
+  it('auto-unlocks post-goal kickoff after 10s timeout (frozen during countdown, resumes clock & PowerShot, clears on early touch)', () => {
+    const engine = new PhysicsEngine(
+      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      twoPlayers,
+      () => 0
+    );
+    const midX = engine.field.width / 2;
+    const midY = engine.field.height / 2;
+
+    // Initial 0-0 kickoff has no lock
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
+    expect(engine.getSnapshot().kickoffLockRemaining).toBe(0);
+
+    advanceTicks(engine, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE));
+    expect(engine.getSnapshot().phase).toBe('playing');
+
+    // Give pA an active PowerShot so we can verify it stays frozen during 10s lock and resumes on timeout
+    engine.getDebugState().players.get('pA')!.powerShotRemainingMs = 10_000;
+
+    // Team A scores -> celebration -> post-goal countdown with Team B kickoff lock = 10s
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = midY;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pA';
+      debug.ball.lastTouchedTeam = 'A';
+      engine.step(FIXED_DT);
+    }
+
+    const enterCountdown = advanceTicks(
+      engine,
+      Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE)
+    );
+    expect(enterCountdown.phase).toBe('countdown');
+    expect(enterCountdown.kickoffTeam).toBe('B');
+    expect(enterCountdown.kickoffLockRemaining).toBe(KICKOFF_LOCK_TIMEOUT_SECONDS);
+
+    // Must NOT decrement during the entire 3s countdown
+    const midCountdown = advanceTicks(engine, 90);
+    expect(midCountdown.phase).toBe('countdown');
+    expect(midCountdown.kickoffLockRemaining).toBe(KICKOFF_LOCK_TIMEOUT_SECONDS);
+
+    const startPlay = advanceTicks(engine, 90);
+    expect(startPlay.phase).toBe('playing');
+    expect(startPlay.kickoffTeam).toBe('B');
+    expect(startPlay.kickoffLockRemaining).toBe(KICKOFF_LOCK_TIMEOUT_SECONDS);
+
+    const pausedTime = startPlay.timeRemaining;
+    const pausedPowerShot = startPlay.players.find((p) => p.id === 'pA')!.powerShotRemaining;
+    expect(pausedPowerShot).toBeGreaterThan(9.9);
+    expect(enterCountdown.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(
+      pausedPowerShot
+    );
+
+    // Push Team A continuously against the center circle for 9.983s (599 ticks) -> still locked
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, kick: true }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: 0, kick: false }));
+    const justBeforeTimeout = advanceTicks(engine, KICKOFF_LOCK_TIMEOUT_SECONDS * TICK_RATE - 1);
+    const pABefore = justBeforeTimeout.players.find((p) => p.id === 'pA')!;
+    expect(justBeforeTimeout.kickoffTeam).toBe('B');
+    expect(justBeforeTimeout.kickoffLockRemaining).toBeGreaterThan(0);
+    expect(justBeforeTimeout.kickoffLockRemaining).toBeLessThanOrEqual(0.05);
+    expect(justBeforeTimeout.timeRemaining).toBe(pausedTime);
+    expect(pABefore.powerShotRemaining).toBe(pausedPowerShot);
+    expect(Math.hypot(pABefore.x - midX, pABefore.y - midY)).toBeGreaterThanOrEqual(
+      engine.field.centerCircleRadius + PHYSICS.playerRadius - 0.1
+    );
+    expect(justBeforeTimeout.ball.vx).toBe(0);
+
+    // Tick 600 (exact 10.0s) -> lock auto-expires; clock & PowerShot resume and A can enter circle & kick ball
+    const onTimeout = engine.step(FIXED_DT);
+    expect(onTimeout.kickoffTeam).toBeNull();
+    expect(onTimeout.kickoffLockRemaining).toBe(0);
+    expect(onTimeout.timeRemaining).toBeLessThan(pausedTime);
+    expect(onTimeout.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBeLessThan(
+      pausedPowerShot
+    );
+
+    // Scoring team A can now cross midline, enter center circle, and kick the center ball
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = midX - PHYSICS.kickRange + 6;
+      pA.y = midY;
+      pA.vx = 0;
+      pA.vy = 0;
+      pA.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, kick: true }));
+    const aKickAfterTimeout = engine.step(FIXED_DT);
+    expect(aKickAfterTimeout.ball.vx).toBeGreaterThan(400);
+    expect(aKickAfterTimeout.ball.lastTouchedBy).toBe('pA');
+
+    // Early touch/kick before 10s immediately zeroes kickoffLockRemaining
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = midY;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      engine.step(FIXED_DT);
+    }
+    advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    advanceTicks(engine, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE));
+    const after2s = advanceTicks(engine, 120);
+    expect(after2s.kickoffTeam).toBe('B');
+    expect(after2s.kickoffLockRemaining).toBeCloseTo(8, 1);
+
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = midX + PHYSICS.kickRange - 6;
+      pB.y = midY;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 0, kick: false }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: -1, kick: true }));
+    const earlyUnlock = engine.step(FIXED_DT);
+    expect(earlyUnlock.kickoffTeam).toBeNull();
+    expect(earlyUnlock.kickoffLockRemaining).toBe(0);
+  });
+
+  it('manages in-match player emotes across phases (3s lifetime, re-trigger refresh, auto-clear, rejects invalid/finished)', () => {
+    const engine = new PhysicsEngine(defaultSettings, twoPlayers);
+
+    // Default state: no active emote
+    expect(engine.getSnapshot().players.every((p) => p.activeEmote === null && p.emoteRemaining === 0)).toBe(true);
+
+    // Unknown player rejected
+    expect(engine.triggerPlayerEmote('ghost', 'laugh')).toBe(false);
+
+    // Trigger during countdown -> lasts exact 3.0s (180 ticks) across countdown -> playing
+    expect(engine.triggerPlayerEmote('pA', 'laugh')).toBe(true);
+    let snap = engine.getSnapshot();
+    expect(snap.players.find((p) => p.id === 'pA')).toMatchObject({
+      activeEmote: 'laugh',
+      emoteRemaining: 3,
+    });
+
+    // At 179 ticks (2.983s), still active
+    snap = advanceTicks(engine, 179);
+    expect(snap.players.find((p) => p.id === 'pA')!.activeEmote).toBe('laugh');
+    expect(snap.players.find((p) => p.id === 'pA')!.emoteRemaining).toBeGreaterThan(0);
+
+    // At tick 180 (3.000s), cleared cleanly
+    snap = engine.step(FIXED_DT);
+    expect(snap.phase).toBe('playing');
+    expect(snap.players.find((p) => p.id === 'pA')).toMatchObject({
+      activeEmote: null,
+      emoteRemaining: 0,
+    });
+
+    // Re-trigger mid-duration switches emote and resets timer to full 3s
+    expect(engine.triggerPlayerEmote('pB', 'angry')).toBe(true);
+    snap = advanceTicks(engine, 90); // 1.5s elapsed
+    expect(snap.players.find((p) => p.id === 'pB')!.activeEmote).toBe('angry');
+    expect(snap.players.find((p) => p.id === 'pB')!.emoteRemaining).toBeCloseTo(1.5, 1);
+
+    expect(engine.triggerPlayerEmote('pB', 'surprised')).toBe(true);
+    snap = engine.getSnapshot();
+    expect(snap.players.find((p) => p.id === 'pB')).toMatchObject({
+      activeEmote: 'surprised',
+      emoteRemaining: 3,
+    });
+
+    // Continues counting down during goal_scored celebration
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+    }
+    snap = engine.step(FIXED_DT);
+    expect(snap.phase).toBe('goal_scored');
+    expect(snap.players.find((p) => p.id === 'pB')!.activeEmote).toBe('surprised');
+    const afterCel = advanceTicks(engine, 60); // 1s into celebration
+    expect(afterCel.players.find((p) => p.id === 'pB')!.emoteRemaining).toBeLessThan(2.05);
+
+    // Triggering after match finishes is rejected
+    engine.forceFinish('A', 'host_ended');
+    expect(engine.triggerPlayerEmote('pA', 'laugh')).toBe(false);
   });
 
   it('spawns PowerShot in safe bounds, grants 15s +30% kick buff, freezes timer across goal/countdown/kickoff, expires cleanly, and respawns', () => {

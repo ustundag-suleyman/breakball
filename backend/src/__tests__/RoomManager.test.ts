@@ -6,6 +6,7 @@ import {
   GOAL_CELEBRATION_SECONDS,
   KICKOFF_COUNTDOWN_SECONDS,
   PHYSICS,
+  RATE_LIMITS,
   SNAPSHOT_INTERVAL_TICKS,
   SNAPSHOT_RATE,
   TEAM_COLOR_PRESETS,
@@ -349,6 +350,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       overtimeElapsed: 12.346,
       countdownRemaining: 2.984,
       kickoffTeam: 'B',
+      kickoffLockRemaining: 7.456,
       powerShotPickup: { id: 3, x: 512.46, y: 269.84, radius: 11.73 },
       score: { A: 1, B: 2 },
       lastGoal: null,
@@ -379,6 +381,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
           isDashing: false,
           dashTriggered: false,
           powerShotRemaining: 14.346,
+          activeEmote: 'laugh',
+          emoteRemaining: 2.456,
         },
       ],
       events: [{ type: 'kick', x: 480.46, y: 270.14, intensity: 0.8765, team: 'A' }],
@@ -391,6 +395,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.overtimeElapsed).toBe(12.35);
     expect(compacted.countdownRemaining).toBe(2.98);
     expect(compacted.kickoffTeam).toBe('B');
+    expect(compacted.kickoffLockRemaining).toBe(7.46);
     expect(compacted.powerShotPickup).toEqual({ id: 3, x: 512.5, y: 269.8, radius: 11.73 });
     expect(compacted.ball.x).toBe(480.5);
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
@@ -404,6 +409,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.players[0].facingY).toBe(-0.71);
     expect(compacted.players[0].dashRechargeProgress).toBe(0.67);
     expect(compacted.players[0].powerShotRemaining).toBe(14.35);
+    expect(compacted.players[0].activeEmote).toBe('laugh');
+    expect(compacted.players[0].emoteRemaining).toBe(2.46);
     expect(compacted.events[0]).toEqual({
       type: 'kick',
       x: 480.5,
@@ -886,5 +893,73 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!match3.ok) return;
     expect(match3.data.matchedExisting).toBe(true);
     expect(match3.data.room.code).toBe(newerFullest.data.room.code);
+  });
+
+  it('handles in-match emotes with role/payload guards, rate limiting, and immediate reliable broadcasts', () => {
+    const emitted: Array<{ snapshot: MatchSnapshot; options?: MatchSnapshotEmitOptions }> = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchSnapshot: (_code, snapshot, options) => {
+          emitted.push({ snapshot, options });
+        },
+      },
+    });
+
+    const created = manager.createRoom('pA', 'OyuncuA', { name: 'Emoji Test', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('pB', 'OyuncuB', { code });
+    manager.joinRoom('spec', 'Izleyici', { code });
+
+    // Waiting lobby -> rejected
+    expect(manager.handleEmote('pA', 'laugh', 1_000)).toBe(false);
+
+    expect(manager.startMatch('pA').ok).toBe(true);
+
+    // Spectator, unknown player, and invalid payload -> rejected
+    expect(manager.handleEmote('spec', 'laugh', 1_000)).toBe(false);
+    expect(manager.handleEmote('unknown', 'laugh', 1_000)).toBe(false);
+    expect(manager.handleEmote('pA', 'invalid-emote', 1_000)).toBe(false);
+    expect(manager.handleEmote('pA', null, 1_000)).toBe(false);
+
+    // Align to a fresh broadcast boundary so the very next tick would normally be skipped by 30Hz cadence
+    manager.stepRoomSimulation(code, 2, 10_000);
+    emitted.length = 0;
+
+    // Active player triggers 'laugh' -> flushes reliably on the very next odd tick
+    expect(manager.handleEmote('pA', 'laugh', 20_000)).toBe(true);
+    manager.stepRoomSimulation(code, 1, 20_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.players.find((p) => p.id === 'pA')?.activeEmote).toBe('laugh');
+    expect(emitted[0].snapshot.players.find((p) => p.id === 'pA')?.emoteRemaining).toBeGreaterThan(2.9);
+
+    // Rate limit within emoteMinIntervalMs -> rejected
+    expect(manager.handleEmote('pA', 'angry', 20_100)).toBe(false);
+
+    // Re-trigger same emote after min interval -> refreshes timer and flushes reliably again
+    emitted.length = 0;
+    expect(manager.handleEmote('pA', 'laugh', 20_000 + RATE_LIMITS.emoteMinIntervalMs + 10)).toBe(
+      true
+    );
+    manager.stepRoomSimulation(code, 1, 21_000);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].options?.volatile).toBe(false);
+    expect(emitted[0].snapshot.players.find((p) => p.id === 'pA')?.activeEmote).toBe('laugh');
+
+    // Step 179 more ticks (180 total since refresh) -> emote expires and flushes reliably
+    emitted.length = 0;
+    manager.stepRoomSimulation(code, 179, 22_000);
+    const expiryBroadcast = emitted.find(
+      (e) => e.snapshot.players.find((p) => p.id === 'pA')?.activeEmote === null
+    );
+    expect(expiryBroadcast).toBeDefined();
+    expect(expiryBroadcast?.options?.volatile).toBe(false);
+    expect(expiryBroadcast?.snapshot.players.find((p) => p.id === 'pA')?.emoteRemaining).toBe(0);
+
+    // Finish match -> further emotes rejected
+    manager.getRoomEngine(code)!.forceFinish('A', 'host_ended');
+    expect(manager.handleEmote('pB', 'surprised', 50_000)).toBe(false);
   });
 });

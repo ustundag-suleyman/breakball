@@ -15,6 +15,7 @@ import type {
   ChatMessage,
   ClientToServerEvents,
   CreateRoomPayload,
+  EmoteType,
   FieldConfig,
   GoalRecord,
   JoinRoomPayload,
@@ -44,6 +45,7 @@ export interface MatchHudState {
   overtimeElapsedSec: number;
   countdownSec: number;
   kickoffTeam: TeamId | null;
+  kickoffLockSec: number;
   myPowerShotSec: number;
   scoreA: number;
   scoreB: number;
@@ -91,6 +93,7 @@ interface SocketContextValue {
   returnToLobby: () => Promise<AckResponse<{ ok: true }>>;
   voteRematch: () => Promise<AckResponse<{ rematch: RematchVoteState }>>;
   sendInput: (input: PlayerInput) => void;
+  sendEmote: (emote: EmoteType) => void;
   sendChat: (text: string) => Promise<AckResponse<{ message: ChatMessage }>>;
 }
 
@@ -116,12 +119,18 @@ function snapshotToHud(snapshot: MatchSnapshot, myPlayerId: string | null): Matc
       }
     }
   }
+  const kickoffTeam = snapshot.kickoffTeam ?? null;
+  const kickoffLockSec =
+    kickoffTeam !== null && (snapshot.kickoffLockRemaining ?? 0) > 0
+      ? Math.ceil(snapshot.kickoffLockRemaining)
+      : 0;
   return {
     phase: snapshot.phase,
     timeRemainingSec: Math.max(0, Math.ceil(snapshot.timeRemaining)),
     overtimeElapsedSec: Math.max(0, Math.floor(snapshot.overtimeElapsed)),
     countdownSec: Math.max(0, Math.ceil(snapshot.countdownRemaining)),
-    kickoffTeam: snapshot.kickoffTeam ?? null,
+    kickoffTeam,
+    kickoffLockSec,
     myPowerShotSec,
     scoreA: snapshot.score.A,
     scoreB: snapshot.score.B,
@@ -138,6 +147,7 @@ function isSameHud(a: MatchHudState | null, b: MatchHudState): boolean {
     a.overtimeElapsedSec === b.overtimeElapsedSec &&
     a.countdownSec === b.countdownSec &&
     a.kickoffTeam === b.kickoffTeam &&
+    a.kickoffLockSec === b.kickoffLockSec &&
     a.myPowerShotSec === b.myPowerShotSec &&
     a.scoreA === b.scoreA &&
     a.scoreB === b.scoreB &&
@@ -572,6 +582,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const sendEmote = useCallback((emote: EmoteType) => {
+    const socket = socketRef.current;
+    if (socket && socket.connected) {
+      socket.emit('match:emote', { emote });
+    }
+  }, []);
+
   const sendChat = useCallback(
     (text: string) =>
       emitWithAck<{ message: ChatMessage }>((socket, done) => {
@@ -616,6 +633,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       returnToLobby,
       voteRematch,
       sendInput,
+      sendEmote,
       sendChat,
     }),
     [
@@ -650,6 +668,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       returnToLobby,
       voteRematch,
       sendInput,
+      sendEmote,
       sendChat,
     ]
   );

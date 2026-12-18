@@ -1,5 +1,6 @@
 import {
   DURATION_OPTIONS,
+  EMOTE_TYPES,
   FIELD_TYPES,
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
@@ -7,6 +8,7 @@ import {
   VALIDATION,
 } from './constants.js';
 import type {
+  EmoteType,
   FieldType,
   MatchDurationOption,
   MatchFormat,
@@ -204,6 +206,10 @@ export function isValidScoreLimitOption(value: unknown): value is ScoreLimitOpti
 
 export function isValidFieldType(value: unknown): value is FieldType {
   return typeof value === 'string' && (FIELD_TYPES as readonly string[]).includes(value);
+}
+
+export function isValidEmoteType(value: unknown): value is EmoteType {
+  return typeof value === 'string' && (EMOTE_TYPES as readonly string[]).includes(value);
 }
 
 export function validateMatchSettings(

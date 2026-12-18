@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   APP_VERSION,
+  EMOTE_TYPES,
   FIELD_TYPES,
   RATE_LIMITS,
   TEAM_COLOR_PRESETS,
+  isValidEmoteType,
   isValidFieldType,
   isValidTeamColorId,
   sanitizePlainText,
@@ -40,7 +42,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.5');
+    expect(APP_VERSION).toBe('v0.6');
     expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);
@@ -60,6 +62,13 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     }
     expect(isValidFieldType('grass')).toBe(false);
     expect(isValidFieldType(undefined)).toBe(false);
+
+    for (const emote of EMOTE_TYPES) {
+      expect(isValidEmoteType(emote)).toBe(true);
+    }
+    expect(isValidEmoteType('cry')).toBe(false);
+    expect(isValidEmoteType(null)).toBe(false);
+    expect(isValidEmoteType(123)).toBe(false);
   });
 
   it('enforces chat spam interval and sliding window limits', () => {
@@ -119,5 +128,35 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     // Cleanup resets client state
     limiter.removeClient('s1');
     expect(limiter.allowPingReport('s1', start + RATE_LIMITS.pingReportMinIntervalMs + 10)).toBe(true);
+  });
+
+  it('enforces emote anti-spam minimum interval and sliding window limits', () => {
+    const limiter = new ClientRateLimiter();
+    let t = 20_000;
+
+    // First emote allowed, duplicate within emoteMinIntervalMs (500ms) blocked
+    expect(limiter.allowEmote('e1', t)).toBe(true);
+    expect(limiter.allowEmote('e1', t + 100)).toBe(false);
+    expect(limiter.allowEmote('e1', t + RATE_LIMITS.emoteMinIntervalMs - 1)).toBe(false);
+
+    // Remaining emotes up to emoteMaxPerWindow (8) spaced >= 500ms allowed
+    for (let i = 1; i < RATE_LIMITS.emoteMaxPerWindow; i++) {
+      t += RATE_LIMITS.emoteMinIntervalMs + 20;
+      expect(limiter.allowEmote('e1', t)).toBe(true);
+    }
+
+    // 9th emote inside 10s window blocked
+    t += RATE_LIMITS.emoteMinIntervalMs + 20;
+    expect(limiter.allowEmote('e1', t)).toBe(false);
+
+    // Independent client is unaffected
+    expect(limiter.allowEmote('e2', t)).toBe(true);
+
+    // Allowed again once sliding window elapses
+    expect(limiter.allowEmote('e1', 20_000 + RATE_LIMITS.emoteWindowMs + 100)).toBe(true);
+
+    // removeClient resets emote window state
+    limiter.removeClient('e1');
+    expect(limiter.allowEmote('e1', 20_000 + RATE_LIMITS.emoteWindowMs + 110)).toBe(true);
   });
 });

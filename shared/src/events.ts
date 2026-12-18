@@ -1,6 +1,7 @@
 import type {
   AckCallback,
   ChatMessage,
+  EmoteType,
   ErrorCode,
   FieldConfig,
   FieldType,
@@ -133,6 +134,9 @@ export interface ClientToServerEvents {
 
   /** High-frequency client input packet (60Hz) */
   'match:input': (input: PlayerInput) => void;
+
+  /** Trigger an in-match character emote (active team players only) */
+  'match:emote': (payload: { emote: EmoteType }) => void;
 
   /** Send a chat message to current room (lobby or in-match) */
   'chat:send': (

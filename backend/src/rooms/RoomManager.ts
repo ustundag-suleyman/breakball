@@ -13,6 +13,7 @@ import {
   VALIDATION,
   getFieldConfig,
   getTeamColorPreset,
+  isValidEmoteType,
   isValidMatchFormat,
   isValidTeamColorId,
   normalizeRoomCode,
@@ -53,6 +54,7 @@ import {
   verifyRoomPassword,
   type PasswordHash,
 } from '../security/password.js';
+import { ClientRateLimiter } from '../security/rateLimiter.js';
 
 export interface MatchSnapshotEmitOptions {
   volatile?: boolean;
@@ -99,6 +101,7 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
     overtimeElapsed: round2(snapshot.overtimeElapsed),
     countdownRemaining: round2(snapshot.countdownRemaining),
     kickoffTeam: snapshot.kickoffTeam,
+    kickoffLockRemaining: round2(snapshot.kickoffLockRemaining),
     powerShotPickup: snapshot.powerShotPickup
       ? {
           id: snapshot.powerShotPickup.id,
@@ -138,6 +141,8 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
       isDashing: p.isDashing,
       dashTriggered: p.dashTriggered,
       powerShotRemaining: round2(p.powerShotRemaining),
+      activeEmote: p.activeEmote,
+      emoteRemaining: round2(p.emoteRemaining),
     })),
     events: snapshot.events.map((ev) => ({
       ...ev,
@@ -152,6 +157,8 @@ export interface RoomManagerOptions {
   hooks?: RoomManagerHooks;
   /** Disable real wall-clock timers in deterministic unit tests */
   enableGameLoop?: boolean;
+  /** Optional shared client rate limiter (defaults to internal instance) */
+  rateLimiter?: ClientRateLimiter;
 }
 
 const FIELD_TYPE_LABELS: Record<FieldType, string> = {
@@ -182,6 +189,8 @@ interface InternalRoom {
   lastBroadcastScore: { A: number; B: number } | null;
   lastBroadcastKickoffTeam: TeamId | null;
   lastBroadcastPowerShotPickupId: number | null;
+  lastBroadcastEmotes: string | null;
+  pendingEmoteBroadcast: boolean;
   pendingEvents: GameSoundEvent[];
   pendingKickTriggered: Set<string>;
   pendingDashTriggered: Set<string>;
@@ -200,12 +209,14 @@ export class RoomManager {
   private readonly playerToRoom = new Map<string, string>();
   private readonly hooks: RoomManagerHooks;
   private readonly enableGameLoop: boolean;
+  private readonly rateLimiter: ClientRateLimiter;
   private joinSequence = 0;
   private roomSequence = 0;
 
   constructor(options: RoomManagerOptions = {}) {
     this.hooks = options.hooks ?? {};
     this.enableGameLoop = options.enableGameLoop ?? true;
+    this.rateLimiter = options.rateLimiter ?? new ClientRateLimiter();
   }
 
   public getRoomCount(): number {
@@ -307,6 +318,8 @@ export class RoomManager {
       lastBroadcastScore: null,
       lastBroadcastKickoffTeam: null,
       lastBroadcastPowerShotPickupId: null,
+      lastBroadcastEmotes: null,
+      pendingEmoteBroadcast: false,
       pendingEvents: [],
       pendingKickTriggered: new Set(),
       pendingDashTriggered: new Set(),
@@ -837,6 +850,8 @@ export class RoomManager {
     room.lastBroadcastScore = null;
     room.lastBroadcastKickoffTeam = null;
     room.lastBroadcastPowerShotPickupId = null;
+    room.lastBroadcastEmotes = null;
+    room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -852,6 +867,34 @@ export class RoomManager {
     const room = this.getPlayerRoom(playerId);
     if (!room || room.status !== 'playing' || !room.engine) return;
     room.engine.setPlayerInput(playerId, input);
+  }
+
+  public handleEmote(playerId: string, emote: unknown, nowMs = Date.now()): boolean {
+    if (!isValidEmoteType(emote)) {
+      return false;
+    }
+
+    const room = this.getPlayerRoom(playerId);
+    if (!room || room.status !== 'playing' || !room.engine || room.engine.isFinished()) {
+      return false;
+    }
+
+    const player = room.players.get(playerId);
+    if (!player || (player.role !== 'A' && player.role !== 'B')) {
+      return false;
+    }
+
+    if (!this.rateLimiter.allowEmote(playerId, nowMs)) {
+      return false;
+    }
+
+    const triggered = room.engine.triggerPlayerEmote(playerId, emote);
+    if (!triggered) {
+      return false;
+    }
+
+    room.pendingEmoteBroadcast = true;
+    return true;
   }
 
   public sendChatMessage(playerId: string, rawText: string): AckResponse<{ message: ChatMessage }> {
@@ -1060,6 +1103,8 @@ export class RoomManager {
     room.lastBroadcastScore = { ...initialSnapshot.score };
     room.lastBroadcastKickoffTeam = initialSnapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = initialSnapshot.powerShotPickup?.id ?? null;
+    room.lastBroadcastEmotes = this.serializeEmotes(initialSnapshot);
+    room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -1161,6 +1206,10 @@ export class RoomManager {
     }
   }
 
+  private serializeEmotes(snapshot: MatchSnapshot): string {
+    return snapshot.players.map((p) => `${p.id}:${p.activeEmote ?? ''}`).join('|');
+  }
+
   private flushOutboundSnapshot(room: InternalRoom, snapshot: MatchSnapshot): MatchSnapshot {
     const merged: MatchSnapshot = {
       ...snapshot,
@@ -1175,11 +1224,13 @@ export class RoomManager {
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
+    room.pendingEmoteBroadcast = false;
     room.ticksSinceBroadcast = 0;
     room.lastBroadcastPhase = snapshot.phase;
     room.lastBroadcastScore = { ...snapshot.score };
     room.lastBroadcastKickoffTeam = snapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = snapshot.powerShotPickup?.id ?? null;
+    room.lastBroadcastEmotes = this.serializeEmotes(snapshot);
 
     return compactSnapshotForNetwork(merged);
   }
@@ -1226,12 +1277,23 @@ export class RoomManager {
     const kickoffChanged = snapshot.kickoffTeam !== room.lastBroadcastKickoffTeam;
     const pickupChanged =
       (snapshot.powerShotPickup?.id ?? null) !== room.lastBroadcastPowerShotPickupId;
+    const emoteChanged =
+      room.pendingEmoteBroadcast ||
+      (room.lastBroadcastEmotes !== null &&
+        this.serializeEmotes(snapshot) !== room.lastBroadcastEmotes);
     const hasCriticalEvents =
       room.pendingEvents.length > 0 ||
       room.pendingKickTriggered.size > 0 ||
       room.pendingDashTriggered.size > 0;
 
-    if (hasCriticalEvents || phaseChanged || scoreChanged || kickoffChanged || pickupChanged) {
+    if (
+      hasCriticalEvents ||
+      phaseChanged ||
+      scoreChanged ||
+      kickoffChanged ||
+      pickupChanged ||
+      emoteChanged
+    ) {
       const outbound = this.flushOutboundSnapshot(room, snapshot);
       this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
     } else if (room.ticksSinceBroadcast >= SNAPSHOT_INTERVAL_TICKS) {

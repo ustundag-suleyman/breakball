@@ -72,6 +72,7 @@ export function createBreakballServer(
 
   const roomManager = new RoomManager({
     enableGameLoop: options.enableGameLoop ?? true,
+    rateLimiter,
     hooks: {
       onRoomsChanged: (rooms) => {
         io.to(LOBBY_BROADCAST_ROOM).emit('rooms:updated', rooms);
@@ -398,6 +399,11 @@ export function createBreakballServer(
         if (!input || typeof input !== 'object') return;
         if (!rateLimiter.allowInput(socket.id)) return;
         roomManager.handlePlayerInput(socket.id, input);
+      });
+
+      socket.on('match:emote', (payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        roomManager.handleEmote(socket.id, payload.emote);
       });
 
       socket.on('chat:send', (payload, ack) => {

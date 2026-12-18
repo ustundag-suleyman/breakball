@@ -1,11 +1,14 @@
 import {
+  EMOTE_DURATION_MS,
   FIXED_DT,
   GOAL_CELEBRATION_SECONDS,
   KICKOFF_COUNTDOWN_SECONDS,
+  KICKOFF_LOCK_TIMEOUT_SECONDS,
   PHYSICS,
   TICK_RATE,
   getFieldConfig,
   type BallState,
+  type EmoteType,
   type FieldConfig,
   type GameSoundEvent,
   type GoalRecord,
@@ -47,6 +50,8 @@ interface InternalPlayer {
   dashTriggered: boolean;
   prevDashPressed: boolean;
   powerShotRemainingMs: number;
+  activeEmote: EmoteType | null;
+  emoteRemainingMs: number;
   input: NormalizedInput;
 }
 
@@ -98,6 +103,7 @@ export class PhysicsEngine {
   private endReason: MatchEndReason | null = null;
   private pendingEndReason: MatchEndReason | null = null;
   private kickoffTeam: TeamId | null = null;
+  private kickoffLockRemaining = 0;
   private pendingKickoffTeam: TeamId | null = null;
   private finishedEmitted = false;
 
@@ -151,6 +157,8 @@ export class PhysicsEngine {
         dashTriggered: false,
         prevDashPressed: false,
         powerShotRemainingMs: 0,
+        activeEmote: null,
+        emoteRemainingMs: 0,
         input: { ...DEFAULT_INPUT },
       });
     }
@@ -251,10 +259,24 @@ export class PhysicsEngine {
     };
   }
 
+  private clearKickoffLock(): void {
+    this.kickoffTeam = null;
+    this.kickoffLockRemaining = 0;
+  }
+
+  public triggerPlayerEmote(playerId: string, emote: EmoteType): boolean {
+    if (this.phase === 'finished') return false;
+    const player = this.players.get(playerId);
+    if (!player) return false;
+    player.activeEmote = emote;
+    player.emoteRemainingMs = EMOTE_DURATION_MS;
+    return true;
+  }
+
   public removePlayer(playerId: string): void {
     this.players.delete(playerId);
     if (this.kickoffTeam !== null && this.getTeamCount(this.kickoffTeam) === 0) {
-      this.kickoffTeam = null;
+      this.clearKickoffLock();
     }
   }
 
@@ -270,7 +292,7 @@ export class PhysicsEngine {
     this.phase = 'finished';
     this.winner = winner;
     this.endReason = reason;
-    this.kickoffTeam = null;
+    this.clearKickoffLock();
     this.pendingKickoffTeam = null;
     this.powerShotPickup = null;
     this.finishedEmitted = true;
@@ -447,8 +469,15 @@ export class PhysicsEngine {
     }
 
     // Active play: 'playing' or 'overtime'
-    if (this.kickoffTeam !== null && this.getTeamCount(this.kickoffTeam) === 0) {
-      this.kickoffTeam = null;
+    if (this.kickoffTeam !== null) {
+      if (this.getTeamCount(this.kickoffTeam) === 0) {
+        this.clearKickoffLock();
+      } else {
+        this.kickoffLockRemaining = Math.max(0, this.kickoffLockRemaining - dt);
+        if (this.kickoffLockRemaining <= 1e-6) {
+          this.clearKickoffLock();
+        }
+      }
     }
 
     const clockActiveBeforePhysics = this.kickoffTeam === null;
@@ -510,6 +539,15 @@ export class PhysicsEngine {
       if (player.dashTimerMs > 0) {
         player.dashTimerMs = Math.max(0, player.dashTimerMs - dtMs);
       }
+      if (player.emoteRemainingMs > 0) {
+        const nextEmoteMs = player.emoteRemainingMs - dtMs;
+        if (nextEmoteMs <= TIMER_EPSILON_MS) {
+          player.emoteRemainingMs = 0;
+          player.activeEmote = null;
+        } else {
+          player.emoteRemainingMs = nextEmoteMs;
+        }
+      }
 
       if (player.dashCharges < PHYSICS.dashMaxCharges) {
         player.dashRechargeMs += dtMs;
@@ -564,7 +602,7 @@ export class PhysicsEngine {
         this.endReason = this.pendingEndReason;
         this.pendingEndReason = null;
         this.pendingKickoffTeam = null;
-        this.kickoffTeam = null;
+        this.clearKickoffLock();
         this.tickEvents.push({ type: 'whistle_end' });
         return;
       }
@@ -572,8 +610,12 @@ export class PhysicsEngine {
       this.resetKickoffPositions();
       const nextKickoff = this.pendingKickoffTeam;
       this.pendingKickoffTeam = null;
-      this.kickoffTeam =
-        nextKickoff !== null && this.getTeamCount(nextKickoff) > 0 ? nextKickoff : null;
+      if (nextKickoff !== null && this.getTeamCount(nextKickoff) > 0) {
+        this.kickoffTeam = nextKickoff;
+        this.kickoffLockRemaining = KICKOFF_LOCK_TIMEOUT_SECONDS;
+      } else {
+        this.clearKickoffLock();
+      }
       this.countdownRemaining = KICKOFF_COUNTDOWN_SECONDS;
       this.lastCountdownSecond = Math.ceil(KICKOFF_COUNTDOWN_SECONDS);
       this.phase = 'countdown';
@@ -706,7 +748,7 @@ export class PhysicsEngine {
 
           this.recordBallTouch(player);
           if (this.kickoffTeam !== null && player.team === this.kickoffTeam) {
-            this.kickoffTeam = null;
+            this.clearKickoffLock();
           }
           player.kickCooldownMs = PHYSICS.kickCooldownMs;
           player.kickTriggered = true;
@@ -760,7 +802,7 @@ export class PhysicsEngine {
         if (collided) {
           this.recordBallTouch(player);
           if (allowActions && this.kickoffTeam !== null && player.team === this.kickoffTeam) {
-            this.kickoffTeam = null;
+            this.clearKickoffLock();
           }
           if (emitSounds) {
             const impactSpeed = Math.hypot(this.ball.vx - player.vx, this.ball.vy - player.vy);
@@ -1312,7 +1354,7 @@ export class PhysicsEngine {
       team: scoringTeam,
     });
 
-    this.kickoffTeam = null;
+    this.clearKickoffLock();
     if (this.powerShotPickup !== null) {
       this.powerShotPickup = null;
       this.powerShotSpawnTimerMs = this.randomRange(
@@ -1365,6 +1407,8 @@ export class PhysicsEngine {
         isDashing: p.dashTimerMs > 0,
         dashTriggered: p.dashTriggered,
         powerShotRemaining: Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2))),
+        activeEmote: p.activeEmote,
+        emoteRemaining: Math.max(0, Number((p.emoteRemainingMs / 1000).toFixed(2))),
       });
     }
 
@@ -1376,6 +1420,7 @@ export class PhysicsEngine {
       overtimeElapsed: Math.round(this.overtimeElapsed * 100) / 100,
       countdownRemaining: Math.round(this.countdownRemaining * 100) / 100,
       kickoffTeam: this.kickoffTeam,
+      kickoffLockRemaining: Math.max(0, Math.round(this.kickoffLockRemaining * 100) / 100),
       powerShotPickup: this.powerShotPickup ? { ...this.powerShotPickup } : null,
       score: { ...this.score },
       lastGoal: this.lastGoal ? { ...this.lastGoal } : null,

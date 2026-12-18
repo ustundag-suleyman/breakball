@@ -7,6 +7,7 @@ import {
   VALIDATION,
   getTeamColorPreset,
   type ChatMessage,
+  type EmoteType,
   type FieldConfig,
   type MatchEndSummary,
   type RoomState,
@@ -61,6 +62,7 @@ export function MatchView({
     connectionStatus,
     pingMs,
     rematchState,
+    sendEmote,
     sendChat,
     returnToLobby,
     voteRematch,
@@ -70,6 +72,7 @@ export function MatchView({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const lastEmoteSentAtRef = useRef(0);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
@@ -132,7 +135,9 @@ export function MatchView({
     }
   }, [pushToast]);
 
-  // Match HUD keyboard shortcuts (M, F, Enter/T for chat, Escape for menu)
+  const matchPhase = hud?.phase ?? 'countdown';
+
+  // Match HUD keyboard shortcuts (M, F, Enter/T for chat, 1-3 for emotes, Escape for menu)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -154,7 +159,31 @@ export function MatchView({
         return;
       }
 
-      if (inInput || menuOpen || endSummary) return;
+      if (inInput || chatOpen || menuOpen || endSummary) return;
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!isSpectator && matchPhase !== 'finished') {
+          let emote: EmoteType | null = null;
+          if (e.code === 'Digit1' || e.key === '1') {
+            emote = 'laugh';
+          } else if (e.code === 'Digit2' || e.key === '2') {
+            emote = 'angry';
+          } else if (e.code === 'Digit3' || e.key === '3') {
+            emote = 'surprised';
+          }
+          if (emote) {
+            e.preventDefault();
+            if (!e.repeat) {
+              const now = performance.now();
+              if (now - lastEmoteSentAtRef.current >= 450) {
+                lastEmoteSentAtRef.current = now;
+                sendEmote(emote);
+              }
+            }
+            return;
+          }
+        }
+      }
 
       if (e.key === 'Enter' || e.code === 'KeyT') {
         e.preventDefault();
@@ -171,7 +200,7 @@ export function MatchView({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chatOpen, menuOpen, endSummary, toggleMute, toggleFullscreen]);
+  }, [chatOpen, menuOpen, endSummary, isSpectator, matchPhase, sendEmote, toggleMute, toggleFullscreen]);
 
   const handleSendChat = async (e: FormEvent) => {
     e.preventDefault();
@@ -277,6 +306,7 @@ export function MatchView({
   const isWarningClock = !isOvertime && (hud?.timeRemainingSec ?? 180) <= 10;
 
   const kickoffTeam = hud?.kickoffTeam ?? null;
+  const kickoffLockSec = hud?.kickoffLockSec ?? 0;
   const showKickoffBadge =
     !endSummary &&
     kickoffTeam !== null &&
@@ -375,6 +405,19 @@ export function MatchView({
               ·
             </span>
             <span className="kickoff-hud-sub">{kickoffSubtext}</span>
+            {kickoffLockSec > 0 && (
+              <>
+                <span className="kickoff-hud-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`kickoff-hud-timer tabular-nums${kickoffLockSec <= 3 ? ' is-urgent' : ''}`}
+                  aria-label={`Santra kilidi kalan süre ${kickoffLockSec} saniye`}
+                >
+                  {kickoffLockSec} sn
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -515,7 +558,11 @@ export function MatchView({
             )}
           </form>
         ) : (
-          <div className="match-chat-hint">Sohbet için Enter veya T tuşuna bas</div>
+          <div className="match-chat-hint">
+            {isSpectator
+              ? 'Sohbet için Enter veya T tuşuna bas'
+              : 'Enter/T: Sohbet · 1-3: Emoji'}
+          </div>
         )}
       </div>
 
@@ -601,6 +648,13 @@ export function MatchView({
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <span style={{ color: 'var(--text-secondary)' }}>Atılma + Vuruş</span>
             <kbd className="kbd">Orta Tık</kbd>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Emoji (Gül / Kız / Şaşır)</span>
+            <span>
+              <kbd className="kbd">1</kbd> / <kbd className="kbd">2</kbd> /{' '}
+              <kbd className="kbd">3</kbd>
+            </span>
           </div>
         </div>
 

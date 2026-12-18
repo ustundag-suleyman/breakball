@@ -37,6 +37,7 @@ export interface TeamConfig {
 export type RoomTeams = Record<TeamId, TeamConfig>;
 
 export type PlayerRole = TeamId | 'spectator';
+export type EmoteType = 'laugh' | 'angry' | 'surprised';
 export type MatchFormat = '1v1' | '2v2' | '3v3';
 export type FieldType = 'classic' | 'futsal' | 'ice';
 export type MatchDurationOption = 120 | 180 | 300;
@@ -133,6 +134,10 @@ export interface PlayerPhysicsState {
   dashTriggered: boolean;
   /** Remaining PowerShot buff duration in seconds (0 when inactive) */
   powerShotRemaining: number;
+  /** Active in-match character emote, or null when none */
+  activeEmote: EmoteType | null;
+  /** Remaining emote duration in seconds (0..3, 0 when inactive) */
+  emoteRemaining: number;
 }
 
 export interface PowerShotPickupState {
@@ -200,6 +205,8 @@ export interface MatchSnapshot {
   countdownRemaining: number;
   /** Post-goal kickoff lock: team allowed to take kickoff, or null during open play */
   kickoffTeam: TeamId | null;
+  /** Remaining seconds until post-goal kickoff lock auto-expires (0..10, 0 when unlocked) */
+  kickoffLockRemaining: number;
   /** Active PowerShot pickup on the pitch, or null when none is spawned */
   powerShotPickup: PowerShotPickupState | null;
   score: {

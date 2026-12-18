@@ -1,9 +1,11 @@
 import {
   DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
+  EMOTE_DURATION_MS,
   PHYSICS,
   SNAPSHOT_RATE,
   getTeamColorPreset,
+  type EmoteType,
   type FieldConfig,
   type FieldType,
   type MatchSnapshot,
@@ -79,6 +81,8 @@ interface RenderPlayer {
   dashRechargeProgress: number;
   isDashing: boolean;
   powerShotRemaining: number;
+  activeEmote: EmoteType | null;
+  emoteRemaining: number;
 }
 
 interface PlayerEyeState {
@@ -140,6 +144,9 @@ const EYE_BLINK_DURATION_MS = 130;
 const EYE_BLINK_MIN_PERIOD_MS = 3200;
 const EYE_BLINK_PERIOD_RANGE_MS = 1600;
 const POWERSHOT_DURATION_SEC = PHYSICS.powerShotDurationMs / 1000;
+const EMOTE_DURATION_SEC = EMOTE_DURATION_MS / 1000;
+const EMOTE_ENTRANCE_SEC = 0.18;
+const EMOTE_EXIT_SEC = 0.35;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -194,14 +201,35 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+function traceRegularPolygonPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number,
+  startAngle: number
+): void {
+  const step = (Math.PI * 2) / sides;
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = startAngle + i * step;
+    const vx = cx + Math.cos(a) * radius;
+    const vy = cy + Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+}
+
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.5):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.6):
  * - Zero shadowBlur in hot render loop
- * - Pre-rendered single/dual-color player disc (r=21), ball (r=11.73), and PowerShot orb sprites
- * - Cached offscreen static pitch for 3 themes: classic / futsal / ice + perimeter ad boards (Z0-Z4)
+ * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
+ *   PowerShot orb, and vector emote sprites
+ * - Cached offscreen static pitch for 3 themes: classic / futsal / ice + image LED ad boards (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5) & post-goal kickoff barrier visuals
  * - PowerShot pickup orb, golden countdown aura arc, and super-shot burst/trail effects
- * - Prominent 3-layer Space kick ring (Z8) & expressive animated 2-eye characters (Z9)
+ * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
@@ -219,9 +247,21 @@ export class ArenaRenderer {
   private spriteCacheKey = '';
   private playerSpriteA: CachedSprite | null = null;
   private playerSpriteB: CachedSprite | null = null;
-  private ballSprite: CachedSprite | null = null;
+  private ballPatternSprite: CachedSprite | null = null;
+  private ballShadingSprite: CachedSprite | null = null;
   private powerShotSprite: CachedSprite | null = null;
+  private emoteSpriteLaugh: CachedSprite | null = null;
+  private emoteSpriteAngry: CachedSprite | null = null;
+  private emoteSpriteSurprised: CachedSprite | null = null;
   private cachedNameFont = '600 11px Inter, system-ui, sans-serif';
+
+  private readonly adImageCache = new Map<string, HTMLImageElement>();
+  private adImagesVersion = 0;
+
+  private ballRollAngle = 0;
+  private prevBallRenderX = 0;
+  private prevBallRenderY = 0;
+  private hasPrevBallRenderPos = false;
 
   private prevSnapshot: MatchSnapshot | null = null;
   private currSnapshot: MatchSnapshot | null = null;
@@ -270,6 +310,32 @@ export class ArenaRenderer {
     this.reducedMotion = reducedMotion;
     this.teamAColor = teamAColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.A);
     this.teamBColor = teamBColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.B);
+    this.preloadAdImages();
+  }
+
+  private preloadAdImages(): void {
+    for (let i = 0; i < ARENA_AD_BOARDS.length; i++) {
+      this.getAdBoardImage(ARENA_AD_BOARDS[i].imageSrc);
+    }
+  }
+
+  private getAdBoardImage(src: string): HTMLImageElement | null {
+    if (!src || typeof Image === 'undefined') return null;
+    let img = this.adImageCache.get(src);
+    if (!img) {
+      img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        this.adImagesVersion++;
+        this.pitchCacheKey = '';
+      };
+      img.onerror = () => {
+        // Keep panel rendered cleanly without breaking pitch cache
+      };
+      img.src = src;
+      this.adImageCache.set(src, img);
+    }
+    return img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 ? img : null;
   }
 
   public setFieldType(fieldType: FieldType): void {
@@ -315,6 +381,7 @@ export class ArenaRenderer {
   public setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
     if (reduced) {
+      this.ballRollAngle = 0;
       this.clearNetDisplacements(this.leftNet);
       this.clearNetDisplacements(this.rightNet);
       for (const eye of this.playerEyeStates.values()) {
@@ -370,6 +437,7 @@ export class ArenaRenderer {
     }
 
     if (isReset) {
+      this.hasPrevBallRenderPos = false;
       this.smoothedSnapshotIntervalMs = clamp(
         EXPECTED_SNAPSHOT_INTERVAL_MS,
         MIN_SNAPSHOT_INTERVAL_MS,
@@ -646,6 +714,21 @@ export class ArenaRenderer {
     const ball = this.renderBall;
     const players = this.renderPlayers;
 
+    // Advance classic soccer ball rolling rotation smoothly from frame-to-frame displacement
+    if (this.hasPrevBallRenderPos) {
+      const bdx = ball.x - this.prevBallRenderX;
+      const bdy = ball.y - this.prevBallRenderY;
+      const bDist = Math.hypot(bdx, bdy);
+      if (!this.reducedMotion && bDist > 0.001 && bDist < TELEPORT_THRESHOLD) {
+        const spinSign = Math.abs(bdx) >= 0.001 ? (bdx > 0 ? 1 : -1) : bdy >= 0 ? 1 : -1;
+        this.ballRollAngle =
+          (this.ballRollAngle + (bDist / PHYSICS.ballRadius) * 0.68 * spinSign) % (Math.PI * 2);
+      }
+    }
+    this.prevBallRenderX = ball.x;
+    this.prevBallRenderY = ball.y;
+    this.hasPrevBallRenderPos = true;
+
     // Update ball trail when moving fast (or glowing golden right after PowerShot kick)
     const ballSpeed = Math.hypot(ball.vx, ball.vy);
     const isPowerShotBall = nowMs < this.powerShotBallUntil;
@@ -696,12 +779,15 @@ export class ArenaRenderer {
       this.drawKickoffBallRing(ctx, m, ball, kickoffTeam, nowMs);
     }
 
-    // Z10: Pre-rendered Ball & Goalposts
-    this.drawBall(ctx, m, ball);
+    // Z10: Pre-rendered Classic Rolling Soccer Ball & Goalposts
+    this.drawBall(ctx, m, ball, nowMs);
     this.drawGoalposts(ctx, m, nowMs);
 
     // Z11: Player Names & 3-Dot Dash Charge Indicators
     this.drawPlayerOverlays(ctx, m, players);
+
+    // Z12: In-match Character Emote Bubbles (above players, ball, and names)
+    this.drawPlayerEmotes(ctx, m, players, nowMs);
   }
 
   private compactByAge<T extends { createdAt: number }>(
@@ -754,6 +840,8 @@ export class ArenaRenderer {
         dashRechargeProgress: p.dashRechargeProgress,
         isDashing: p.isDashing,
         powerShotRemaining: p.powerShotRemaining ?? 0,
+        activeEmote: p.activeEmote ?? null,
+        emoteRemaining: p.emoteRemaining ?? 0,
       };
       this.renderPlayers[index] = target;
     } else {
@@ -771,6 +859,8 @@ export class ArenaRenderer {
       target.dashRechargeProgress = p.dashRechargeProgress;
       target.isDashing = p.isDashing;
       target.powerShotRemaining = p.powerShotRemaining ?? 0;
+      target.activeEmote = p.activeEmote ?? null;
+      target.emoteRemaining = p.emoteRemaining ?? 0;
     }
   }
 
@@ -953,7 +1043,7 @@ export class ArenaRenderer {
     const m = this.metrics;
     if (!m || typeof document === 'undefined') return;
 
-    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}:${this.teamAColor.id}:${this.teamBColor.id}:${this.fieldType}`;
+    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}:${this.teamAColor.id}:${this.teamBColor.id}:${this.fieldType}:ads${this.adImagesVersion}`;
     if (key === this.pitchCacheKey && this.pitchCacheCanvas) {
       return;
     }
@@ -1159,23 +1249,29 @@ export class ArenaRenderer {
     const goalTopWorld = (f.height - f.goalWidth) * 0.5;
     const goalBottomWorld = goalTopWorld + f.goalWidth;
 
-    // Position outside goal lines (x < 0 and x > field.width), well clear of goalposts, nets, and corners
-    const boardThickWorld = clamp(f.goalDepth * 0.62, 28, 34);
-    const centerOffsetWorld = f.goalDepth * 0.5 + 4;
-    const topStartWorld = Math.max(14, f.cornerRadius * 0.25);
-    const topEndWorld = goalTopWorld - f.postRadius - 14;
+    // Position outside goal lines (x < 0 and x > field.width), clear of goalposts, nets, corners & outer wall
+    const gapInnerWorld = 8.5;
+    const maxSafeThickWorld = Math.max(30, f.goalDepth + m.wallMargin - gapInnerWorld - 9);
+    const boardThickWorld = Math.min(maxSafeThickWorld, clamp(f.goalDepth * 0.98, 47, 54));
+    const centerOffsetWorld = gapInnerWorld + boardThickWorld * 0.5;
+    const topStartWorld = Math.max(12, f.cornerRadius * 0.2);
+    const topEndWorld = goalTopWorld - f.postRadius - 12;
     const boardLenWorld = topEndWorld - topStartWorld;
     if (boardLenWorld < 60) return;
 
-    const bottomStartWorld = goalBottomWorld + f.postRadius + 14;
+    const bottomStartWorld = goalBottomWorld + f.postRadius + 12;
     const topCenterYWorld = topStartWorld + boardLenWorld * 0.5;
     const bottomCenterYWorld = bottomStartWorld + boardLenWorld * 0.5;
 
     const boardLenPx = boardLenWorld * s;
     const boardThickPx = boardThickWorld * s;
-    const cornerR = Math.max(3, 5 * s);
-    const accentH = Math.max(2, 2.5 * s);
-    const maxTextW = Math.max(20, boardLenPx - 16 * s);
+    const cornerR = Math.max(3.5, 5.5 * s);
+    const accentH = Math.max(2.4, 3.2 * s);
+    const padX = Math.max(6, 8 * s);
+    const padTop = Math.max(3.2, 4.2 * s);
+    const padBottom = accentH + Math.max(3.0, 3.8 * s);
+    const innerW = Math.max(12, boardLenPx - padX * 2);
+    const innerH = Math.max(10, boardThickPx - padTop - padBottom);
 
     for (let i = 0; i < ARENA_AD_BOARDS.length; i++) {
       const board = ARENA_AD_BOARDS[i];
@@ -1189,43 +1285,66 @@ export class ArenaRenderer {
 
       ctx.save();
       ctx.translate(cx, cy);
-      // Left boards rotate -90 deg, right boards rotate +90 deg so text faces inward toward the pitch
+      // Left boards rotate -90 deg, right boards rotate +90 deg so logos face inward toward the pitch
       ctx.rotate(isLeft ? -Math.PI * 0.5 : Math.PI * 0.5);
 
       const x0 = -boardLenPx * 0.5;
       const y0 = -boardThickPx * 0.5;
 
-      // Board body + border
-      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
-      ctx.fillStyle = theme.adBoardBg;
+      // Subtle dark outer stadium housing rim
+      drawRoundedRectPath(ctx, x0 - 1.5 * s, y0 - 1.5 * s, boardLenPx + 3 * s, boardThickPx + 3 * s, cornerR + 1.2 * s);
+      ctx.fillStyle = theme.adBoardBorder;
       ctx.fill();
 
-      // Subtle pitch-facing LED accent strip clipped to board corners
+      // Softly illuminated light stadium LED panel surface (ensures crisp contrast for dark logo text)
+      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+      const panelGrad = ctx.createLinearGradient(0, y0, 0, y0 + boardThickPx);
+      panelGrad.addColorStop(0, '#f8fafc');
+      panelGrad.addColorStop(0.55, theme.adBoardBg);
+      panelGrad.addColorStop(1, '#e8eef5');
+      ctx.fillStyle = panelGrad;
+      ctx.fill();
+
+      // Clip inside rounded LED panel for logo image and pitch-facing sponsor LED strip
       ctx.save();
       ctx.clip();
+
+      // Sponsor-colored pitch-facing LED accent bar along bottom edge
       ctx.fillStyle = board.accentColor;
-      ctx.globalAlpha = 0.78;
       ctx.fillRect(x0, y0 + boardThickPx - accentH, boardLenPx, accentH);
-      ctx.restore();
 
-      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
-      ctx.lineWidth = Math.max(1, 1.15 * s);
-      ctx.strokeStyle = theme.adBoardBorder;
-      ctx.stroke();
+      // Subtle inner top gloss line for modern backlit LED look
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.fillRect(x0, y0, boardLenPx, Math.max(1, 1.2 * s));
 
-      // Crisp auto-fitted typography
-      let fontSize = clamp(10.8 * s, 7.5, 13.5);
-      ctx.font = `700 ${fontSize.toFixed(1)}px "Space Grotesk", Inter, system-ui, sans-serif`;
-      const measured = ctx.measureText(board.text).width;
-      if (measured > maxTextW && measured > 0) {
-        fontSize = Math.max(6.2, fontSize * (maxTextW / measured));
-        ctx.font = `700 ${fontSize.toFixed(1)}px "Space Grotesk", Inter, system-ui, sans-serif`;
+      // Contain-fit sponsor logo image (preserves natural aspect ratio, zero cropping or stretching)
+      const img = this.getAdBoardImage(board.imageSrc);
+      if (img) {
+        const imgAspect = img.naturalWidth / img.naturalHeight;
+        const boxAspect = innerW / innerH;
+        let drawW: number;
+        let drawH: number;
+        if (imgAspect > boxAspect) {
+          drawW = innerW;
+          drawH = innerW / imgAspect;
+        } else {
+          drawH = innerH;
+          drawW = innerH * imgAspect;
+        }
+        const drawX = x0 + padX + (innerW - drawW) * 0.5;
+        const drawY = y0 + padTop + (innerH - drawH) * 0.5;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
       }
 
-      ctx.fillStyle = theme.adBoardText;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(board.text, 0, -accentH * 0.35);
+      ctx.restore();
+
+      // Crisp dark frame stroke around LED panel
+      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+      ctx.lineWidth = Math.max(1.1, 1.35 * s);
+      ctx.strokeStyle = theme.adBoardBorder;
+      ctx.stroke();
 
       ctx.restore();
     }
@@ -1240,8 +1359,12 @@ export class ArenaRenderer {
       key === this.spriteCacheKey &&
       this.playerSpriteA &&
       this.playerSpriteB &&
-      this.ballSprite &&
-      this.powerShotSprite
+      this.ballPatternSprite &&
+      this.ballShadingSprite &&
+      this.powerShotSprite &&
+      this.emoteSpriteLaugh &&
+      this.emoteSpriteAngry &&
+      this.emoteSpriteSurprised
     ) {
       return;
     }
@@ -1249,8 +1372,12 @@ export class ArenaRenderer {
     const theme = getFieldTheme(this.fieldType);
     this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor, theme.postStroke);
     this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor, theme.postStroke);
-    this.ballSprite = this.createBallSprite(m.scale, m.dpr, theme.ballStroke);
+    this.ballPatternSprite = this.createBallPatternSprite(m.scale, m.dpr);
+    this.ballShadingSprite = this.createBallShadingSprite(m.scale, m.dpr, theme.ballStroke);
     this.powerShotSprite = this.createPowerShotSprite(m.scale, m.dpr, theme.ballStroke);
+    this.emoteSpriteLaugh = this.createEmoteSprite(m.scale, m.dpr, 'laugh');
+    this.emoteSpriteAngry = this.createEmoteSprite(m.scale, m.dpr, 'angry');
+    this.emoteSpriteSurprised = this.createEmoteSprite(m.scale, m.dpr, 'surprised');
     this.spriteCacheKey = key;
   }
 
@@ -1421,7 +1548,99 @@ export class ArenaRenderer {
     return { canvas, logicalSize, halfSize };
   }
 
-  private createBallSprite(scale: number, dpr: number, ballStroke: string): CachedSprite | null {
+  /**
+   * Layer A of classic black-and-white soccer ball: rotating pentagon panels & subtle seams.
+   */
+  private createBallPatternSprite(scale: number, dpr: number): CachedSprite | null {
+    const r = PHYSICS.ballRadius * scale;
+    const pad = Math.ceil(3 * scale + 2);
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Crisp classic off-white leather panel base
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(cx - r - 2, cy - r - 2, (r + 2) * 2, (r + 2) * 2);
+
+    const centerPentR = r * 0.37;
+    const outerPentDist = r * 1.03;
+    const outerPentR = r * 0.35;
+    const baseAngle = -Math.PI * 0.5;
+    const step = (Math.PI * 2) / 5;
+
+    // Fine hexagonal seam lines connecting center pentagon vertices to outer rim pentagons
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.42)';
+    ctx.lineWidth = Math.max(0.75, 0.9 * scale);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = baseAngle + i * step;
+      const cosA = Math.cos(a);
+      const sinA = Math.sin(a);
+      ctx.moveTo(cx + cosA * centerPentR, cy + sinA * centerPentR);
+      ctx.lineTo(cx + cosA * (outerPentDist - outerPentR * 0.92), cy + sinA * (outerPentDist - outerPentR * 0.92));
+
+      // Lateral seam branches framing the white hexagonal panels near the rim
+      const ox = cx + cosA * outerPentDist;
+      const oy = cy + sinA * outerPentDist;
+      const leftCornerA = a + Math.PI - step;
+      const rightCornerA = a + Math.PI + step;
+      const lvx = ox + Math.cos(leftCornerA) * outerPentR;
+      const lvy = oy + Math.sin(leftCornerA) * outerPentR;
+      const rvx = ox + Math.cos(rightCornerA) * outerPentR;
+      const rvy = oy + Math.sin(rightCornerA) * outerPentR;
+
+      const midLeftA = a - step * 0.5;
+      const midRightA = a + step * 0.5;
+      ctx.moveTo(lvx, lvy);
+      ctx.lineTo(cx + Math.cos(midLeftA) * (r * 1.08), cy + Math.sin(midLeftA) * (r * 1.08));
+      ctx.moveTo(rvx, rvy);
+      ctx.lineTo(cx + Math.cos(midRightA) * (r * 1.08), cy + Math.sin(midRightA) * (r * 1.08));
+    }
+    ctx.stroke();
+
+    // Classic dark charcoal-black center pentagon
+    ctx.fillStyle = '#141923';
+    traceRegularPolygonPath(ctx, cx, cy, centerPentR, 5, baseAngle);
+    ctx.fill();
+
+    // 5 surrounding perimeter black pentagons (clipped smoothly by ball sphere)
+    for (let i = 0; i < 5; i++) {
+      const a = baseAngle + i * step;
+      const ox = cx + Math.cos(a) * outerPentDist;
+      const oy = cy + Math.sin(a) * outerPentDist;
+      traceRegularPolygonPath(ctx, ox, oy, outerPentR, 5, a + Math.PI);
+      ctx.fill();
+    }
+
+    ctx.restore();
+    return { canvas, logicalSize, halfSize };
+  }
+
+  /**
+   * Layer B of classic soccer ball: non-rotating 3D spherical lighting, specular glint & outer stroke.
+   */
+  private createBallShadingSprite(
+    scale: number,
+    dpr: number,
+    ballStroke: string
+  ): CachedSprite | null {
     const r = PHYSICS.ballRadius * scale;
     const strokeW = Math.max(1.4, 1.85 * scale);
     const pad = Math.ceil(strokeW + 3 * scale + 2);
@@ -1440,26 +1659,281 @@ export class ArenaRenderer {
     const cx = halfSize;
     const cy = halfSize;
 
-    const grad = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.35, r * 0.08, cx, cy, r);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.7, ARENA_PALETTE.ballFill);
-    grad.addColorStop(1, '#cbd5e1');
+    // 3D spherical lighting overlay (bright top-left key light, grounded bottom-right rim shadow)
+    const grad = ctx.createRadialGradient(
+      cx - r * 0.34,
+      cy - r * 0.34,
+      r * 0.08,
+      cx,
+      cy,
+      r * 1.04
+    );
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+    grad.addColorStop(0.42, 'rgba(255, 255, 255, 0.0)');
+    grad.addColorStop(0.76, 'rgba(15, 23, 42, 0.14)');
+    grad.addColorStop(1, 'rgba(5, 10, 18, 0.40)');
 
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
 
-    ctx.fillStyle = ARENA_PALETTE.ballHighlight;
+    // Subtle specular sheen dot
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
     ctx.beginPath();
-    ctx.arc(cx - r * 0.32, cy - r * 0.32, Math.max(1.4, r * 0.24), 0, Math.PI * 2);
+    ctx.ellipse(
+      cx - r * 0.33,
+      cy - r * 0.33,
+      Math.max(1.3, r * 0.21),
+      Math.max(0.95, r * 0.14),
+      -Math.PI * 0.25,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
 
+    // Crisp dark contour border
     ctx.lineWidth = strokeW;
     ctx.strokeStyle = ballStroke;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  /**
+   * Pre-rendered platform-independent vector emote badge sprites (zero shadowBlur, crisp at any scale).
+   */
+  private createEmoteSprite(
+    scale: number,
+    dpr: number,
+    emote: EmoteType
+  ): CachedSprite | null {
+    const bubbleR = Math.max(10.5, 13.5 * scale);
+    const outerStrokeW = Math.max(1.4, 1.75 * scale);
+    const pad = Math.ceil(outerStrokeW + 3 * scale + 2);
+    const halfSize = Math.ceil(bubbleR + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    // High-contrast dark rim + clean white sticker badge ring
+    ctx.beginPath();
+    ctx.arc(cx, cy, bubbleR, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = outerStrokeW;
+    ctx.strokeStyle = 'rgba(7, 16, 11, 0.90)';
+    ctx.stroke();
+
+    const faceR = bubbleR - Math.max(1.9, 2.2 * scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (emote === 'laugh') {
+      const grad = ctx.createRadialGradient(
+        cx - faceR * 0.3,
+        cy - faceR * 0.32,
+        faceR * 0.1,
+        cx,
+        cy,
+        faceR
+      );
+      grad.addColorStop(0, '#fef08a');
+      grad.addColorStop(0.62, '#facc15');
+      grad.addColorStop(1, '#eab308');
+      ctx.beginPath();
+      ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = Math.max(0.8, 0.95 * scale);
+      ctx.strokeStyle = '#a16207';
+      ctx.stroke();
+
+      // Joyful squinting eyes (> <)
+      const eyeY = cy - faceR * 0.18;
+      const eyeW = faceR * 0.22;
+      const eyeH = faceR * 0.14;
+      ctx.strokeStyle = '#2c1604';
+      ctx.lineWidth = Math.max(1.35, faceR * 0.145);
+      // Left eye '>'
+      ctx.beginPath();
+      ctx.moveTo(cx - faceR * 0.48, eyeY - eyeH);
+      ctx.lineTo(cx - faceR * 0.48 + eyeW, eyeY);
+      ctx.lineTo(cx - faceR * 0.48, eyeY + eyeH);
+      ctx.stroke();
+      // Right eye '<'
+      ctx.beginPath();
+      ctx.moveTo(cx + faceR * 0.48, eyeY - eyeH);
+      ctx.lineTo(cx + faceR * 0.48 - eyeW, eyeY);
+      ctx.lineTo(cx + faceR * 0.48, eyeY + eyeH);
+      ctx.stroke();
+
+      // Bright cyan tears of joy on outer eye corners
+      const drawTear = (tx: number, ty: number, dir: number) => {
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(dir * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(0, -faceR * 0.15);
+        ctx.quadraticCurveTo(faceR * 0.16, faceR * 0.08, 0, faceR * 0.22);
+        ctx.quadraticCurveTo(-faceR * 0.16, faceR * 0.08, 0, -faceR * 0.15);
+        ctx.closePath();
+        ctx.fillStyle = '#38bdf8';
+        ctx.fill();
+        ctx.lineWidth = Math.max(0.6, 0.7 * scale);
+        ctx.strokeStyle = '#0369a1';
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawTear(cx - faceR * 0.68, eyeY + faceR * 0.14, 1);
+      drawTear(cx + faceR * 0.68, eyeY + faceR * 0.14, -1);
+
+      // Wide open laughing mouth with teeth & rosy tongue
+      const mouthTop = cy + faceR * 0.06;
+      const mouthW = faceR * 0.54;
+      const mouthH = faceR * 0.52;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx - mouthW, mouthTop);
+      ctx.lineTo(cx + mouthW, mouthTop);
+      ctx.quadraticCurveTo(cx + mouthW * 0.92, mouthTop + mouthH, cx, mouthTop + mouthH);
+      ctx.quadraticCurveTo(cx - mouthW * 0.92, mouthTop + mouthH, cx - mouthW, mouthTop);
+      ctx.closePath();
+      ctx.fillStyle = '#451a03';
+      ctx.fill();
+      ctx.clip();
+
+      // White upper teeth
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - mouthW, mouthTop, mouthW * 2, mouthH * 0.30);
+
+      // Rosy tongue
+      ctx.beginPath();
+      ctx.ellipse(cx, mouthTop + mouthH * 0.95, mouthW * 0.56, mouthH * 0.42, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#fb7185';
+      ctx.fill();
+      ctx.restore();
+    } else if (emote === 'angry') {
+      const grad = ctx.createRadialGradient(
+        cx - faceR * 0.28,
+        cy - faceR * 0.3,
+        faceR * 0.1,
+        cx,
+        cy,
+        faceR
+      );
+      grad.addColorStop(0, '#fca5a5');
+      grad.addColorStop(0.52, '#ef4444');
+      grad.addColorStop(1, '#b91c1c');
+      ctx.beginPath();
+      ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = Math.max(0.8, 0.95 * scale);
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.stroke();
+
+      // Intense dark eyes under furrowed brows
+      const eyeY = cy - faceR * 0.04;
+      const eyeOffX = faceR * 0.31;
+      const eyeR = Math.max(1.2, faceR * 0.13);
+      ctx.fillStyle = '#1f0505';
+      ctx.beginPath();
+      ctx.arc(cx - eyeOffX, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.arc(cx + eyeOffX, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sharp furrowed V-brows
+      ctx.strokeStyle = '#2a0707';
+      ctx.lineWidth = Math.max(1.5, faceR * 0.165);
+      ctx.beginPath();
+      ctx.moveTo(cx - faceR * 0.54, cy - faceR * 0.34);
+      ctx.lineTo(cx - faceR * 0.12, cy - faceR * 0.14);
+      ctx.moveTo(cx + faceR * 0.54, cy - faceR * 0.34);
+      ctx.lineTo(cx + faceR * 0.12, cy - faceR * 0.14);
+      ctx.stroke();
+
+      // Tense angry scowl
+      ctx.strokeStyle = '#2a0707';
+      ctx.lineWidth = Math.max(1.4, faceR * 0.155);
+      ctx.beginPath();
+      ctx.moveTo(cx - faceR * 0.36, cy + faceR * 0.44);
+      ctx.quadraticCurveTo(cx, cy + faceR * 0.16, cx + faceR * 0.36, cy + faceR * 0.44);
+      ctx.stroke();
+    } else {
+      // 'surprised'
+      const grad = ctx.createRadialGradient(
+        cx - faceR * 0.3,
+        cy - faceR * 0.32,
+        faceR * 0.1,
+        cx,
+        cy,
+        faceR
+      );
+      grad.addColorStop(0, '#fef9c3');
+      grad.addColorStop(0.62, '#facc15');
+      grad.addColorStop(1, '#d97706');
+      ctx.beginPath();
+      ctx.arc(cx, cy, faceR, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = Math.max(0.8, 0.95 * scale);
+      ctx.strokeStyle = '#92400e';
+      ctx.stroke();
+
+      // High arched surprised eyebrows
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = Math.max(1.15, faceR * 0.12);
+      ctx.beginPath();
+      ctx.arc(cx - faceR * 0.33, cy - faceR * 0.36, faceR * 0.19, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + faceR * 0.33, cy - faceR * 0.36, faceR * 0.19, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Wide open white sclera eyes + small surprised pupils
+      const eyeY = cy - faceR * 0.12;
+      const eyeOffX = faceR * 0.33;
+      const scleraR = Math.max(1.8, faceR * 0.22);
+      const pupilR = Math.max(0.95, scleraR * 0.46);
+      for (let side = -1; side <= 1; side += 2) {
+        const ex = cx + side * eyeOffX;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, scleraR, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = Math.max(0.8, 0.95 * scale);
+        ctx.strokeStyle = '#451a03';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, pupilR, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+      }
+
+      // Open surprised 'O' mouth
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + faceR * 0.40, faceR * 0.22, faceR * 0.27, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#451a03';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + faceR * 0.47, faceR * 0.13, faceR * 0.11, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#991b1b';
+      ctx.fill();
+    }
 
     return { canvas, logicalSize, halfSize };
   }
@@ -2389,26 +2863,67 @@ export class ArenaRenderer {
     }
   }
 
-  private drawBall(ctx: CanvasRenderingContext2D, m: LayoutMetrics, ball: RenderBall): void {
+  private drawBall(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    ball: RenderBall,
+    nowMs: number
+  ): void {
     const sx = this.worldToScreenX(ball.x, m);
     const sy = this.worldToScreenY(ball.y, m);
+    const r = PHYSICS.ballRadius * m.scale;
 
-    if (this.ballSprite) {
+    if (this.ballPatternSprite && this.ballShadingSprite) {
+      // Layer A: Classic black-and-white pentagon pattern rotating with ball roll
+      if (!this.reducedMotion && Math.abs(this.ballRollAngle) > 1e-4) {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(this.ballRollAngle);
+        ctx.drawImage(
+          this.ballPatternSprite.canvas,
+          -this.ballPatternSprite.halfSize,
+          -this.ballPatternSprite.halfSize,
+          this.ballPatternSprite.logicalSize,
+          this.ballPatternSprite.logicalSize
+        );
+        ctx.restore();
+      } else {
+        ctx.drawImage(
+          this.ballPatternSprite.canvas,
+          sx - this.ballPatternSprite.halfSize,
+          sy - this.ballPatternSprite.halfSize,
+          this.ballPatternSprite.logicalSize,
+          this.ballPatternSprite.logicalSize
+        );
+      }
+
+      // Layer B: Non-rotating 3D spherical lighting, highlight, and contour stroke
       ctx.drawImage(
-        this.ballSprite.canvas,
-        sx - this.ballSprite.halfSize,
-        sy - this.ballSprite.halfSize,
-        this.ballSprite.logicalSize,
-        this.ballSprite.logicalSize
+        this.ballShadingSprite.canvas,
+        sx - this.ballShadingSprite.halfSize,
+        sy - this.ballShadingSprite.halfSize,
+        this.ballShadingSprite.logicalSize,
+        this.ballShadingSprite.logicalSize
       );
-      return;
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = ARENA_PALETTE.ballFill;
+      ctx.fill();
     }
 
-    const r = PHYSICS.ballRadius * m.scale;
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fillStyle = ARENA_PALETTE.ballFill;
-    ctx.fill();
+    // Subtle crisp golden rim highlight while ball is supercharged from a PowerShot kick (zero shadowBlur)
+    if (nowMs < this.powerShotBallUntil) {
+      const rem = clamp((this.powerShotBallUntil - nowMs) / 750, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 0.25 + rem * 0.58;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotBright;
+      ctx.lineWidth = Math.max(1.5, 2.0 * m.scale);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r + 1.6 * m.scale, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawGoalposts(
@@ -2467,7 +2982,7 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
     const playerR = PHYSICS.playerRadius * s;
-    const dotR = Math.max(2.6, 3.2 * s);
+    const dotR = Math.max(2.5, playerR * 0.152);
     const dotGap = dotR * 2.8;
 
     ctx.textAlign = 'center';
@@ -2481,8 +2996,8 @@ export class ArenaRenderer {
       const isLocal = p.id === this.localPlayerId;
 
       // Nickname above disc (extra clearance when golden PowerShot arc is active)
-      const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.5, 3.2 * s) : 0;
-      const nameY = sy - playerR - Math.max(8, 8.5 * s) - auraClearance;
+      const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.4, playerR * 0.16) : 0;
+      const nameY = sy - playerR - Math.max(7.5, playerR * 0.41) - auraClearance;
       ctx.lineWidth = 3;
       ctx.lineJoin = 'round';
       ctx.strokeStyle = ARENA_PALETTE.nameShadow;
@@ -2491,7 +3006,7 @@ export class ArenaRenderer {
       ctx.fillText(p.nickname, sx, nameY);
 
       // 3 Dash Charge Dots below disc
-      const dotsY = sy + playerR + Math.max(9, 9.5 * s) + auraClearance;
+      const dotsY = sy + playerR + Math.max(8.5, playerR * 0.46) + auraClearance;
       for (let i = 0; i < PHYSICS.dashMaxCharges; i++) {
         const dx = sx + (i - 1) * dotGap;
 
@@ -2542,6 +3057,118 @@ export class ArenaRenderer {
           ctx.stroke();
         }
       }
+    }
+  }
+
+  /**
+   * Z12 In-match character emote bubbles (pre-rendered vector sprites, zero shadowBlur, zero allocations).
+   * Positioned at top-right of player and automatically flipped/clamped inside canvas bounds near edges.
+   */
+  private drawPlayerEmotes(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    players: RenderPlayer[],
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const playerR = PHYSICS.playerRadius * s;
+    const bubbleR = Math.max(10.5, 13.5 * s);
+    const offX = playerR * 0.94 + bubbleR * 0.56;
+    const offY = playerR * 0.88 + bubbleR * 0.54;
+    const pitchRight = m.pitchOriginX + (this.field.width + this.field.goalDepth) * s;
+    const pitchTop = m.pitchOriginY;
+    const safeMinX = bubbleR + 8;
+    const safeMaxX = m.viewportW - bubbleR - 8;
+    const safeMinY = bubbleR + 8;
+    const safeMaxY = m.viewportH - bubbleR - 8;
+    const reduced = this.reducedMotion;
+
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (!p.activeEmote || p.emoteRemaining <= 0) continue;
+
+      const sprite =
+        p.activeEmote === 'laugh'
+          ? this.emoteSpriteLaugh
+          : p.activeEmote === 'angry'
+            ? this.emoteSpriteAngry
+            : this.emoteSpriteSurprised;
+      if (!sprite) continue;
+
+      const sx = this.worldToScreenX(p.x, m);
+      const sy = this.worldToScreenY(p.y, m);
+
+      const rem = clamp(p.emoteRemaining, 0, EMOTE_DURATION_SEC);
+      const elapsed = clamp(EMOTE_DURATION_SEC - rem, 0, EMOTE_DURATION_SEC);
+
+      // Smooth 0.18s entrance & 0.35s fade-out (calm fade without bounce under reducedMotion)
+      const tIn = clamp(elapsed / EMOTE_ENTRANCE_SEC, 0, 1);
+      const tOut = rem < EMOTE_EXIT_SEC ? clamp(rem / EMOTE_EXIT_SEC, 0, 1) : 1;
+      const alpha = Math.min(tIn, tOut);
+      if (alpha <= 0.01) continue;
+
+      let animScale = 1;
+      let floatY = 0;
+      if (!reduced) {
+        const easeIn = 1 - (1 - tIn) * (1 - tIn);
+        const scaleIn = 0.68 + 0.32 * easeIn + Math.sin(tIn * Math.PI) * 0.11;
+        const scaleOut = 0.88 + 0.12 * tOut;
+        animScale = scaleIn * scaleOut;
+        floatY = Math.sin(nowMs * 0.0062 + i * 1.7) * 1.35 * s;
+      }
+
+      // Default top-right placement; flip inward when close to right/top pitch or viewport edges
+      let sideX = 1;
+      let sideY = -1;
+      if (sx + offX + bubbleR > Math.min(safeMaxX, pitchRight)) {
+        sideX = -1;
+      }
+      if (sy - offY - bubbleR < Math.max(safeMinY, pitchTop - m.wallMargin * s * 0.45)) {
+        sideY = 1;
+      }
+
+      const bx = clamp(sx + sideX * offX, safeMinX, safeMaxX);
+      const by = clamp(sy + sideY * offY + floatY, safeMinY, safeMaxY);
+
+      // Compute pointer tail direction from bubble center toward player center
+      const dx = sx - bx;
+      const dy = sy - by;
+      const dist = Math.hypot(dx, dy);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      if (dist > bubbleR * 0.6) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const pxVec = -uy;
+        const pyVec = ux;
+        const tailBaseR = bubbleR * 0.72 * animScale;
+        const tailTipR = (bubbleR + Math.max(4.0, 4.8 * s)) * animScale;
+        const tailHalfW = Math.max(3.0, 3.8 * s) * animScale;
+
+        const baseX = bx + ux * tailBaseR;
+        const baseY = by + uy * tailBaseR;
+        const tipX = bx + ux * tailTipR;
+        const tipY = by + uy * tailTipR;
+
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(baseX + pxVec * tailHalfW, baseY + pyVec * tailHalfW);
+        ctx.lineTo(baseX - pxVec * tailHalfW, baseY - pyVec * tailHalfW);
+        ctx.closePath();
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.3, 1.65 * s);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(7, 16, 11, 0.90)';
+        ctx.stroke();
+      }
+
+      const drawSize = sprite.logicalSize * animScale;
+      const drawHalf = sprite.halfSize * animScale;
+      ctx.drawImage(sprite.canvas, bx - drawHalf, by - drawHalf, drawSize, drawSize);
+      ctx.restore();
     }
   }
 }

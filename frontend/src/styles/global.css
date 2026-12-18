@@ -2032,6 +2032,18 @@ button {
   white-space: nowrap;
 }
 
+.kickoff-hud-timer {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.kickoff-hud-timer.is-urgent {
+  color: var(--status-warning);
+}
+
 @keyframes kickoffDotPulse {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.22); opacity: 0.72; }
@@ -2776,7 +2788,8 @@ button {
   }
 
   .kickoff-hud-title,
-  .kickoff-hud-sub {
+  .kickoff-hud-sub,
+  .kickoff-hud-timer {
     font-size: 10.5px;
   }
 
