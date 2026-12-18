@@ -2375,7 +2375,7 @@ button {
 }
 
 .powershot-hud-badge {
-  min-width: 196px;
+  min-width: 212px;
   padding: 7px 14px 8px;
   border-radius: var(--radius-lg);
   background: linear-gradient(180deg, rgba(245, 158, 11, 0.22), var(--bg-glass));
@@ -2396,7 +2396,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   line-height: 1.1;
 }
 
@@ -2409,9 +2409,15 @@ button {
   font-family: var(--font-display);
   font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: #fef08a;
-  margin-right: auto;
+  white-space: nowrap;
+}
+
+.powershot-hud-sep {
+  color: rgba(254, 240, 138, 0.6);
+  font-size: 12px;
+  line-height: 1;
 }
 
 .powershot-hud-timer {
@@ -2421,6 +2427,7 @@ button {
   color: #ffffff;
   min-width: 38px;
   text-align: right;
+  margin-left: auto;
 }
 
 .powershot-hud-track {

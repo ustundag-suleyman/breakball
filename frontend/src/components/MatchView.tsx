@@ -576,7 +576,7 @@ export function MatchView({
         )}
       </div>
 
-      {/* Active Power-Up Countdown HUD Stack (PowerShot & SuperKeeper) */}
+      {/* Active Power-Up Countdown HUD Stack (Süper Şut & Süper Kaleci) */}
       {showPowerupHudStack && (
         <div className="powerup-hud-stack" aria-label="Aktif güçlendirmeler">
           {showPowerShotHud && (
@@ -584,11 +584,14 @@ export function MatchView({
               className={`powershot-hud-badge${myPowerShotSec <= 3 ? ' is-ending' : ''}`}
               role="status"
               aria-live="polite"
-              aria-label={`PowerShot aktif, kalan süre ${myPowerShotSec} saniye`}
+              aria-label={`Süper Şut aktif, kalan süre ${myPowerShotSec} saniye`}
             >
               <div className="powershot-hud-top">
                 <ZapIcon size={14} className="powershot-hud-icon" />
-                <span className="powershot-hud-label">POWERSHOT</span>
+                <span className="powershot-hud-label">SÜPER ŞUT</span>
+                <span className="powershot-hud-sep" aria-hidden="true">
+                  ·
+                </span>
                 <span className="powershot-hud-timer tabular-nums">{myPowerShotSec} sn</span>
               </div>
               <div className="powershot-hud-track" aria-hidden="true">
