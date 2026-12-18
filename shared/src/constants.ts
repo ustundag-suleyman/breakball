@@ -100,7 +100,7 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
 
 export const PHYSICS = {
   playerRadius: 21,
-  ballRadius: 13,
+  ballRadius: 12.35,
   playerMass: 2.2,
   ballMass: 1.0,
 

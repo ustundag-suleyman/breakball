@@ -366,11 +366,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.3 tuned physics constants (playerRadius=21, kickRange=45, -30% player / -20% ball speeds)', () => {
+  it('uses exact v0.3 tuned physics constants (playerRadius=21, ballRadius=12.35, kickRange=45, -30% player / -20% ball speeds)', () => {
     expect(PHYSICS.playerRadius).toBe(21);
-    expect(PHYSICS.ballRadius).toBe(13);
+    expect(PHYSICS.ballRadius).toBe(12.35);
     expect(PHYSICS.kickRange).toBe(45);
-    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBe(11);
+    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(11.65, 5);
     expect(PHYSICS.playerAcceleration).toBe(1470);
     expect(PHYSICS.playerMaxSpeed).toBe(220.5);
     expect(PHYSICS.dashImpulse).toBe(406);

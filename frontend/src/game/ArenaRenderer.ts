@@ -59,12 +59,24 @@ interface RenderPlayer {
   team: TeamId;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   facingX: number;
   facingY: number;
   kickActive: boolean;
   dashCharges: number;
   dashRechargeProgress: number;
   isDashing: boolean;
+}
+
+interface PlayerEyeState {
+  gazeX: number;
+  gazeY: number;
+  leanX: number;
+  leanY: number;
+  blinkPeriodMs: number;
+  blinkPhaseMs: number;
+  microPhase: number;
 }
 
 interface RenderBall {
@@ -112,12 +124,25 @@ const NET_MAX_DISP = 13;
 const NET_FLASH_MAX = 0.28;
 const NET_FLASH_DURATION_SEC = 0.42;
 
+const EYE_BLINK_DURATION_MS = 130;
+const EYE_BLINK_MIN_PERIOD_MS = 3200;
+const EYE_BLINK_PERIOD_RANGE_MS = 1600;
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function hashPlayerId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 function createElasticNet(side: 'left' | 'right'): ElasticGoalNet {
@@ -209,6 +234,7 @@ export class ArenaRenderer {
   private readonly renderPlayers: RenderPlayer[] = [];
   private readonly renderBall: RenderBall = { x: 0, y: 0, vx: 0, vy: 0 };
   private readonly clampOut = { x: 0, y: 0 };
+  private readonly playerEyeStates = new Map<string, PlayerEyeState>();
 
   constructor(
     field: FieldConfig,
@@ -264,6 +290,10 @@ export class ArenaRenderer {
     if (reduced) {
       this.clearNetDisplacements(this.leftNet);
       this.clearNetDisplacements(this.rightNet);
+      for (const eye of this.playerEyeStates.values()) {
+        eye.leanX = 0;
+        eye.leanY = 0;
+      }
     }
   }
 
@@ -317,6 +347,14 @@ export class ArenaRenderer {
         MIN_SNAPSHOT_INTERVAL_MS,
         MAX_SNAPSHOT_INTERVAL_MS
       );
+      if (this.playerEyeStates.size > 16) {
+        this.playerEyeStates.clear();
+      } else {
+        for (const eye of this.playerEyeStates.values()) {
+          eye.leanX = 0;
+          eye.leanY = 0;
+        }
+      }
     }
 
     this.currSnapshot = snapshot;
@@ -575,8 +613,8 @@ export class ArenaRenderer {
     // Z8: Prominent Tight 3-Layer Active Kick Rings (no shadowBlur)
     this.drawKickRings(ctx, m, players, nowMs);
 
-    // Z9: Pre-rendered Player Discs
-    this.drawPlayers(ctx, m, players);
+    // Z9: Pre-rendered Player Discs & Expressive Animated Eyes
+    this.drawPlayers(ctx, m, players, ball, nowMs, dt);
 
     // Z10: Pre-rendered Ball & Goalposts
     this.drawBall(ctx, m, ball);
@@ -611,7 +649,14 @@ export class ArenaRenderer {
     return m.pitchOriginY + y * m.scale;
   }
 
-  private writeRenderPlayer(index: number, p: PlayerPhysicsState, x: number, y: number): void {
+  private writeRenderPlayer(
+    index: number,
+    p: PlayerPhysicsState,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number
+  ): void {
     let target = this.renderPlayers[index];
     if (!target) {
       target = {
@@ -620,6 +665,8 @@ export class ArenaRenderer {
         team: p.team,
         x,
         y,
+        vx,
+        vy,
         facingX: p.facingX,
         facingY: p.facingY,
         kickActive: p.kickActive,
@@ -634,6 +681,8 @@ export class ArenaRenderer {
       target.team = p.team;
       target.x = x;
       target.y = y;
+      target.vx = vx;
+      target.vy = vy;
       target.facingX = p.facingX;
       target.facingY = p.facingY;
       target.kickActive = p.kickActive;
@@ -656,7 +705,7 @@ export class ArenaRenderer {
       this.renderBall.vy = curr.ball.vy;
       for (let i = 0; i < count; i++) {
         const p = curr.players[i];
-        this.writeRenderPlayer(i, p, p.x, p.y);
+        this.writeRenderPlayer(i, p, p.x, p.y, p.vx, p.vy);
       }
       return;
     }
@@ -708,12 +757,12 @@ export class ArenaRenderer {
       const cp = curr.players[i];
       const pp = this.prevPlayerMap.get(cp.id);
       if (!pp) {
-        this.writeRenderPlayer(i, cp, cp.x, cp.y);
+        this.writeRenderPlayer(i, cp, cp.x, cp.y, cp.vx, cp.vy);
         continue;
       }
       const dist = Math.hypot(cp.x - pp.x, cp.y - pp.y);
       if (dist > TELEPORT_THRESHOLD) {
-        this.writeRenderPlayer(i, cp, cp.x, cp.y);
+        this.writeRenderPlayer(i, cp, cp.x, cp.y, cp.vx, cp.vy);
         continue;
       }
       if (extraSec > 0) {
@@ -725,13 +774,15 @@ export class ArenaRenderer {
           extraSec,
           PHYSICS.playerRadius
         );
-        this.writeRenderPlayer(i, cp, this.clampOut.x, this.clampOut.y);
+        this.writeRenderPlayer(i, cp, this.clampOut.x, this.clampOut.y, cp.vx, cp.vy);
       } else {
         this.writeRenderPlayer(
           i,
           cp,
           lerp(pp.x, cp.x, alpha),
-          lerp(pp.y, cp.y, alpha)
+          lerp(pp.y, cp.y, alpha),
+          lerp(pp.vx, cp.vx, alpha),
+          lerp(pp.vy, cp.vy, alpha)
         );
       }
     }
@@ -1034,16 +1085,18 @@ export class ArenaRenderer {
   ): CachedSprite | null {
     const r = PHYSICS.playerRadius * scale;
     const pad = Math.ceil(4 * scale + 3);
-    const logicalSize = Math.ceil((r + pad) * 2);
-    const halfSize = logicalSize / 2;
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.ceil(logicalSize * dpr));
-    canvas.height = Math.max(1, Math.ceil(logicalSize * dpr));
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
     const cx = halfSize;
     const cy = halfSize;
 
@@ -1077,17 +1130,20 @@ export class ArenaRenderer {
 
   private createBallSprite(scale: number, dpr: number, ballStroke: string): CachedSprite | null {
     const r = PHYSICS.ballRadius * scale;
-    const pad = Math.ceil(4 * scale + 3);
-    const logicalSize = Math.ceil((r + pad) * 2);
-    const halfSize = logicalSize / 2;
+    const strokeW = Math.max(1.5, 2 * scale);
+    const pad = Math.ceil(strokeW + 3 * scale + 2);
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.ceil(logicalSize * dpr));
-    canvas.height = Math.max(1, Math.ceil(logicalSize * dpr));
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
     const cx = halfSize;
     const cy = halfSize;
 
@@ -1106,7 +1162,7 @@ export class ArenaRenderer {
     ctx.arc(cx - r * 0.32, cy - r * 0.32, Math.max(1.6, r * 0.24), 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.lineWidth = Math.max(1.5, 2 * scale);
+    ctx.lineWidth = strokeW;
     ctx.strokeStyle = ballStroke;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -1419,10 +1475,39 @@ export class ArenaRenderer {
     }
   }
 
+  private getOrCreateEyeState(
+    playerId: string,
+    initGazeX: number,
+    initGazeY: number
+  ): PlayerEyeState {
+    let state = this.playerEyeStates.get(playerId);
+    if (!state) {
+      const h = hashPlayerId(playerId);
+      const uPeriod = (h & 0xffff) / 0xffff;
+      const uPhase = ((h >>> 16) & 0xffff) / 0xffff;
+      const uMicro = ((h >>> 8) & 0xffff) / 0xffff;
+      const blinkPeriodMs = EYE_BLINK_MIN_PERIOD_MS + uPeriod * EYE_BLINK_PERIOD_RANGE_MS;
+      state = {
+        gazeX: initGazeX,
+        gazeY: initGazeY,
+        leanX: 0,
+        leanY: 0,
+        blinkPeriodMs,
+        blinkPhaseMs: uPhase * blinkPeriodMs,
+        microPhase: uMicro * Math.PI * 2,
+      };
+      this.playerEyeStates.set(playerId, state);
+    }
+    return state;
+  }
+
   private drawPlayers(
     ctx: CanvasRenderingContext2D,
     m: LayoutMetrics,
-    players: RenderPlayer[]
+    players: RenderPlayer[],
+    ball: RenderBall,
+    nowMs: number,
+    dt: number
   ): void {
     const s = m.scale;
     const r = PHYSICS.playerRadius * s;
@@ -1433,7 +1518,14 @@ export class ArenaRenderer {
     const eyeSpread = r * 0.29;
     const scleraR = Math.max(2.6, r * 0.205);
     const eyeStrokeW = Math.max(0.9, 1.15 * s);
+    const lidStrokeW = Math.max(1.2, 1.45 * s);
+    const lidHalf = scleraR * 0.92;
+    const leanPx = r * 0.065;
     const showGlint = s >= 0.75;
+    const reduced = this.reducedMotion;
+    const leanSmooth = 1 - Math.exp(-14 * dt);
+    const tSec = nowMs * 0.001;
+    let touchedLineCap = false;
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -1467,7 +1559,7 @@ export class ArenaRenderer {
         ctx.stroke();
       }
 
-      // Z9 v0.3: 2 expressive eyes following facing vector (replaces legacy single facing dot)
+      // Z9 v0.3: 2 expressive animated eyes (sclera follows facing, pupils track ball + natural blink)
       const fLen = Math.hypot(p.facingX, p.facingY) || 1;
       const fx = p.facingX / fLen;
       const fy = p.facingY / fLen;
@@ -1475,39 +1567,177 @@ export class ArenaRenderer {
       const perpY = fx;
 
       const isFocused = p.kickActive || p.isDashing;
-      const pupilR = Math.max(1.3, scleraR * (isFocused ? 0.54 : 0.50));
-      const pupilOff = scleraR * (isFocused ? 0.36 : 0.28);
-      const glintR = Math.max(0.7, pupilR * 0.34);
 
-      for (let side = -1; side <= 1; side += 2) {
-        const ex = sx + fx * eyeForward + perpX * eyeSpread * side;
-        const ey = sy + fy * eyeForward + perpY * eyeSpread * side;
+      // Blend ball direction with facing direction so pupils smoothly track the ball
+      const bdx = ball.x - p.x;
+      const bdy = ball.y - p.y;
+      const bDist = Math.hypot(bdx, bdy);
+      const tbx = bDist > 1e-3 ? bdx / bDist : fx;
+      const tby = bDist > 1e-3 ? bdy / bDist : fy;
 
-        // 1) White sclera + thin dark outline
-        ctx.beginPath();
-        ctx.arc(ex, ey, scleraR, 0, Math.PI * 2);
-        ctx.fillStyle = ARENA_PALETTE.eyeSclera;
-        ctx.fill();
-        ctx.lineWidth = eyeStrokeW;
-        ctx.strokeStyle = ARENA_PALETTE.eyeStroke;
-        ctx.stroke();
+      const ballWeight = isFocused ? 0.94 : 0.8;
+      const facingWeight = 1 - ballWeight;
+      const rawGx = tbx * ballWeight + fx * facingWeight;
+      const rawGy = tby * ballWeight + fy * facingWeight;
+      const rawGLen = Math.hypot(rawGx, rawGy);
+      const targetGx = rawGLen > 1e-4 ? rawGx / rawGLen : tbx;
+      const targetGy = rawGLen > 1e-4 ? rawGy / rawGLen : tby;
 
-        // 2) Dark pupil offset toward facing direction
-        const pxEye = ex + fx * pupilOff;
-        const pyEye = ey + fy * pupilOff;
-        ctx.beginPath();
-        ctx.arc(pxEye, pyEye, pupilR, 0, Math.PI * 2);
-        ctx.fillStyle = ARENA_PALETTE.eyePupil;
-        ctx.fill();
+      const eyeState = this.getOrCreateEyeState(p.id, targetGx, targetGy);
 
-        // 3) Micro glint (skip on very small scale)
-        if (showGlint) {
-          ctx.beginPath();
-          ctx.arc(pxEye - pupilR * 0.32, pyEye - pupilR * 0.32, glintR, 0, Math.PI * 2);
-          ctx.fillStyle = ARENA_PALETTE.eyeGlint;
-          ctx.fill();
+      const gazeRate = reduced ? 10 : isFocused ? 24 : 15;
+      const gazeSmooth = 1 - Math.exp(-gazeRate * dt);
+      eyeState.gazeX += (targetGx - eyeState.gazeX) * gazeSmooth;
+      eyeState.gazeY += (targetGy - eyeState.gazeY) * gazeSmooth;
+
+      // Subtle velocity-driven forward lean + gentle idle micro-aliveness (disabled when reducedMotion)
+      let leanOffX = 0;
+      let leanOffY = 0;
+      let gx = eyeState.gazeX;
+      let gy = eyeState.gazeY;
+
+      if (!reduced) {
+        const speed = Math.hypot(p.vx, p.vy);
+        const speedNorm = clamp(speed / PHYSICS.playerMaxSpeed, 0, 1.3);
+        const targetLeanX = speed > 1 ? (p.vx / speed) * speedNorm : 0;
+        const targetLeanY = speed > 1 ? (p.vy / speed) * speedNorm : 0;
+        eyeState.leanX += (targetLeanX - eyeState.leanX) * leanSmooth;
+        eyeState.leanY += (targetLeanY - eyeState.leanY) * leanSmooth;
+        leanOffX = eyeState.leanX * leanPx;
+        leanOffY = eyeState.leanY * leanPx;
+
+        if (!isFocused) {
+          const idleFactor = clamp(1 - speed / 60, 0, 1);
+          if (idleFactor > 0.01) {
+            gx += Math.sin(tSec * 1.35 + eyeState.microPhase) * 0.09 * idleFactor;
+            gy += Math.cos(tSec * 0.95 + eyeState.microPhase * 1.7) * 0.07 * idleFactor;
+          }
         }
       }
+
+      // Clamp combined gaze vector to unit disk so pupil never leaves sclera at any angle
+      const gLen = Math.hypot(gx, gy);
+      if (gLen > 1) {
+        gx /= gLen;
+        gy /= gLen;
+      }
+
+      // Natural periodic blink per player (suppressed during kick/dash focus or reducedMotion)
+      let openness = 1;
+      if (!reduced && !isFocused) {
+        const cyclePos = (nowMs + eyeState.blinkPhaseMs) % eyeState.blinkPeriodMs;
+        if (cyclePos < EYE_BLINK_DURATION_MS) {
+          const u = cyclePos / EYE_BLINK_DURATION_MS;
+          if (u < 0.42) {
+            const t = u / 0.42;
+            openness = 1 - t * t;
+          } else {
+            const t = (u - 0.42) / 0.58;
+            openness = 1 - (1 - t) * (1 - t);
+          }
+        }
+      }
+
+      const pupilR = Math.max(1.3, scleraR * (isFocused ? 0.54 : 0.49));
+      const maxSafeOff = Math.max(0, scleraR - pupilR - eyeStrokeW * 0.45);
+      const pupilOff = Math.min(scleraR * (isFocused ? 0.36 : 0.3), maxSafeOff);
+      const glintR = Math.max(0.7, pupilR * 0.34);
+
+      if (openness < 0.16) {
+        // Nearly closed: crisp dark eyelid stroke along eye-spread axis
+        touchedLineCap = true;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = lidStrokeW;
+        ctx.strokeStyle = ARENA_PALETTE.eyePupil;
+        for (let side = -1; side <= 1; side += 2) {
+          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
+          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+          ctx.beginPath();
+          ctx.moveTo(ex - perpX * lidHalf, ey - perpY * lidHalf);
+          ctx.lineTo(ex + perpX * lidHalf, ey + perpY * lidHalf);
+          ctx.stroke();
+        }
+      } else if (openness < 0.995) {
+        // Mid-blink: vertical squeeze along facing axis using ctx.ellipse (pupil stays strictly inside)
+        const facingAngle = Math.atan2(fy, fx);
+        const scleraRx = scleraR * openness;
+        const pupilRx = Math.max(0.6, pupilR * openness);
+        const gazeFwd = gx * fx + gy * fy;
+        const gazePerp = gx * perpX + gy * perpY;
+        const pOffX = fx * (gazeFwd * pupilOff * openness) + perpX * (gazePerp * pupilOff);
+        const pOffY = fy * (gazeFwd * pupilOff * openness) + perpY * (gazePerp * pupilOff);
+
+        for (let side = -1; side <= 1; side += 2) {
+          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
+          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, scleraRx, scleraR, facingAngle, 0, Math.PI * 2);
+          ctx.fillStyle = ARENA_PALETTE.eyeSclera;
+          ctx.fill();
+          ctx.lineWidth = eyeStrokeW;
+          ctx.strokeStyle = ARENA_PALETTE.eyeStroke;
+          ctx.stroke();
+
+          const pxEye = ex + pOffX;
+          const pyEye = ey + pOffY;
+          ctx.beginPath();
+          ctx.ellipse(pxEye, pyEye, pupilRx, pupilR, facingAngle, 0, Math.PI * 2);
+          ctx.fillStyle = ARENA_PALETTE.eyePupil;
+          ctx.fill();
+
+          if (showGlint && openness > 0.45) {
+            ctx.beginPath();
+            ctx.arc(
+              pxEye - pupilRx * 0.3,
+              pyEye - pupilR * 0.3,
+              glintR * Math.min(1, openness),
+              0,
+              Math.PI * 2
+            );
+            ctx.fillStyle = ARENA_PALETTE.eyeGlint;
+            ctx.fill();
+          }
+        }
+      } else {
+        // Fully open fast path (ctx.arc, zero trig overhead)
+        const pOffX = gx * pupilOff;
+        const pOffY = gy * pupilOff;
+
+        for (let side = -1; side <= 1; side += 2) {
+          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
+          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+
+          // 1) White sclera + thin dark outline
+          ctx.beginPath();
+          ctx.arc(ex, ey, scleraR, 0, Math.PI * 2);
+          ctx.fillStyle = ARENA_PALETTE.eyeSclera;
+          ctx.fill();
+          ctx.lineWidth = eyeStrokeW;
+          ctx.strokeStyle = ARENA_PALETTE.eyeStroke;
+          ctx.stroke();
+
+          // 2) Dark pupil tracking ball smoothly inside sclera bounds
+          const pxEye = ex + pOffX;
+          const pyEye = ey + pOffY;
+          ctx.beginPath();
+          ctx.arc(pxEye, pyEye, pupilR, 0, Math.PI * 2);
+          ctx.fillStyle = ARENA_PALETTE.eyePupil;
+          ctx.fill();
+
+          // 3) Micro glint (skip on very small scale)
+          if (showGlint) {
+            ctx.beginPath();
+            ctx.arc(pxEye - pupilR * 0.32, pyEye - pupilR * 0.32, glintR, 0, Math.PI * 2);
+            ctx.fillStyle = ARENA_PALETTE.eyeGlint;
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    if (touchedLineCap) {
+      ctx.lineCap = 'butt';
     }
   }
 
