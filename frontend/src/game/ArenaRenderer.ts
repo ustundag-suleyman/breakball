@@ -282,7 +282,7 @@ function traceRegularPolygonPath(
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
- * - Goal celebration stadium light show (pulsing goal glow, radiating spotlight beams) & pooled confetti/sparkles (Z12.5)
+ * - Behind-goal celebration glow & pooled confetti/sparkles (Z12.5)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
@@ -528,41 +528,49 @@ export class ArenaRenderer {
 
     const f = this.field;
     const isLeft = side === 'left';
-    const inwardDir = isLeft ? 1 : -1;
+    const outwardDir = isLeft ? -1 : 1;
     const goalTop = (f.height - f.goalWidth) * 0.5;
     const goalBackWorldX = isLeft ? -f.goalDepth : f.width + f.goalDepth;
-    const goalLineWorldX = isLeft ? 0 : f.width;
     const count = this.goalConfetti.length;
+
+    // Fit outward travel neatly inside the visible behind-the-goal margin (between back net and canvas edge)
+    const m = this.metrics;
+    let availWorldOut = WALL_MARGIN + 24;
+    if (m && m.scale > 0.05) {
+      const goalBackScreenX = isLeft
+        ? m.pitchOriginX - f.goalDepth * m.scale
+        : m.pitchOriginX + (f.width + f.goalDepth) * m.scale;
+      const edgePx = isLeft ? goalBackScreenX : m.viewportW - goalBackScreenX;
+      availWorldOut = clamp((edgePx - 6) / m.scale, WALL_MARGIN * 0.9, 62);
+    }
+    const maxOutwardTravel = clamp(availWorldOut - 8, 22, 54);
 
     for (let i = 0; i < count; i++) {
       const p = this.goalConfetti[i];
       const u = (i + 0.5) / count;
-      const spreadY = goalTop + 6 + u * Math.max(24, f.goalWidth - 12);
-      const jitterY = (Math.random() - 0.5) * 24;
+      const fanDir = (u - 0.5) * 2;
+      const spreadY = goalTop + 4 + u * Math.max(24, f.goalWidth - 8);
+      const jitterY = (Math.random() - 0.5) * 18;
 
-      // ~78% erupt dynamically from the goal pocket & mouth into the pitch; ~22% fan around posts/back net
-      const towardPitch = i % 9 !== 0 && i % 9 !== 4;
-      const baseAngle = towardPitch
-        ? (inwardDir > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 1.65
-        : (inwardDir > 0 ? Math.PI : 0) + (Math.random() - 0.5) * 1.9;
-      const speed = towardPitch
-        ? 95 + Math.random() * 175
-        : 60 + Math.random() * 115;
+      // Spawn strictly outside the back net (left: x < -goalDepth, right: x > width + goalDepth)
+      // and fan vertically & outward with tuned drag so confetti stays lively behind the goal
+      const spawnOffsetOut = 2.5 + Math.random() * 6.5;
+      const availSpan = Math.max(12, maxOutwardTravel - spawnOffsetOut);
+      const targetTravel = (0.18 + Math.random() * 0.82) * availSpan;
+      const vxMag = targetTravel * 3.35;
 
-      // Distribute spawn depth between back net and goal line for fuller volumetric burst
-      const spawnMix = towardPitch ? 0.15 + Math.random() * 0.85 : Math.random() * 0.35;
       p.active = true;
-      p.x = lerp(goalBackWorldX, goalLineWorldX, spawnMix) + (Math.random() - 0.5) * 8;
+      p.x = goalBackWorldX + outwardDir * spawnOffsetOut;
       p.y = spreadY + jitterY;
-      p.vx = Math.cos(baseAngle) * speed;
-      p.vy = Math.sin(baseAngle) * speed + (u - 0.5) * 90;
+      p.vx = outwardDir * vxMag;
+      p.vy = fanDir * (45 + Math.random() * 75) + (Math.random() - 0.5) * 105;
       p.rot = Math.random() * Math.PI * 2;
       p.vRot = (Math.random() - 0.5) * 11.5;
       p.shape = i % 3 === 0 ? 0 : 1;
       p.sizeW = p.shape === 0 ? 2.5 + Math.random() * 2.4 : 5.0 + Math.random() * 4.6;
       p.sizeH = p.shape === 0 ? p.sizeW : 2.3 + Math.random() * 2.1;
-      p.bornAt = nowMs + (i % 6) * 18;
-      p.lifeMs = 1180 + Math.random() * 900;
+      p.bornAt = nowMs + (i % 7) * 20;
+      p.lifeMs = 1220 + Math.random() * 920;
       p.colorSlot = (i % 4) as 0 | 1 | 2 | 3;
     }
   }
@@ -1048,7 +1056,7 @@ export class ArenaRenderer {
     // Z12: In-match Character Emote Bubbles (above players, ball, and names)
     this.drawPlayerEmotes(ctx, m, players, nowMs);
 
-    // Z12.5: Goal celebration stadium light show (glow + pulsing spotlight rays) & pooled confetti/sparkles
+    // Z12.5: Behind-goal celebration glow & pooled confetti/sparkles
     if (this.goalBanner.active) {
       this.drawGoalBanner(ctx, m, nowMs);
     }
@@ -4163,7 +4171,12 @@ export class ArenaRenderer {
 
   private stepGoalConfetti(nowMs: number, dt: number): void {
     if (!this.goalBanner.active || this.reducedMotion || dt <= 0) return;
-    const drag = Math.exp(-2.15 * dt);
+    const dragX = Math.exp(-3.35 * dt);
+    const dragY = Math.exp(-1.9 * dt);
+    const isLeft = this.goalBanner.side === 'left';
+    const goalBackWorldX = isLeft ? -this.field.goalDepth : this.field.width + this.field.goalDepth;
+    const minClearance = 1.5;
+
     for (let i = 0; i < this.goalConfetti.length; i++) {
       const p = this.goalConfetti[i];
       if (!p.active) continue;
@@ -4174,18 +4187,26 @@ export class ArenaRenderer {
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vx *= drag;
-      p.vy *= drag;
+      // Keep particles strictly behind the back net (never spilling into goal pocket or pitch)
+      if (isLeft) {
+        const maxAllowedX = goalBackWorldX - minClearance;
+        if (p.x > maxAllowedX) p.x = maxAllowedX;
+      } else {
+        const minAllowedX = goalBackWorldX + minClearance;
+        if (p.x < minAllowedX) p.x = minAllowedX;
+      }
+      p.vx *= dragX;
+      p.vy *= dragY;
       p.rot += p.vRot * dt;
     }
   }
 
   /**
-   * Z12.5 Goal celebration stadium light show & pooled confetti/sparkles (v0.8.1):
-   * - Rhythmic pulsing stadium spotlight beams (8 rays) + goal mouth/back luminous glow & initial flash.
-   * - Enriched 46-particle pre-allocated confetti ribbon & twinkling sparkle burst (zero GC).
+   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.8.1):
+   * - Soft, understated behind-the-goal ambient glow (zero spotlight beams / rays onto the pitch).
+   * - 46-particle pre-allocated confetti ribbon & twinkling sparkle burst strictly behind the scored goal (zero GC).
    * - High contrast across classic / futsal / ice and all 15 team presets (including GS/FB/BJK & White).
-   * - Strictly zero shadowBlur; calm steady soft goal glow under prefers-reduced-motion.
+   * - Strictly zero shadowBlur; calm steady soft behind-goal glow under prefers-reduced-motion.
    */
   private drawGoalBanner(
     ctx: CanvasRenderingContext2D,
@@ -4209,12 +4230,9 @@ export class ArenaRenderer {
 
     const reduced = this.reducedMotion;
     const isLeft = this.goalBanner.side === 'left';
-    const inwardDir = isLeft ? 1 : -1;
-    const goalLineX = isLeft ? px : px + pw;
+    const outwardDir = isLeft ? -1 : 1;
     const goalBackX = isLeft ? px - gd : px + pw + gd;
-    const goalMidX = (goalLineX + goalBackX) * 0.5;
     const cy = py + ph * 0.5;
-    const goalTopY = cy - gw * 0.5;
 
     // Smooth entrance & smoothstep fade-out (never cuts off abruptly on countdown transition)
     const remaining = GOAL_CELEBRATION_DURATION_MS - elapsed;
@@ -4234,155 +4252,73 @@ export class ArenaRenderer {
     const accentB = preset.secondary ?? preset.bright;
     const highlightColor = preset.bright;
     const goldColor = ARENA_PALETTE.goalBannerGold;
-    const goldDeep = ARENA_PALETTE.goalBannerGoldDeep;
 
-    // Calm, steady soft light tone only under prefers-reduced-motion (no flashing, no confetti)
+    // Soft elliptical glow centered strictly behind the back net (never spilling beams onto the pitch)
+    const glowCenterX = goalBackX + outwardDir * Math.max(6 * s, gd * 0.34);
+    const glowRY = Math.max(gw * 0.62, gd * 1.4);
+    const glowRX = Math.max(gd * 0.85, m.wallMargin * s * 1.45);
+    const glowRatioX = glowRX / glowRY;
+
+    // Calm, steady soft behind-goal glow only under prefers-reduced-motion (no flashing, no confetti)
     if (reduced) {
-      const calmRadius = Math.max(gw * 0.78, gd * 2.2);
-      const calmGrad = ctx.createRadialGradient(goalMidX, cy, 0, goalMidX, cy, calmRadius);
-      calmGrad.addColorStop(0, accentB);
-      calmGrad.addColorStop(0.45, accentA);
-      calmGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
       ctx.save();
-      ctx.globalAlpha = masterAlpha * 0.24;
+      ctx.translate(glowCenterX, cy);
+      ctx.scale(glowRatioX, 1);
+      const calmGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, glowRY);
+      calmGrad.addColorStop(0, accentB);
+      calmGrad.addColorStop(0.5, accentA);
+      calmGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.globalAlpha = masterAlpha * 0.20;
       ctx.fillStyle = calmGrad;
       ctx.beginPath();
-      ctx.arc(goalMidX, cy, calmRadius, 0, Math.PI * 2);
+      ctx.arc(0, 0, glowRY, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
       return;
     }
 
-    // Rhythmic stadium light pulse + crisp initial goal flash envelope
+    // Gentle behind-goal pulse & crisp initial flash envelope
     const rawWave = 0.5 + 0.5 * Math.cos(elapsed * 0.001 * Math.PI * 2 * GOAL_LIGHT_PULSE_HZ);
     const pulseWave = rawWave * rawWave * (3 - 2 * rawWave);
     const flashT = elapsed < 360 ? 1 - elapsed / 360 : 0;
     const flashEnv = flashT * flashT;
     const timeDecay = clamp(1 - elapsed / (GOAL_CELEBRATION_DURATION_MS * 1.05), 0.28, 1);
 
-    // 1) Goal mouth & behind-goal stadium light glow (team colors + gold/white core + initial flash)
+    // 1) Soft, understated behind-goal ambient glow supporting the confetti (zero rays/beams)
     ctx.save();
-    const outerGlowR = Math.max(gw * 0.96, gd * 2.9);
-    const outerGrad = ctx.createRadialGradient(goalMidX, cy, gd * 0.12, goalMidX, cy, outerGlowR);
+    ctx.translate(glowCenterX, cy);
+    ctx.scale(glowRatioX, 1);
+    const outerGrad = ctx.createRadialGradient(0, 0, glowRY * 0.06, 0, 0, glowRY);
     outerGrad.addColorStop(0, accentB);
-    outerGrad.addColorStop(0.42, accentA);
-    outerGrad.addColorStop(0.75, goldDeep);
+    outerGrad.addColorStop(0.48, accentA);
     outerGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.globalAlpha = masterAlpha * (0.14 + 0.22 * pulseWave + 0.20 * flashEnv) * timeDecay;
+    ctx.globalAlpha = masterAlpha * (0.11 + 0.12 * pulseWave + 0.14 * flashEnv) * timeDecay;
     ctx.fillStyle = outerGrad;
     ctx.beginPath();
-    ctx.arc(goalMidX, cy, outerGlowR, 0, Math.PI * 2);
+    ctx.arc(0, 0, glowRY, 0, Math.PI * 2);
     ctx.fill();
-
-    // Warm golden-white inner stadium flash core inside the scored goal pocket
-    const coreGlowR = Math.max(gw * 0.56, gd * 1.55);
-    const coreGrad = ctx.createRadialGradient(goalMidX, cy, 0, goalMidX, cy, coreGlowR);
-    coreGrad.addColorStop(0, '#ffffff');
-    coreGrad.addColorStop(0.38, goldColor);
-    coreGrad.addColorStop(0.72, isDualColor ? accentB : highlightColor);
-    coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.globalAlpha = masterAlpha * (0.10 + 0.20 * pulseWave + 0.30 * flashEnv) * timeDecay;
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.arc(goalMidX, cy, coreGlowR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Soft vertical stadium wash bar hugging the goal back & mouth opening
-    const stripW = gd * 1.45;
-    const stripStartX = isLeft ? goalBackX - gd * 0.22 : goalBackX + gd * 0.22;
-    const stripEndX = stripStartX + inwardDir * stripW;
-    const stripGrad = ctx.createLinearGradient(stripStartX, cy, stripEndX, cy);
-    stripGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    stripGrad.addColorStop(0.28, '#ffffff');
-    stripGrad.addColorStop(0.55, accentB);
-    stripGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.globalAlpha = masterAlpha * (0.12 + 0.24 * pulseWave + 0.24 * flashEnv);
-    ctx.fillStyle = stripGrad;
-    const stripLeft = Math.min(stripStartX, stripEndX);
-    ctx.fillRect(stripLeft, goalTopY - 6 * s, stripW, gw + 12 * s);
     ctx.restore();
 
-    // 2) Expanded pulsing stadium spotlight beams sweeping from behind the scored goal onto the pitch
-    const beamBaseAlpha = masterAlpha * (0.09 + 0.24 * pulseWave + 0.18 * flashEnv) * timeDecay;
-    if (beamBaseAlpha > 0.01) {
-      const originX = goalBackX - inwardDir * (gd * 0.16);
-      const beamLen = Math.max(gw * 1.52, gd + 145 * s);
-      const rayCount = 8;
+    // Subtle warm golden-white inner accent glow hugging the back side of the net
+    const coreCenterX = goalBackX + outwardDir * Math.max(3 * s, gd * 0.18);
+    const coreRY = Math.max(gw * 0.40, gd * 0.95);
+    const coreRX = glowRX * 0.54;
+    ctx.save();
+    ctx.translate(coreCenterX, cy);
+    ctx.scale(coreRX / coreRY, 1);
+    const coreGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, coreRY);
+    coreGrad.addColorStop(0, '#ffffff');
+    coreGrad.addColorStop(0.42, goldColor);
+    coreGrad.addColorStop(0.78, isDualColor ? accentB : highlightColor);
+    coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.globalAlpha = masterAlpha * (0.07 + 0.10 * pulseWave + 0.16 * flashEnv) * timeDecay;
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, coreRY, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
-      ctx.save();
-      ctx.translate(originX, cy);
-      for (let i = 0; i < rayCount; i++) {
-        const norm = (i / (rayCount - 1)) * 2 - 1; // -1 .. +1
-        const sway = Math.sin(elapsed * 0.0042 + i * 0.95) * 0.085;
-        const baseAngle = (inwardDir > 0 ? 0 : Math.PI) + norm * 0.72 + sway;
-        const centerWeight = 1 - Math.abs(norm);
-        const spread = 0.072 + centerWeight * 0.046;
-        const rayLen = beamLen * (0.84 + centerWeight * 0.22 + 0.08 * pulseWave);
-        const tipX = Math.cos(baseAngle) * rayLen;
-        const tipY = Math.sin(baseAngle) * rayLen;
-
-        // Alternating phase wave gives a lively stadium floodlight sweep feel
-        const rayPhase =
-          0.5 + 0.5 * Math.sin(elapsed * 0.001 * Math.PI * 2 * GOAL_LIGHT_PULSE_HZ + (i % 2) * 0.85);
-        const rayGrad = ctx.createLinearGradient(0, 0, tipX, tipY);
-        const rootColor =
-          i % 4 === 0 ? '#ffffff' : i % 4 === 1 ? accentB : i % 4 === 2 ? goldColor : accentA;
-        const midColor = i % 2 === 0 ? accentA : isDualColor ? accentB : goldColor;
-        rayGrad.addColorStop(0, rootColor);
-        rayGrad.addColorStop(0.38, midColor);
-        rayGrad.addColorStop(0.76, accentB);
-        rayGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-
-        ctx.globalAlpha = beamBaseAlpha * (0.68 + 0.44 * rayPhase) * (0.78 + 0.32 * centerWeight);
-        ctx.fillStyle = rayGrad;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(
-          Math.cos(baseAngle - spread) * rayLen,
-          Math.sin(baseAngle - spread) * rayLen
-        );
-        ctx.lineTo(
-          Math.cos(baseAngle + spread) * rayLen,
-          Math.sin(baseAngle + spread) * rayLen
-        );
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Bright inner white-gold flash rays through goal mouth on flash crests
-      const crest = Math.max(flashEnv, pulseWave > 0.55 ? (pulseWave - 0.55) / 0.45 : 0);
-      if (crest > 0.05) {
-        const innerLen = Math.max(gw * 0.95, gd + 88 * s);
-        for (let k = -1; k <= 1; k += 2) {
-          const angle =
-            (inwardDir > 0 ? 0 : Math.PI) + k * 0.22 + Math.sin(elapsed * 0.006 + k) * 0.06;
-          const spread = 0.055;
-          const tipX = Math.cos(angle) * innerLen;
-          const tipY = Math.sin(angle) * innerLen;
-          const hotGrad = ctx.createLinearGradient(0, 0, tipX, tipY);
-          hotGrad.addColorStop(0, '#ffffff');
-          hotGrad.addColorStop(0.45, goldColor);
-          hotGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.globalAlpha = masterAlpha * crest * 0.28 * timeDecay;
-          ctx.fillStyle = hotGrad;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(
-            Math.cos(angle - spread) * innerLen,
-            Math.sin(angle - spread) * innerLen
-          );
-          ctx.lineTo(
-            Math.cos(angle + spread) * innerLen,
-            Math.sin(angle + spread) * innerLen
-          );
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    }
-
-    // 3) Enriched pooled team-color, gold & white confetti ribbons and twinkling sparkles (zero GC)
+    // 2) Pooled behind-goal team-color, gold & white confetti ribbons and twinkling sparkles (zero GC)
     let drewConfetti = false;
     for (let i = 0; i < this.goalConfetti.length; i++) {
       const p = this.goalConfetti[i];
