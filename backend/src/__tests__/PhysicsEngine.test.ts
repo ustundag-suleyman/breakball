@@ -366,11 +366,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.3 tuned physics constants (playerRadius=21, ballRadius=12.35, kickRange=45, -30% player / -20% ball speeds)', () => {
+  it('uses exact v0.4 tuned physics constants (playerRadius=21, ballRadius=11.73, kickRange=45, -30% player / -20% ball speeds)', () => {
     expect(PHYSICS.playerRadius).toBe(21);
-    expect(PHYSICS.ballRadius).toBe(12.35);
+    expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
-    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(11.65, 5);
+    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(12.27, 5);
     expect(PHYSICS.playerAcceleration).toBe(1470);
     expect(PHYSICS.playerMaxSpeed).toBe(220.5);
     expect(PHYSICS.dashImpulse).toBe(406);
@@ -528,7 +528,9 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(goal2.lastGoal?.assisterId).toBeNull();
     resumeAfterGoal();
 
-    // Goal 3: own goal (a2 -> b1 into B's own net, scoringTeam = A) => isOwnGoal = true, assister = null
+    // Goal 3: unlock Team B kickoff first, then own goal (a2 -> b1 into B's own net, scoringTeam = A) => isOwnGoal = true, assister = null
+    kickBallWith('b2');
+    advanceTicks(engine, 10);
     kickBallWith('a2');
     advanceTicks(engine, 10);
     kickBallWith('b1');
@@ -624,5 +626,196 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(tieSummary.playerStats.map((s) => s.playerId)).toEqual(['a2', 'a1', 'b1', 'b2']);
     expect(tieSummary.playerStats[0].isMvp).toBe(true);
     expect(tieSummary.playerStats.slice(1).every((s) => !s.isMvp)).toBe(true);
+  });
+
+  it('enforces post-goal kickoff rules: conceding team owns kickoff, barriers hold under dash, scoring team cannot touch/kick ball, clock pauses until touch', () => {
+    const engine = new PhysicsEngine(
+      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      twoPlayers
+    );
+    const midX = engine.field.width / 2;
+    const midY = engine.field.height / 2;
+    const minCircleDist = engine.field.centerCircleRadius + PHYSICS.playerRadius;
+
+    // 1. Initial 0-0 start has no kickoff lock
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
+    advancePastCountdown(engine);
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
+
+    // 2. Team A scores -> after celebration, Team B gets kickoff during countdown & playing
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = midY;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pA';
+      debug.ball.lastTouchedTeam = 'A';
+      const goalSnap = engine.step(FIXED_DT);
+      expect(goalSnap.phase).toBe('goal_scored');
+      expect(goalSnap.kickoffTeam).toBeNull();
+    }
+
+    const countdownSnap = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    expect(countdownSnap.phase).toBe('countdown');
+    expect(countdownSnap.kickoffTeam).toBe('B');
+
+    const playingSnap = advancePastCountdown(engine);
+    expect(playingSnap.phase).toBe('playing');
+    expect(playingSnap.kickoffTeam).toBe('B');
+    const pausedTime = playingSnap.timeRemaining;
+
+    // 3. Both teams try to dash across the halfway line (away from the ball vertically for B)
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      const pB = debug.players.get('pB')!;
+      pA.x = midX - PHYSICS.playerRadius - 10;
+      pA.y = 80;
+      pB.x = midX + PHYSICS.playerRadius + 10;
+      pB.y = 80;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, dash: true }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: -1, dash: true }));
+    const afterDash = advanceTicks(engine, 45);
+    const pAAfterHalf = afterDash.players.find((p) => p.id === 'pA')!;
+    const pBAfterHalf = afterDash.players.find((p) => p.id === 'pB')!;
+
+    expect(afterDash.kickoffTeam).toBe('B');
+    expect(pAAfterHalf.x).toBeLessThanOrEqual(midX - PHYSICS.playerRadius + 0.05);
+    expect(pBAfterHalf.x).toBeGreaterThanOrEqual(midX + PHYSICS.playerRadius - 0.05);
+
+    // Match clock must remain frozen while awaiting kickoff touch
+    expect(afterDash.timeRemaining).toBe(pausedTime);
+
+    // 4. Scoring team (A) dashes straight into the center circle -> blocked outside circle & own half
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = midX - minCircleDist - 10;
+      pA.y = midY;
+      pA.vx = 0;
+      pA.vy = 0;
+      pA.dashCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, dash: false }));
+    engine.step(FIXED_DT);
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, dash: true, kick: true }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: 0, dash: false }));
+    const circleSnap = advanceTicks(engine, 30);
+    const pACircle = circleSnap.players.find((p) => p.id === 'pA')!;
+    const distFromCenter = Math.hypot(pACircle.x - midX, pACircle.y - midY);
+    expect(distFromCenter).toBeGreaterThanOrEqual(minCircleDist - 0.05);
+    expect(pACircle.x).toBeLessThanOrEqual(midX - PHYSICS.playerRadius + 0.05);
+    expect(circleSnap.ball.x).toBe(midX);
+    expect(circleSnap.ball.y).toBe(midY);
+    expect(circleSnap.ball.vx).toBe(0);
+    expect(circleSnap.kickoffTeam).toBe('B');
+    expect(circleSnap.timeRemaining).toBe(pausedTime);
+
+    // Double-layer guard: even if placed directly beside the ball, scoring team (A) cannot kick or collide with ball
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = midX - 25;
+      pA.y = midY;
+      pA.vx = 250;
+      pA.vy = 0;
+      pA.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, kick: true }));
+    const blockedKickSnap = engine.step(FIXED_DT);
+    const pABlocked = blockedKickSnap.players.find((p) => p.id === 'pA')!;
+    expect(pABlocked.kickTriggered).toBe(false);
+    expect(blockedKickSnap.ball.vx).toBe(0);
+    expect(blockedKickSnap.ball.vy).toBe(0);
+    expect(blockedKickSnap.ball.lastTouchedBy).toBeNull();
+    expect(blockedKickSnap.kickoffTeam).toBe('B');
+    expect(Math.hypot(pABlocked.x - midX, pABlocked.y - midY)).toBeGreaterThanOrEqual(
+      minCircleDist - 0.05
+    );
+
+    // 5. Kickoff team (B) kicks the ball from own half -> kickoff unlocks, clock resumes, A can cross midline
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = midX + PHYSICS.kickRange - 5;
+      pB.y = midY;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 0, kick: false }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: -1, kick: true }));
+    const kickUnlockSnap = engine.step(FIXED_DT);
+    expect(kickUnlockSnap.kickoffTeam).toBeNull();
+    expect(kickUnlockSnap.ball.vx).toBeLessThan(-300);
+    expect(kickUnlockSnap.players.find((p) => p.id === 'pB')!.kickTriggered).toBe(true);
+
+    // Advance after unlock: clock counts down and Team A can cross into B's half freely
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = midX - PHYSICS.playerRadius;
+      pA.y = 100;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, kick: false }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: 0, kick: false }));
+    const openPlaySnap = advanceTicks(engine, 40);
+    expect(openPlaySnap.kickoffTeam).toBeNull();
+    expect(openPlaySnap.timeRemaining).toBeLessThan(pausedTime);
+    expect(openPlaySnap.players.find((p) => p.id === 'pA')!.x).toBeGreaterThan(midX + 10);
+
+    // 6. Team B scores -> Team A gets kickoff, and unlocks via physical body touch (no kick)
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = -PHYSICS.ballRadius - 2;
+      debug.ball.y = midY;
+      debug.ball.vx = -100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pB';
+      debug.ball.lastTouchedTeam = 'B';
+      engine.step(FIXED_DT);
+    }
+    const cdA = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    expect(cdA.phase).toBe('countdown');
+    expect(cdA.kickoffTeam).toBe('A');
+
+    const playA = advancePastCountdown(engine);
+    expect(playA.phase).toBe('playing');
+    expect(playA.kickoffTeam).toBe('A');
+    const pausedTimeA = playA.timeRemaining;
+
+    // Team A approaches ball from own half without kicking -> physical collision unlocks kickoff
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = midX - PHYSICS.playerRadius - PHYSICS.ballRadius - 2;
+      pA.y = midY;
+      pA.vx = 180;
+      pA.vy = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1, kick: false }));
+    engine.setPlayerInput('pB', createBaseInput({ moveX: -1, kick: false }));
+    const touchUnlockSnap = advanceTicks(engine, 5);
+    expect(touchUnlockSnap.kickoffTeam).toBeNull();
+    expect(touchUnlockSnap.ball.vx).toBeGreaterThan(0);
+    expect(touchUnlockSnap.ball.lastTouchedBy).toBe('pA');
+    expect(touchUnlockSnap.timeRemaining).toBeLessThan(pausedTimeA);
+
+    // 7. Defensive unlock: if kickoff team has no remaining players, kickoffTeam clears to null
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = midY;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      engine.step(FIXED_DT);
+    }
+    advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    advancePastCountdown(engine);
+    expect(engine.getSnapshot().kickoffTeam).toBe('B');
+    engine.removePlayer('pB');
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
   });
 });

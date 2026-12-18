@@ -348,6 +348,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       timeRemaining: 179.98333,
       overtimeElapsed: 12.346,
       countdownRemaining: 2.984,
+      kickoffTeam: 'B',
       score: { A: 1, B: 2 },
       lastGoal: null,
       winner: null,
@@ -387,6 +388,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.timeRemaining).toBe(179.98);
     expect(compacted.overtimeElapsed).toBe(12.35);
     expect(compacted.countdownRemaining).toBe(2.98);
+    expect(compacted.kickoffTeam).toBe('B');
     expect(compacted.ball.x).toBe(480.5);
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
     expect(compacted.ball.vx).toBe(312.7);

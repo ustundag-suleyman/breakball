@@ -10,7 +10,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.3';
+export const APP_VERSION = 'v0.4';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -100,7 +100,7 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
 
 export const PHYSICS = {
   playerRadius: 21,
-  ballRadius: 12.35,
+  ballRadius: 11.73,
   playerMass: 2.2,
   ballMass: 1.0,
 

@@ -40,7 +40,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.3');
+    expect(APP_VERSION).toBe('v0.4');
     expect(TEAM_COLOR_PRESETS).toHaveLength(12);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);

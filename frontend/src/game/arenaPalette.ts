@@ -104,7 +104,7 @@ export const ARENA_PALETTE = {
   localRing: '#34e073',
   localRingStroke: '#00B444',
 
-  // v0.3 Daha Belirgin Sıkı Space Vuruş Halkası (shadowBlur YOK)
+  // Daha Belirgin Sıkı Space Vuruş Halkası (shadowBlur YOK)
   kickHaloLocal: 'rgba(52, 224, 115, 0.36)',
   kickRingLocal: 'rgba(110, 252, 160, 0.94)',
   kickInnerEdgeLocal: 'rgba(255, 255, 255, 0.72)',
@@ -112,7 +112,12 @@ export const ARENA_PALETTE = {
   kickRingOther: 'rgba(248, 250, 252, 0.84)',
   kickShockwave: '#34e073',
 
-  // v0.3 2 İfadeli Göz Renkleri
+  // Santra Bariyeri Renkleri (3 saha temasında yüksek kontrast, shadowBlur YOK)
+  kickoffBarrierBacking: 'rgba(5, 10, 14, 0.44)',
+  kickoffLockedFill: 'rgba(6, 12, 18, 0.28)',
+  kickoffLockedStroke: 'rgba(248, 250, 252, 0.76)',
+
+  // 2 İfadeli Göz Renkleri
   eyeSclera: '#ffffff',
   eyeStroke: 'rgba(9, 18, 13, 0.62)',
   eyePupil: '#07100b',

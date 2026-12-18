@@ -1922,6 +1922,98 @@ button {
   50% { box-shadow: 0 0 16px 2px rgba(251, 191, 36, 0.35); }
 }
 
+.kickoff-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 5px 13px;
+  border-radius: var(--radius-full);
+  background: var(--bg-glass);
+  backdrop-filter: var(--blur-glass);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-hud);
+  line-height: 1.2;
+}
+
+.kickoff-hud-badge.team-A {
+  border-color: var(--team-a-border);
+  background: linear-gradient(180deg, var(--team-a-tint), var(--bg-glass));
+}
+
+.kickoff-hud-badge.team-B {
+  border-color: var(--team-b-border);
+  background: linear-gradient(180deg, var(--team-b-tint), var(--bg-glass));
+}
+
+.kickoff-hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: kickoffDotPulse 1.6s ease-in-out infinite;
+}
+
+.kickoff-hud-badge.team-A .kickoff-hud-dot {
+  background: var(--team-a);
+  box-shadow: 0 0 8px var(--team-a-border);
+}
+
+.kickoff-hud-badge.team-B .kickoff-hud-dot {
+  background: var(--team-b);
+  box-shadow: 0 0 8px var(--team-b-border);
+}
+
+.kickoff-hud-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.kickoff-hud-team-name {
+  max-width: 136px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kickoff-hud-badge.team-A .kickoff-hud-team-name {
+  color: var(--team-a-bright);
+}
+
+.kickoff-hud-badge.team-B .kickoff-hud-team-name {
+  color: var(--team-b-bright);
+}
+
+.kickoff-hud-sep {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.kickoff-hud-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+@keyframes kickoffDotPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.22); opacity: 0.72; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .golden-goal-badge,
+  .kickoff-hud-dot {
+    animation: none;
+  }
+}
+
 /* Right-top Utility HUD */
 .match-utility-hud {
   position: fixed;
@@ -2566,6 +2658,20 @@ button {
 
   .score-team-label {
     display: none;
+  }
+
+  .kickoff-hud-badge {
+    padding: 4px 10px;
+    gap: 6px;
+  }
+
+  .kickoff-hud-title,
+  .kickoff-hud-sub {
+    font-size: 10.5px;
+  }
+
+  .kickoff-hud-team-name {
+    max-width: 92px;
   }
 
   .mobile-match-hint {

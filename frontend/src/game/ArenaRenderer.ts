@@ -182,12 +182,12 @@ function drawRoundedRectPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.3):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.4):
  * - Zero shadowBlur in hot render loop
- * - Pre-rendered player disc (r=21) & ball sprites (zero per-frame gradient allocations)
+ * - Pre-rendered player disc (r=21) & ball (r=11.73) sprites (zero per-frame gradient allocations)
  * - Cached offscreen static pitch for 3 themes: classic / futsal / ice (Z0-Z4)
- * - Dynamic 1D spring-mass elastic goal nets (Z5)
- * - Prominent 3-layer Space kick ring (Z8) & expressive 2-eye characters (Z9)
+ * - Dynamic 1D spring-mass elastic goal nets (Z5) & post-goal kickoff barrier visuals
+ * - Prominent 3-layer Space kick ring (Z8) & expressive animated 2-eye characters (Z9)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
@@ -235,6 +235,9 @@ export class ArenaRenderer {
   private readonly renderBall: RenderBall = { x: 0, y: 0, vx: 0, vy: 0 };
   private readonly clampOut = { x: 0, y: 0 };
   private readonly playerEyeStates = new Map<string, PlayerEyeState>();
+  private readonly kickoffDashLine: [number, number] = [10, 7];
+  private readonly kickoffDashArc: [number, number] = [8, 6];
+  private readonly emptyDash: number[] = [];
 
   constructor(
     field: FieldConfig,
@@ -584,6 +587,16 @@ export class ArenaRenderer {
       return;
     }
 
+    const kickoffTeam = snap.kickoffTeam ?? null;
+    const kickoffActive =
+      kickoffTeam !== null &&
+      (snap.phase === 'countdown' || snap.phase === 'playing' || snap.phase === 'overtime');
+
+    // Z5.5: Post-goal kickoff barrier (halfway line + center circle lock/invite)
+    if (kickoffActive && kickoffTeam) {
+      this.drawKickoffBarrier(ctx, m, kickoffTeam, nowMs);
+    }
+
     this.computeInterpolatedState(nowMs);
     const ball = this.renderBall;
     const players = this.renderPlayers;
@@ -615,6 +628,11 @@ export class ArenaRenderer {
 
     // Z9: Pre-rendered Player Discs & Expressive Animated Eyes
     this.drawPlayers(ctx, m, players, ball, nowMs, dt);
+
+    // Z9.5: Kickoff ball invite ring while waiting for kickoff touch in live play
+    if (kickoffTeam && (snap.phase === 'playing' || snap.phase === 'overtime')) {
+      this.drawKickoffBallRing(ctx, m, ball, kickoffTeam, nowMs);
+    }
 
     // Z10: Pre-rendered Ball & Goalposts
     this.drawBall(ctx, m, ball);
@@ -1130,7 +1148,7 @@ export class ArenaRenderer {
 
   private createBallSprite(scale: number, dpr: number, ballStroke: string): CachedSprite | null {
     const r = PHYSICS.ballRadius * scale;
-    const strokeW = Math.max(1.5, 2 * scale);
+    const strokeW = Math.max(1.4, 1.85 * scale);
     const pad = Math.ceil(strokeW + 3 * scale + 2);
     const halfSize = Math.ceil(r + pad);
     const logicalSize = halfSize * 2;
@@ -1159,7 +1177,7 @@ export class ArenaRenderer {
 
     ctx.fillStyle = ARENA_PALETTE.ballHighlight;
     ctx.beginPath();
-    ctx.arc(cx - r * 0.32, cy - r * 0.32, Math.max(1.6, r * 0.24), 0, Math.PI * 2);
+    ctx.arc(cx - r * 0.32, cy - r * 0.32, Math.max(1.4, r * 0.24), 0, Math.PI * 2);
     ctx.fill();
 
     ctx.lineWidth = strokeW;
@@ -1315,6 +1333,162 @@ export class ArenaRenderer {
     ctx.stroke();
   }
 
+  /**
+   * Z5.5 Post-goal kickoff barrier:
+   * - Halfway line dashed barrier (0..field.height)
+   * - Locked semi-circle on the scoring team's side (forbidden zone)
+   * - Soft inviting highlight on the kickoff team's semi-circle
+   * Zero shadowBlur, zero per-frame array/object allocations.
+   */
+  private drawKickoffBarrier(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    kickoffTeam: TeamId,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const f = this.field;
+    const cx = m.pitchOriginX + f.width * 0.5 * s;
+    const cy = m.pitchOriginY + f.height * 0.5 * s;
+    const py = m.pitchOriginY;
+    const ph = f.height * s;
+    const ccr = f.centerCircleRadius * s;
+    const kickoffPreset = kickoffTeam === 'A' ? this.teamAColor : this.teamBColor;
+
+    // Team A defends left half, Team B defends right half.
+    // When kickoffTeam === 'A', Team B (right half: -PI/2..PI/2) is locked out of center circle.
+    // When kickoffTeam === 'B', Team A (left half: PI/2..3*PI/2) is locked out of center circle.
+    const lockedStart = kickoffTeam === 'A' ? -Math.PI * 0.5 : Math.PI * 0.5;
+    const lockedEnd = kickoffTeam === 'A' ? Math.PI * 0.5 : Math.PI * 1.5;
+    const inviteStart = lockedEnd;
+    const inviteEnd = lockedStart + Math.PI * 2;
+
+    const pulse = this.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(nowMs * 0.005);
+
+    this.kickoffDashLine[0] = Math.max(7, 10 * s);
+    this.kickoffDashLine[1] = Math.max(5, 7 * s);
+    this.kickoffDashArc[0] = Math.max(6, 8 * s);
+    this.kickoffDashArc[1] = Math.max(4.5, 6 * s);
+
+    ctx.save();
+
+    // 1) Locked half of center circle (subtle dark barrier fill + high-contrast dashed arc)
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, ccr, lockedStart, lockedEnd);
+    ctx.closePath();
+    ctx.fillStyle = ARENA_PALETTE.kickoffLockedFill;
+    ctx.fill();
+
+    // Backing stroke for readability across classic / futsal / ice themes
+    ctx.beginPath();
+    ctx.arc(cx, cy, ccr, lockedStart, lockedEnd);
+    ctx.strokeStyle = ARENA_PALETTE.kickoffBarrierBacking;
+    ctx.lineWidth = Math.max(3.6, 4.4 * s);
+    ctx.stroke();
+
+    ctx.setLineDash(this.kickoffDashArc);
+    ctx.beginPath();
+    ctx.arc(cx, cy, ccr, lockedStart, lockedEnd);
+    ctx.strokeStyle = ARENA_PALETTE.kickoffLockedStroke;
+    ctx.lineWidth = Math.max(2.0, 2.4 * s);
+    ctx.stroke();
+    ctx.setLineDash(this.emptyDash);
+
+    // 2) Inviting half of center circle on kickoff team's side
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, ccr, inviteStart, inviteEnd);
+    ctx.closePath();
+    ctx.globalAlpha = 0.11 + pulse * 0.05;
+    ctx.fillStyle = kickoffPreset.primary;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, ccr, inviteStart, inviteEnd);
+    ctx.globalAlpha = 0.54 + pulse * 0.24;
+    ctx.strokeStyle = kickoffPreset.bright;
+    ctx.lineWidth = Math.max(2.0, 2.4 * s);
+    ctx.stroke();
+
+    // 3) Halfway line barrier (0..field.height) with dark backing + dashed team-bright line
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, py);
+    ctx.lineTo(cx, py + ph);
+    ctx.strokeStyle = ARENA_PALETTE.kickoffBarrierBacking;
+    ctx.lineWidth = Math.max(3.8, 4.6 * s);
+    ctx.stroke();
+
+    ctx.setLineDash(this.kickoffDashLine);
+    ctx.globalAlpha = 0.86;
+    ctx.beginPath();
+    ctx.moveTo(cx, py);
+    ctx.lineTo(cx, py + ph);
+    ctx.strokeStyle = kickoffPreset.bright;
+    ctx.lineWidth = Math.max(2.0, 2.5 * s);
+    ctx.stroke();
+
+    ctx.setLineDash(this.emptyDash);
+    ctx.restore();
+  }
+
+  /**
+   * Z9.5 Calm kickoff invite ring around the ball while waiting for the kickoff touch.
+   * Fixed ring under prefers-reduced-motion; strictly no shadowBlur.
+   */
+  private drawKickoffBallRing(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    ball: RenderBall,
+    kickoffTeam: TeamId,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const sx = this.worldToScreenX(ball.x, m);
+    const sy = this.worldToScreenY(ball.y, m);
+    const preset = kickoffTeam === 'A' ? this.teamAColor : this.teamBColor;
+
+    ctx.save();
+    if (this.reducedMotion) {
+      const ringR = (PHYSICS.ballRadius + 6.5) * s;
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = preset.primary;
+      ctx.lineWidth = Math.max(3.8, 4.6 * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.82;
+      ctx.strokeStyle = preset.bright;
+      ctx.lineWidth = Math.max(1.8, 2.2 * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.0055);
+      const outerR = (PHYSICS.ballRadius + 7.5 + pulse * 5.0) * s;
+      const innerR = (PHYSICS.ballRadius + 5.2 + pulse * 2.6) * s;
+
+      // Outer soft pulse halo
+      ctx.globalAlpha = (1 - pulse) * 0.34;
+      ctx.strokeStyle = preset.primary;
+      ctx.lineWidth = Math.max(2.6, 3.2 * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner calm team-colored ring
+      ctx.globalAlpha = 0.62 + (1 - pulse) * 0.28;
+      ctx.strokeStyle = preset.bright;
+      ctx.lineWidth = Math.max(1.8, 2.2 * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   private drawGroundEffects(
     ctx: CanvasRenderingContext2D,
     m: LayoutMetrics,
@@ -1340,7 +1514,7 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // Z6 v0.3 Crisp Kick Shockwaves (165ms, ease-out, playerRadius+3.5 -> playerRadius+19, NO shadowBlur)
+    // Z6 Crisp Kick Shockwaves (165ms, ease-out, playerRadius+3.5 -> playerRadius+19, NO shadowBlur)
     for (let i = 0; i < this.kickShockwaves.length; i++) {
       const wave = this.kickShockwaves[i];
       const progress = clamp((nowMs - wave.createdAt) / 165, 0, 1);
@@ -1414,7 +1588,7 @@ export class ArenaRenderer {
     ctx.beginPath();
     ctx.ellipse(
       this.worldToScreenX(ball.x, m),
-      this.worldToScreenY(ball.y, m) + 3 * s,
+      this.worldToScreenY(ball.y, m) + 2.7 * s,
       ballR * 0.96,
       ballR * 0.74,
       0,
@@ -1425,7 +1599,7 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z8 v0.3 Prominent Tight 3-Layer Space Kick Ring (playerRadius + 1.8..4.5px).
+   * Z8 Prominent Tight 3-Layer Space Kick Ring (playerRadius + 1.8..4.5px).
    * Strictly NO shadowBlur and NO fill to preserve 60-240 Hz fluidity across all 3 field themes.
    */
   private drawKickRings(
@@ -1559,7 +1733,7 @@ export class ArenaRenderer {
         ctx.stroke();
       }
 
-      // Z9 v0.3: 2 expressive animated eyes (sclera follows facing, pupils track ball + natural blink)
+      // Z9: 2 expressive animated eyes (sclera follows facing, pupils track ball + natural blink)
       const fLen = Math.hypot(p.facingX, p.facingY) || 1;
       const fx = p.facingX / fLen;
       const fy = p.facingY / fLen;

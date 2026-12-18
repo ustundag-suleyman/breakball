@@ -43,6 +43,7 @@ export interface MatchHudState {
   timeRemainingSec: number;
   overtimeElapsedSec: number;
   countdownSec: number;
+  kickoffTeam: TeamId | null;
   scoreA: number;
   scoreB: number;
   lastGoal: GoalRecord | null;
@@ -109,6 +110,7 @@ function snapshotToHud(snapshot: MatchSnapshot): MatchHudState {
     timeRemainingSec: Math.max(0, Math.ceil(snapshot.timeRemaining)),
     overtimeElapsedSec: Math.max(0, Math.floor(snapshot.overtimeElapsed)),
     countdownSec: Math.max(0, Math.ceil(snapshot.countdownRemaining)),
+    kickoffTeam: snapshot.kickoffTeam ?? null,
     scoreA: snapshot.score.A,
     scoreB: snapshot.score.B,
     lastGoal: snapshot.lastGoal,
@@ -123,6 +125,7 @@ function isSameHud(a: MatchHudState | null, b: MatchHudState): boolean {
     a.timeRemainingSec === b.timeRemainingSec &&
     a.overtimeElapsedSec === b.overtimeElapsedSec &&
     a.countdownSec === b.countdownSec &&
+    a.kickoffTeam === b.kickoffTeam &&
     a.scoreA === b.scoreA &&
     a.scoreB === b.scoreB &&
     a.winner === b.winner &&

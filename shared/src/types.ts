@@ -183,6 +183,8 @@ export interface MatchSnapshot {
   overtimeElapsed: number;
   /** Remaining kickoff/post-goal countdown seconds */
   countdownRemaining: number;
+  /** Post-goal kickoff lock: team allowed to take kickoff, or null during open play */
+  kickoffTeam: TeamId | null;
   score: {
     A: number;
     B: number;

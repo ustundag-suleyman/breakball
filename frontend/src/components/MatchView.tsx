@@ -274,6 +274,19 @@ export function MatchView({
   const isOvertime = phase === 'overtime';
   const isWarningClock = !isOvertime && (hud?.timeRemainingSec ?? 180) <= 10;
 
+  const kickoffTeam = hud?.kickoffTeam ?? null;
+  const showKickoffBadge =
+    !endSummary &&
+    kickoffTeam !== null &&
+    (phase === 'countdown' || phase === 'playing' || phase === 'overtime');
+  const kickoffTeamName =
+    kickoffTeam === 'A' ? teamAName : kickoffTeam === 'B' ? teamBName : '';
+  const kickoffSubtext = isSpectator
+    ? 'Santra bekleniyor'
+    : myPlayer?.role === kickoffTeam
+      ? 'Topa dokunarak başlat'
+      : 'Rakip santrası bekleniyor';
+
   const fpsTier = fps !== null ? getFpsTier(fps) : 'good';
   const pingTier = pingMs !== null ? getPingTier(pingMs) : 'good';
   const inputSuspended = chatOpen || menuOpen || endSummary !== null;
@@ -335,6 +348,26 @@ export function MatchView({
         {isOvertime && (
           <div className="golden-goal-badge" role="status">
             ★ ALTIN GOL — İLK GOL KAZANIR
+          </div>
+        )}
+
+        {showKickoffBadge && kickoffTeam && (
+          <div
+            className={`kickoff-hud-badge team-${kickoffTeam}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="kickoff-hud-dot" aria-hidden="true" />
+            <span className="kickoff-hud-title">
+              SANTRA:{' '}
+              <span className="kickoff-hud-team-name" title={kickoffTeamName}>
+                {kickoffTeamName}
+              </span>
+            </span>
+            <span className="kickoff-hud-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="kickoff-hud-sub">{kickoffSubtext}</span>
           </div>
         )}
       </div>

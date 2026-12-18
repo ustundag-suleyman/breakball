@@ -98,6 +98,7 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
     timeRemaining: round2(snapshot.timeRemaining),
     overtimeElapsed: round2(snapshot.overtimeElapsed),
     countdownRemaining: round2(snapshot.countdownRemaining),
+    kickoffTeam: snapshot.kickoffTeam,
     score: {
       A: snapshot.score.A,
       B: snapshot.score.B,
@@ -170,6 +171,7 @@ interface InternalRoom {
   ticksSinceBroadcast: number;
   lastBroadcastPhase: MatchPhase | null;
   lastBroadcastScore: { A: number; B: number } | null;
+  lastBroadcastKickoffTeam: TeamId | null;
   pendingEvents: GameSoundEvent[];
   pendingKickTriggered: Set<string>;
   pendingDashTriggered: Set<string>;
@@ -293,6 +295,7 @@ export class RoomManager {
       ticksSinceBroadcast: 0,
       lastBroadcastPhase: null,
       lastBroadcastScore: null,
+      lastBroadcastKickoffTeam: null,
       pendingEvents: [],
       pendingKickTriggered: new Set(),
       pendingDashTriggered: new Set(),
@@ -821,6 +824,7 @@ export class RoomManager {
     room.ticksSinceBroadcast = 0;
     room.lastBroadcastPhase = null;
     room.lastBroadcastScore = null;
+    room.lastBroadcastKickoffTeam = null;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -1042,6 +1046,7 @@ export class RoomManager {
     room.ticksSinceBroadcast = 0;
     room.lastBroadcastPhase = initialSnapshot.phase;
     room.lastBroadcastScore = { ...initialSnapshot.score };
+    room.lastBroadcastKickoffTeam = initialSnapshot.kickoffTeam;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -1160,6 +1165,7 @@ export class RoomManager {
     room.ticksSinceBroadcast = 0;
     room.lastBroadcastPhase = snapshot.phase;
     room.lastBroadcastScore = { ...snapshot.score };
+    room.lastBroadcastKickoffTeam = snapshot.kickoffTeam;
 
     return compactSnapshotForNetwork(merged);
   }
@@ -1203,12 +1209,13 @@ export class RoomManager {
       room.lastBroadcastScore !== null &&
       (snapshot.score.A !== room.lastBroadcastScore.A ||
         snapshot.score.B !== room.lastBroadcastScore.B);
+    const kickoffChanged = snapshot.kickoffTeam !== room.lastBroadcastKickoffTeam;
     const hasCriticalEvents =
       room.pendingEvents.length > 0 ||
       room.pendingKickTriggered.size > 0 ||
       room.pendingDashTriggered.size > 0;
 
-    if (hasCriticalEvents || phaseChanged || scoreChanged) {
+    if (hasCriticalEvents || phaseChanged || scoreChanged || kickoffChanged) {
       const outbound = this.flushOutboundSnapshot(room, snapshot);
       this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
     } else if (room.ticksSinceBroadcast >= SNAPSHOT_INTERVAL_TICKS) {

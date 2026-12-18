@@ -95,6 +95,8 @@ export class PhysicsEngine {
   private winner: TeamId | null = null;
   private endReason: MatchEndReason | null = null;
   private pendingEndReason: MatchEndReason | null = null;
+  private kickoffTeam: TeamId | null = null;
+  private pendingKickoffTeam: TeamId | null = null;
   private finishedEmitted = false;
 
   private ball: BallState;
@@ -233,6 +235,9 @@ export class PhysicsEngine {
 
   public removePlayer(playerId: string): void {
     this.players.delete(playerId);
+    if (this.kickoffTeam !== null && this.getTeamCount(this.kickoffTeam) === 0) {
+      this.kickoffTeam = null;
+    }
   }
 
   public getTeamCount(team: TeamId): number {
@@ -247,6 +252,8 @@ export class PhysicsEngine {
     this.phase = 'finished';
     this.winner = winner;
     this.endReason = reason;
+    this.kickoffTeam = null;
+    this.pendingKickoffTeam = null;
     this.finishedEmitted = true;
     this.tickEvents.push({ type: 'whistle_end' });
     return this.getEndSummary();
@@ -418,26 +425,43 @@ export class PhysicsEngine {
     }
 
     // Active play: 'playing' or 'overtime'
-    this.durationPlayedSeconds += dt;
+    if (this.kickoffTeam !== null && this.getTeamCount(this.kickoffTeam) === 0) {
+      this.kickoffTeam = null;
+    }
+
+    const clockActiveBeforePhysics = this.kickoffTeam === null;
+    if (clockActiveBeforePhysics) {
+      this.durationPlayedSeconds += dt;
+    }
+
     this.stepActivePhysics(dt);
+
+    if (!clockActiveBeforePhysics && this.kickoffTeam === null) {
+      this.durationPlayedSeconds += dt;
+    }
+
     this.checkGoalScored();
 
     if (this.phase === 'playing') {
-      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-      if (this.timeRemaining <= 1e-6) {
-        this.timeRemaining = 0;
-        if (this.score.A !== this.score.B) {
-          this.phase = 'finished';
-          this.winner = this.score.A > this.score.B ? 'A' : 'B';
-          this.endReason = 'time_up';
-          this.tickEvents.push({ type: 'whistle_end' });
-        } else {
-          this.phase = 'overtime';
-          this.tickEvents.push({ type: 'overtime_start' });
+      if (this.kickoffTeam === null) {
+        this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+        if (this.timeRemaining <= 1e-6) {
+          this.timeRemaining = 0;
+          if (this.score.A !== this.score.B) {
+            this.phase = 'finished';
+            this.winner = this.score.A > this.score.B ? 'A' : 'B';
+            this.endReason = 'time_up';
+            this.tickEvents.push({ type: 'whistle_end' });
+          } else {
+            this.phase = 'overtime';
+            this.tickEvents.push({ type: 'overtime_start' });
+          }
         }
       }
     } else if (this.phase === 'overtime') {
-      this.overtimeElapsed += dt;
+      if (this.kickoffTeam === null) {
+        this.overtimeElapsed += dt;
+      }
     }
 
     return this.buildSnapshot(serverTime);
@@ -507,11 +531,17 @@ export class PhysicsEngine {
         this.phase = 'finished';
         this.endReason = this.pendingEndReason;
         this.pendingEndReason = null;
+        this.pendingKickoffTeam = null;
+        this.kickoffTeam = null;
         this.tickEvents.push({ type: 'whistle_end' });
         return;
       }
 
       this.resetKickoffPositions();
+      const nextKickoff = this.pendingKickoffTeam;
+      this.pendingKickoffTeam = null;
+      this.kickoffTeam =
+        nextKickoff !== null && this.getTeamCount(nextKickoff) > 0 ? nextKickoff : null;
       this.countdownRemaining = KICKOFF_COUNTDOWN_SECONDS;
       this.lastCountdownSecond = Math.ceil(KICKOFF_COUNTDOWN_SECONDS);
       this.phase = 'countdown';
@@ -617,6 +647,7 @@ export class PhysicsEngine {
     if (allowActions) {
       for (const player of playerList) {
         if (!player.kickActive || player.kickCooldownMs > 0) continue;
+        if (this.kickoffTeam !== null && player.team !== this.kickoffTeam) continue;
 
         const dx = this.ball.x - player.x;
         const dy = this.ball.y - player.y;
@@ -639,6 +670,9 @@ export class PhysicsEngine {
           }
 
           this.recordBallTouch(player);
+          if (this.kickoffTeam !== null && player.team === this.kickoffTeam) {
+            this.kickoffTeam = null;
+          }
           player.kickCooldownMs = PHYSICS.kickCooldownMs;
           player.kickTriggered = true;
 
@@ -674,6 +708,10 @@ export class PhysicsEngine {
 
       // Player-Ball collisions
       for (const player of playerList) {
+        if (allowActions && this.kickoffTeam !== null && player.team !== this.kickoffTeam) {
+          continue;
+        }
+
         const collided = this.resolveCircleCircle(
           player,
           PHYSICS.playerRadius,
@@ -686,6 +724,9 @@ export class PhysicsEngine {
 
         if (collided) {
           this.recordBallTouch(player);
+          if (allowActions && this.kickoffTeam !== null && player.team === this.kickoffTeam) {
+            this.kickoffTeam = null;
+          }
           if (emitSounds) {
             const impactSpeed = Math.hypot(this.ball.vx - player.vx, this.ball.vy - player.vy);
             if (impactSpeed > 90) {
@@ -700,11 +741,66 @@ export class PhysicsEngine {
         }
       }
 
-      // World boundaries (walls, rounded corners, goal posts, goal nets)
+      // World boundaries (walls, rounded corners, goal posts, goal nets) & kickoff barriers
       for (const player of playerList) {
         this.resolveWorldBounds(player, PHYSICS.playerRadius, false, false);
+        if (allowActions && this.kickoffTeam !== null) {
+          this.resolveKickoffConstraints(player);
+        }
       }
       this.resolveWorldBounds(this.ball, PHYSICS.ballRadius, true, emitSounds);
+    }
+  }
+
+  private resolveKickoffConstraints(player: InternalPlayer): void {
+    if (this.kickoffTeam === null) return;
+
+    const midX = this.field.width / 2;
+    const midY = this.field.height / 2;
+    const r = PHYSICS.playerRadius;
+
+    const clampHalfwayLine = (): void => {
+      if (player.team === 'A') {
+        const maxX = midX - r;
+        if (player.x > maxX) {
+          player.x = maxX;
+          if (player.vx > 0) player.vx = 0;
+        }
+      } else {
+        const minX = midX + r;
+        if (player.x < minX) {
+          player.x = minX;
+          if (player.vx < 0) player.vx = 0;
+        }
+      }
+    };
+
+    // 1. Halfway line barrier for both teams
+    clampHalfwayLine();
+
+    // 2. Center circle barrier for the scoring team (non-kickoff team)
+    if (player.team !== this.kickoffTeam) {
+      const minCircleDist = this.field.centerCircleRadius + r;
+      const dx = player.x - midX;
+      const dy = player.y - midY;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < minCircleDist) {
+        const nx = dist > 1e-6 ? dx / dist : player.team === 'A' ? -1 : 1;
+        const ny = dist > 1e-6 ? dy / dist : 0;
+
+        player.x = midX + nx * minCircleDist;
+        player.y = midY + ny * minCircleDist;
+
+        const velAlongNormal = player.vx * nx + player.vy * ny;
+        if (velAlongNormal < 0) {
+          player.vx -= velAlongNormal * nx;
+          player.vy -= velAlongNormal * ny;
+        }
+
+        // Re-apply halfway line barrier to prevent jitter or leakage at the intersection
+        clampHalfwayLine();
+      }
     }
   }
 
@@ -1065,12 +1161,17 @@ export class PhysicsEngine {
       team: scoringTeam,
     });
 
+    this.kickoffTeam = null;
     if (wasOvertime) {
       this.winner = scoringTeam;
       this.pendingEndReason = 'golden_goal';
+      this.pendingKickoffTeam = null;
     } else if (this.settings.scoreLimit > 0 && this.score[scoringTeam] >= this.settings.scoreLimit) {
       this.winner = scoringTeam;
       this.pendingEndReason = 'score_limit';
+      this.pendingKickoffTeam = null;
+    } else {
+      this.pendingKickoffTeam = scoringTeam === 'A' ? 'B' : 'A';
     }
 
     this.phase = 'goal_scored';
@@ -1115,6 +1216,7 @@ export class PhysicsEngine {
       timeRemaining: Math.round(this.timeRemaining * 100) / 100,
       overtimeElapsed: Math.round(this.overtimeElapsed * 100) / 100,
       countdownRemaining: Math.round(this.countdownRemaining * 100) / 100,
+      kickoffTeam: this.kickoffTeam,
       score: { ...this.score },
       lastGoal: this.lastGoal ? { ...this.lastGoal } : null,
       winner: this.winner,
