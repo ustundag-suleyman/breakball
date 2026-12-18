@@ -192,9 +192,12 @@ const SUPERKEEPER_DURATION_SEC = PHYSICS.superKeeperDurationMs / 1000;
 const SUPERKEEPER_ENDING_WARN_SEC = 1.2;
 const ROCKET_FLAME_DURATION_MS = 1250;
 const ROCKET_SPARK_POOL_SIZE = 24;
-const GOAL_BANNER_DURATION_MS = 2000;
-const GOAL_BANNER_POP_IN_MS = 220;
+const GOAL_BANNER_DURATION_MS = 2300;
+const GOAL_BANNER_POP_IN_MS = 210;
 const GOAL_BANNER_FADE_OUT_MS = 420;
+const GOAL_BANNER_PULSE_HZ = 3.7;
+const GOAL_BANNER_MIN_PULSE_SCALE = 0.90;
+const GOAL_BANNER_MAX_PULSE_SCALE = 1.13;
 const GOAL_CONFETTI_POOL_SIZE = 28;
 const EMOTE_DURATION_SEC = EMOTE_DURATION_MS / 1000;
 const EMOTE_ENTRANCE_SEC = 0.18;
@@ -274,7 +277,7 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.8):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.8.1):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
@@ -282,7 +285,7 @@ function traceRegularPolygonPath(
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
- * - Behind-the-goal stadium LED "GOOOL" celebration board with light rays, shimmer & pooled confetti (Z12.5)
+ * - Behind-the-goal flashing & pulsing stadium LED "GOOOL" board with light rays, shimmer & pooled confetti (Z12.5)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
@@ -557,7 +560,7 @@ export class ArenaRenderer {
       p.sizeW = p.shape === 0 ? 2.4 + Math.random() * 2.1 : 4.8 + Math.random() * 4.2;
       p.sizeH = p.shape === 0 ? p.sizeW : 2.1 + Math.random() * 2.0;
       p.bornAt = nowMs + (i % 5) * 16;
-      p.lifeMs = 920 + Math.random() * 760;
+      p.lifeMs = 1050 + Math.random() * 880;
       p.colorSlot = (i % 4) as 0 | 1 | 2 | 3;
     }
   }
@@ -4176,11 +4179,12 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z12.5 Behind-the-goal stadium LED "GOOOL" celebration board (v0.8):
+   * Z12.5 Behind-the-goal stadium LED "GOOOL" celebration board (v0.8.1):
    * - Positioned immediately behind the conceded goal's back net, aligned with the goal opening
    *   between top & bottom ad boards, rotated -90 deg (left) / +90 deg (right) to face the pitch.
-   * - Clamped safely within viewport bounds and clear of maximum elastic net bulge across 1v1/2v2/3v3.
-   * - Strictly zero shadowBlur and zero per-frame object/array allocations.
+   * - Rhythmic scaling pulse (0.90 <-> 1.13) & synchronized LED flashing (~3.7 Hz) over 2300ms.
+   * - Clamped safely with max-scale headroom so it never clips viewport or overlaps net/ad boards.
+   * - Strictly zero shadowBlur, zero per-frame allocations, calm static fade under reducedMotion.
    */
   private drawGoalBanner(
     ctx: CanvasRenderingContext2D,
@@ -4202,58 +4206,79 @@ export class ArenaRenderer {
     const gd = f.goalDepth * s;
     const gw = f.goalWidth * s;
 
+    const reduced = this.reducedMotion;
+    const maxScale = reduced ? 1 : GOAL_BANNER_MAX_PULSE_SCALE;
+
     const isLeft = this.goalBanner.side === 'left';
     const outwardDir = isLeft ? -1 : 1;
     const goalBackX = isLeft ? px - gd : px + pw + gd;
     const cy = py + ph * 0.5;
 
-    // Fit cleanly inside goal opening so top/bottom perimeter ad boards are never touched
-    const boardLenPx = Math.max(72, Math.min(gw * 0.96, gw - Math.max(4, 6 * s)));
+    // Fit cleanly inside goal opening with max-scale clearance so ad boards & viewport edges are never touched
+    const adBoardGapPx = gw + (f.postRadius + 8) * 2 * s;
+    const maxLenForAdClearance = (adBoardGapPx - Math.max(8, 10 * s)) / maxScale;
+    const maxLenForViewport = Math.max(48, (m.viewportH - 16) / maxScale);
+    const boardLenPx = Math.max(
+      64,
+      Math.min(gw * 0.92, gw - Math.max(4, 6 * s), maxLenForAdClearance, maxLenForViewport)
+    );
 
-    // Keep strictly clear of elastic net max bulge & viewport left/right edges across all formats/screens
+    // Reserve full max-scale thickness so peak pulse never clips viewport or overlaps elastic net bulge
     const spaceToEdge = isLeft ? goalBackX : m.viewportW - goalBackX;
     const viewportPad = Math.max(5, 6 * s);
     const netClearance = (NET_MAX_DISP + 3.5) * s;
-    const availThick = spaceToEdge - netClearance - viewportPad;
-    const idealThick = clamp(44 * s, 26, 52);
+    const availScaledThick = spaceToEdge - netClearance - viewportPad;
+    const idealThick = clamp(42 * s, 24, 48);
 
     let boardThickPx: number;
     let rawCx: number;
-    if (availThick >= 24) {
-      boardThickPx = Math.min(availThick, idealThick);
-      const extraSlack = Math.max(0, availThick - boardThickPx);
-      const innerEdgeDist = netClearance + Math.min(5 * s, extraSlack * 0.25);
-      rawCx = goalBackX + outwardDir * (innerEdgeDist + boardThickPx * 0.5);
+    if (availScaledThick >= 24) {
+      boardThickPx = Math.min(idealThick, availScaledThick / maxScale);
+      const scaledHalfThick = boardThickPx * maxScale * 0.5;
+      const extraSlack = Math.max(0, availScaledThick - boardThickPx * maxScale);
+      const innerEdgeDist = netClearance + Math.min(4 * s, extraSlack * 0.25);
+      rawCx = goalBackX + outwardDir * (innerEdgeDist + scaledHalfThick);
     } else {
-      boardThickPx = clamp(spaceToEdge - viewportPad * 2, 20, 34);
-      const fallbackDist = Math.max(4 * s, spaceToEdge - viewportPad - boardThickPx * 0.5);
+      boardThickPx = clamp((spaceToEdge - viewportPad * 2) / maxScale, 18, 32);
+      const scaledHalfThick = boardThickPx * maxScale * 0.5;
+      const fallbackDist = Math.max(3 * s + scaledHalfThick, spaceToEdge - viewportPad - scaledHalfThick);
       rawCx = goalBackX + outwardDir * fallbackDist;
     }
 
-    const minCx = viewportPad + boardThickPx * 0.5;
-    const maxCx = m.viewportW - viewportPad - boardThickPx * 0.5;
+    const scaledHalfThick = boardThickPx * maxScale * 0.5;
+    const minCx = viewportPad + scaledHalfThick;
+    const maxCx = m.viewportW - viewportPad - scaledHalfThick;
     const cx = minCx <= maxCx ? clamp(rawCx, minCx, maxCx) : m.viewportW * 0.5;
 
-    // Timing curves: elastic pop-in (220ms) -> vibrant hold -> smooth fade-out (420ms)
+    // Timing curves: pop-in (210ms) -> rhythmic scale pulse & LED flash -> smooth fade-out (420ms)
     const remaining = GOAL_BANNER_DURATION_MS - elapsed;
     const tIn = clamp(elapsed / GOAL_BANNER_POP_IN_MS, 0, 1);
     const tOut = remaining < GOAL_BANNER_FADE_OUT_MS ? clamp(remaining / GOAL_BANNER_FADE_OUT_MS, 0, 1) : 1;
-    const alphaIn = clamp(elapsed / 145, 0, 1);
+    const alphaIn = clamp(elapsed / 135, 0, 1);
     const alphaOut = tOut * tOut * (3 - 2 * tOut); // smoothstep fade-out
     const masterAlpha = Math.min(alphaIn, alphaOut);
     if (masterAlpha <= 0.008) return;
 
-    const reduced = this.reducedMotion;
     let animScale = 1;
+    let blinkWave = 0.55;
+    let textPulseScale = 1;
     if (!reduced) {
-      // Back-out overshoot pop-in + gentle fade settle
-      const c1 = 1.70158;
-      const c3 = c1 + 1;
-      const invIn = tIn - 1;
-      const backOut = 1 + c3 * invIn * invIn * invIn + c1 * invIn * invIn;
-      const scaleIn = lerp(0.56, 1.0, backOut);
-      const scaleOut = lerp(0.95, 1.0, alphaOut);
-      animScale = scaleIn * scaleOut;
+      let scaleBase: number;
+      if (elapsed < GOAL_BANNER_POP_IN_MS) {
+        const inv = 1 - tIn;
+        const easeIn = 1 - inv * inv * inv;
+        scaleBase = lerp(0.52, GOAL_BANNER_MAX_PULSE_SCALE, easeIn);
+        blinkWave = easeIn;
+      } else {
+        const pulseElapsedSec = (elapsed - GOAL_BANNER_POP_IN_MS) * 0.001;
+        const rawWave = 0.5 + 0.5 * Math.cos(pulseElapsedSec * Math.PI * 2 * GOAL_BANNER_PULSE_HZ);
+        scaleBase = lerp(GOAL_BANNER_MIN_PULSE_SCALE, GOAL_BANNER_MAX_PULSE_SCALE, rawWave);
+        // Smoothstepped 0..1 LED flash curve: bold bright peaks & clear dim troughs without harsh strobe
+        blinkWave = rawWave * rawWave * (3 - 2 * rawWave);
+      }
+      const scaleOut = lerp(0.92, 1.0, alphaOut);
+      animScale = scaleBase * scaleOut;
+      textPulseScale = 1 + (blinkWave - 0.5) * 0.06;
     }
 
     // High-contrast team celebration colors (ensures Beşiktaş dark primary & White light primary both pop)
@@ -4264,21 +4289,20 @@ export class ArenaRenderer {
     const highlightColor = preset.bright;
     const goldColor = ARENA_PALETTE.goalBannerGold;
 
-    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 0.015);
     const cornerR = Math.max(4.5, Math.min(9 * s, boardThickPx * 0.24));
 
-    // 1) Soft radiating stadium spotlight beams behind the goal (skipped under reducedMotion)
+    // 1) Soft radiating stadium spotlight beams behind the goal (flashing rhythm, skipped under reducedMotion)
     if (!reduced) {
-      const beamAlpha = masterAlpha * (0.14 + 0.1 * pulse) * clamp(1 - elapsed / 1750, 0.2, 1);
+      const beamAlpha = masterAlpha * (0.05 + 0.25 * blinkWave) * clamp(1 - elapsed / 2100, 0.22, 1);
       if (beamAlpha > 0.01) {
         const inwardDir = -outwardDir;
-        const beamLen = Math.max(boardLenPx * 0.85, (gd + 78 * s));
+        const beamLen = Math.max(boardLenPx * 0.85, gd + 78 * s);
         const rayCount = 5;
         ctx.save();
         ctx.translate(cx, cy);
         for (let i = 0; i < rayCount; i++) {
           const norm = (i / (rayCount - 1)) * 2 - 1; // -1 .. +1
-          const sway = Math.sin(elapsed * 0.0042 + i * 1.15) * 0.09;
+          const sway = Math.sin(elapsed * 0.0044 + i * 1.15) * 0.09;
           const baseAngle = (inwardDir > 0 ? 0 : Math.PI) + norm * 0.62 + sway;
           const spread = 0.085 + (1 - Math.abs(norm)) * 0.045;
           const tipX = Math.cos(baseAngle) * beamLen;
@@ -4289,7 +4313,7 @@ export class ArenaRenderer {
           rayGrad.addColorStop(0.45, accentA);
           rayGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
-          ctx.globalAlpha = beamAlpha * (i === 2 ? 1.15 : 0.85);
+          ctx.globalAlpha = beamAlpha * (i === 2 ? 1.18 : 0.85);
           ctx.fillStyle = rayGrad;
           ctx.beginPath();
           ctx.moveTo(0, 0);
@@ -4318,10 +4342,10 @@ export class ArenaRenderer {
     const x0 = -boardLenPx * 0.5;
     const y0 = -boardThickPx * 0.5;
 
-    // Soft multi-ring luminous LED bloom halo (strictly zero shadowBlur)
-    const outerHaloPad = Math.max(4.5, (5.5 + pulse * 2.5) * s);
+    // Multi-ring flashing LED bloom halo (strictly zero shadowBlur)
+    const outerHaloPad = Math.max(4, (4.2 + blinkWave * 5.2) * s);
     ctx.save();
-    ctx.globalAlpha = masterAlpha * (reduced ? 0.16 : 0.13 + pulse * 0.11);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.16 : 0.05 + blinkWave * 0.27);
     drawRoundedRectPath(
       ctx,
       x0 - outerHaloPad,
@@ -4333,8 +4357,8 @@ export class ArenaRenderer {
     ctx.fillStyle = accentA;
     ctx.fill();
 
-    const innerHaloPad = Math.max(2.2, 2.8 * s);
-    ctx.globalAlpha = masterAlpha * (reduced ? 0.24 : 0.22 + pulse * 0.14);
+    const innerHaloPad = Math.max(2, (2.2 + blinkWave * 2.4) * s);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.24 : 0.08 + blinkWave * 0.36);
     drawRoundedRectPath(
       ctx,
       x0 - innerHaloPad,
@@ -4345,6 +4369,23 @@ export class ArenaRenderer {
     );
     ctx.fillStyle = accentB;
     ctx.fill();
+
+    // Stadium peak LED flash aura burst (white-gold flare at blink crest)
+    if (!reduced && blinkWave > 0.45) {
+      const flashStrength = (blinkWave - 0.45) / 0.55;
+      const flashPad = Math.max(1.5, (1.4 + flashStrength * 1.8) * s);
+      ctx.globalAlpha = masterAlpha * flashStrength * 0.36;
+      drawRoundedRectPath(
+        ctx,
+        x0 - flashPad,
+        y0 - flashPad,
+        boardLenPx + flashPad * 2,
+        boardThickPx + flashPad * 2,
+        cornerR + flashPad * 0.7
+      );
+      ctx.fillStyle = isDualColor ? goldColor : '#ffffff';
+      ctx.fill();
+    }
     ctx.restore();
 
     // Dark obsidian stadium LED housing base (guarantees crisp contrast on classic/futsal/ice & all 15 presets)
@@ -4355,71 +4396,97 @@ export class ArenaRenderer {
     ctx.fillStyle = panelGrad;
     ctx.fill();
 
-    // Clip inner LED screen details (team glow wash, dual-color trim, GOOOL text, and flowing shimmer)
+    // Clip inner LED screen details (blinking team wash, LED flash burst, dual-color trim, GOOOL text & shimmer)
     ctx.save();
     drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
     ctx.clip();
 
-    // Team-tinted backlit stadium wash inside LED screen
+    // Team-tinted backlit stadium wash pulsing inside LED screen
     const washGrad = ctx.createLinearGradient(x0, 0, x0 + boardLenPx, 0);
     washGrad.addColorStop(0, accentA);
     washGrad.addColorStop(0.5, isDualColor ? accentB : highlightColor);
     washGrad.addColorStop(1, isDualColor ? accentB : accentA);
-    ctx.globalAlpha = masterAlpha * (reduced ? 0.22 : 0.2 + pulse * 0.12);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.22 : 0.08 + blinkWave * 0.36);
     ctx.fillStyle = washGrad;
     ctx.fillRect(x0, y0, boardLenPx, boardThickPx);
 
-    // Top & bottom stadium LED accent strips (shows both club colors cleanly on GS/FB/BJK)
+    // Peak luminous LED flash wash across panel interior
+    if (!reduced && blinkWave > 0.25) {
+      const flashGrad = ctx.createLinearGradient(x0, 0, x0 + boardLenPx, 0);
+      flashGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      flashGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.92)');
+      flashGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.globalAlpha = masterAlpha * blinkWave * blinkWave * 0.28;
+      ctx.fillStyle = flashGrad;
+      ctx.fillRect(x0, y0, boardLenPx, boardThickPx);
+    }
+
+    // Top & bottom stadium LED accent strips (flashes vividly, keeps both club colors clear on GS/FB/BJK)
     const stripH = Math.max(2.2, 3.0 * s);
-    ctx.globalAlpha = masterAlpha * 0.92;
-    ctx.fillStyle = preset.primary;
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.92 : 0.44 + blinkWave * 0.56);
+    ctx.fillStyle = preset.id === 'besiktas' ? '#e2e8f0' : preset.primary;
     ctx.fillRect(x0, y0, boardLenPx, stripH);
     ctx.fillStyle = isDualColor ? accentB : goldColor;
     ctx.fillRect(x0, y0 + boardThickPx - stripH, boardLenPx, stripH);
 
-    // Subtle LED scanline sheen along upper edge
-    ctx.globalAlpha = masterAlpha * 0.22;
+    // Subtle LED scanline sheen along upper edge (brightens on LED flash peak)
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.22 : 0.10 + blinkWave * 0.42);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x0, y0 + stripH, boardLenPx, Math.max(1, 1.2 * s));
+    ctx.fillRect(x0, y0 + stripH, boardLenPx, Math.max(1, 1.3 * s));
 
-    // Bold athletic "GOOOL" typography
+    // Bold athletic "GOOOL" typography with synchronized pulse & blink luminance
     const padX = Math.max(7, 9 * s);
-    const maxTextW = Math.max(24, boardLenPx - padX * 2);
+    const maxTextW = Math.max(24, (boardLenPx - padX * 2) * 0.94);
     const targetFontPx = Math.max(
       11,
-      Math.round(Math.min(boardThickPx * 0.66, maxTextW / 3.45))
+      Math.round(Math.min(boardThickPx * 0.65, maxTextW / 3.45))
     );
     if (targetFontPx !== this.cachedGoalBannerFontPx) {
       this.cachedGoalBannerFontPx = targetFontPx;
       this.cachedGoalBannerFont = `800 ${targetFontPx}px "Space Grotesk", Inter, system-ui, sans-serif`;
     }
 
-    ctx.globalAlpha = masterAlpha;
+    ctx.save();
+    if (textPulseScale !== 1) {
+      ctx.scale(textPulseScale, textPulseScale);
+    }
+
     ctx.font = this.cachedGoalBannerFont;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
 
-    // Crisp drop offset + dark outer contour for rock-solid legibility on any color
+    // Crisp drop offset + dark outer contour for rock-solid legibility at both bright peak and dim trough
     const textY = 0.5;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.globalAlpha = masterAlpha * (reduced ? 1 : 0.74 + blinkWave * 0.26);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.74)';
     ctx.fillText('GOOOL', 0, textY + Math.max(1.2, 1.6 * s), maxTextW);
 
     ctx.lineWidth = Math.max(2.6, targetFontPx * 0.15);
     ctx.strokeStyle = ARENA_PALETTE.goalBannerTextStroke;
     ctx.strokeText('GOOOL', 0, textY, maxTextW);
 
-    // Luminous white -> bright -> gold/accent athletic letter gradient
+    // Luminous white -> bright -> gold/accent athletic letter gradient (blinks noticeably dim <-> bright)
     const textGrad = ctx.createLinearGradient(0, -targetFontPx * 0.52, 0, targetFontPx * 0.52);
     textGrad.addColorStop(0, '#ffffff');
     textGrad.addColorStop(0.48, highlightColor);
     textGrad.addColorStop(1, isDualColor ? accentB : goldColor);
+    ctx.globalAlpha = masterAlpha * (reduced ? 1 : 0.56 + blinkWave * 0.44);
     ctx.fillStyle = textGrad;
     ctx.fillText('GOOOL', 0, textY, maxTextW);
 
+    // Peak hot white LED letter flash burst
+    if (!reduced && blinkWave > 0.4) {
+      const peakLetterFlash = (blinkWave - 0.4) / 0.6;
+      ctx.globalAlpha = masterAlpha * peakLetterFlash * peakLetterFlash * 0.58;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('GOOOL', 0, textY, maxTextW);
+    }
+    ctx.restore();
+
     // Flowing light / shimmer wave sweeping across the "GOOOL" letters (skipped under reducedMotion)
     if (!reduced) {
-      const cyclePos = ((elapsed * 0.00125) % 1); // ~2.5 smooth passes over 2000ms
+      const cyclePos = (elapsed * 0.00125) % 1; // ~2.8 smooth passes over 2300ms
       const sweepSpan = boardLenPx + boardThickPx * 1.6;
       const sweepX = x0 - boardThickPx * 0.8 + cyclePos * sweepSpan;
       const bandW = Math.max(18, boardLenPx * 0.24);
@@ -4428,8 +4495,9 @@ export class ArenaRenderer {
       // Translucent diagonal LED panel sheen
       const sheenGrad = ctx.createLinearGradient(sweepX - bandW, 0, sweepX + bandW, 0);
       sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-      sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.30)');
+      sheenGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.32)');
       sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.globalAlpha = masterAlpha;
       ctx.fillStyle = sheenGrad;
       ctx.beginPath();
       ctx.moveTo(sweepX - bandW + skew, y0);
@@ -4448,6 +4516,9 @@ export class ArenaRenderer {
       ctx.lineTo(sweepX - bandW * 0.65 - skew, y0 + boardThickPx);
       ctx.closePath();
       ctx.clip();
+      if (textPulseScale !== 1) {
+        ctx.scale(textPulseScale, textPulseScale);
+      }
       ctx.globalAlpha = masterAlpha * 0.78;
       ctx.fillStyle = '#ffffff';
       ctx.fillText('GOOOL', 0, textY, maxTextW);
@@ -4456,8 +4527,9 @@ export class ArenaRenderer {
 
     ctx.restore(); // end LED inner clip
 
-    // Outer dark separation rim + bright luminous LED frame border
+    // Outer dark separation rim + flashing luminous LED frame border
     drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+    ctx.globalAlpha = masterAlpha;
     ctx.lineWidth = Math.max(2.2, 2.8 * s);
     ctx.strokeStyle = ARENA_PALETTE.goalBannerOuterStroke;
     ctx.stroke();
@@ -4466,9 +4538,19 @@ export class ArenaRenderer {
     borderGrad.addColorStop(0, accentB);
     borderGrad.addColorStop(0.5, '#ffffff');
     borderGrad.addColorStop(1, isDualColor ? accentA : goldColor);
-    ctx.lineWidth = Math.max(1.35, 1.75 * s);
+    ctx.globalAlpha = masterAlpha * (reduced ? 0.92 : 0.36 + blinkWave * 0.64);
+    ctx.lineWidth = Math.max(1.35, (1.5 + blinkWave * 0.65) * s);
     ctx.strokeStyle = borderGrad;
     ctx.stroke();
+
+    // Crisp hot white/gold peak LED frame flash
+    if (!reduced && blinkWave > 0.5) {
+      const rimFlash = (blinkWave - 0.5) / 0.5;
+      ctx.globalAlpha = masterAlpha * rimFlash * 0.72;
+      ctx.lineWidth = Math.max(1.1, 1.35 * s);
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
 
     ctx.restore(); // end rotated LED board
 

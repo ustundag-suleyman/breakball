@@ -2144,38 +2144,75 @@ button {
 }
 
 .goal-banner {
+  --goal-glow: var(--accent-glow);
+  --goal-border-dim: var(--border-strong);
+  --goal-border-bright: var(--accent-text);
   padding: 20px 44px;
   border-radius: var(--radius-xl);
   background: rgba(9, 18, 13, 0.88);
   backdrop-filter: var(--blur-glass);
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--goal-border-dim);
   box-shadow: var(--shadow-modal);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  animation: celebrateIn var(--duration-celebrate) var(--ease-pop);
+  will-change: transform, opacity, filter;
+  animation:
+    celebrateIn 220ms var(--ease-pop) both,
+    goalBannerPulse 270ms ease-in-out 220ms infinite;
 }
 
 .goal-banner.team-A {
-  border-color: var(--team-a);
+  --goal-glow: var(--team-a-border);
+  --goal-border-dim: var(--team-a-border);
+  --goal-border-bright: var(--team-a-bright);
+  border-color: var(--team-a-bright);
   box-shadow: 0 0 42px var(--team-a-border), var(--shadow-modal);
 }
 
 .goal-banner.team-B {
-  border-color: var(--team-b);
+  --goal-glow: var(--team-b-border);
+  --goal-border-dim: var(--team-b-border);
+  --goal-border-bright: var(--team-b-bright);
+  border-color: var(--team-b-bright);
   box-shadow: 0 0 42px var(--team-b-border), var(--shadow-modal);
 }
 
 @keyframes celebrateIn {
   from {
     opacity: 0;
-    transform: scale(0.86) translateY(10px);
+    transform: scale(0.76) translateY(10px);
+    filter: brightness(0.9);
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scale(1.08) translateY(0);
+    filter: brightness(1.22);
+  }
+}
+
+@keyframes goalBannerPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1.08);
+    filter: brightness(1.22);
+    border-color: var(--goal-border-bright);
+    box-shadow:
+      0 0 64px var(--goal-glow),
+      0 0 22px var(--goal-glow),
+      inset 0 0 22px var(--goal-glow),
+      var(--shadow-modal);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(0.93);
+    filter: brightness(0.84);
+    border-color: var(--goal-border-dim);
+    box-shadow:
+      0 0 18px var(--goal-glow),
+      var(--shadow-modal);
   }
 }
 
@@ -2186,10 +2223,40 @@ button {
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -0.03em;
+  will-change: transform, opacity, filter;
+  animation: goalTitleBlink 270ms ease-in-out 220ms infinite;
 }
 
 .goal-title.team-A { color: var(--team-a-bright); }
 .goal-title.team-B { color: var(--team-b-bright); }
+
+@keyframes goalTitleBlink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1.06);
+    filter: brightness(1.28);
+    text-shadow:
+      0 0 24px var(--goal-glow),
+      0 0 10px rgba(255, 255, 255, 0.55);
+  }
+  50% {
+    opacity: 0.70;
+    transform: scale(0.95);
+    filter: brightness(0.84);
+    text-shadow: 0 0 6px var(--goal-glow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-banner,
+  .goal-title {
+    animation: none;
+    transform: none;
+    filter: none;
+    opacity: 1;
+    text-shadow: none;
+  }
+}
 
 .goal-sub {
   font-size: 15px;
