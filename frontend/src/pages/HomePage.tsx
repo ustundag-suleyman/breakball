@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_MATCH_SETTINGS,
+  MATCH_FORMATS,
   VALIDATION,
   validateNickname,
   type ErrorCode,
+  type FieldType,
   type MatchDurationOption,
   type MatchFormat,
   type RoomSummary,
@@ -15,6 +18,7 @@ import { CreateLobbyModal } from '../components/CreateLobbyModal.tsx';
 import { PasswordPromptModal } from '../components/PasswordPromptModal.tsx';
 import { ControlsFooterBar } from '../components/ControlsFooterBar.tsx';
 import { BrandMark } from '../components/BrandMark.tsx';
+import { SegmentedControl } from '../components/SegmentedControl.tsx';
 import {
   AlertIcon,
   LockIcon,
@@ -23,10 +27,14 @@ import {
   RefreshIcon,
   VolumeOffIcon,
   VolumeOnIcon,
+  ZapIcon,
 } from '../components/Icons.tsx';
+import { getFieldTheme } from '../game/arenaPalette.ts';
 import { extractRoomCodeInput } from '../utils/format.ts';
 
 type RoomFilter = 'all' | 'waiting' | 'open';
+
+const QUICK_MATCH_FORMAT_OPTIONS = MATCH_FORMATS.map((f) => ({ value: f, label: f }));
 
 interface HomePageProps {
   nickname: string;
@@ -45,11 +53,16 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     checkRoom,
     createRoom,
     joinRoom,
+    quickMatch,
   } = useSocket();
   const { muted, toggleMute } = useSound();
   const { pushToast } = useToast();
 
   const [nickError, setNickError] = useState<string | null>(null);
+  const [quickMatchFormat, setQuickMatchFormat] = useState<MatchFormat>(
+    DEFAULT_MATCH_SETTINGS.format
+  );
+  const [quickMatching, setQuickMatching] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
   const [joiningCode, setJoiningCode] = useState<string | null>(null);
@@ -90,7 +103,38 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     return check.value;
   };
 
+  const handleQuickMatch = async () => {
+    if (quickMatching || joiningCode !== null) return;
+    const validNick = ensureValidNickname();
+    if (!validNick) return;
+    if (connectionStatus !== 'connected') {
+      pushToast('Sunucuya bağlanılamadı. Bağlantı kurulduğunda tekrar dene.', 'danger');
+      return;
+    }
+
+    setQuickMatching(true);
+    const res = await quickMatch({
+      nickname: validNick,
+      format: quickMatchFormat,
+    });
+    setQuickMatching(false);
+
+    if (res.ok) {
+      pushToast(
+        res.data.matchedExisting
+          ? 'Uygun lobiye bağlandın!'
+          : `Uygun açık oda bulunamadı, yeni ${quickMatchFormat} lobisi açıldı.`,
+        'info'
+      );
+      onNavigateRoom(res.data.room.code);
+      return;
+    }
+
+    pushToast(res.error.message, 'danger');
+  };
+
   const handleOpenCreateModal = () => {
+    if (quickMatching) return;
     if (!ensureValidNickname()) return;
     if (connectionStatus !== 'connected') {
       pushToast('Sunucuya bağlanılamadı. Bağlantı kurulduğunda tekrar dene.', 'danger');
@@ -102,6 +146,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
   const handleCreateSubmit = async (payload: {
     name: string;
     format: MatchFormat;
+    fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
     password?: string;
@@ -114,6 +159,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
       nickname: validNick,
       name: payload.name,
       format: payload.format,
+      fieldType: payload.fieldType,
       durationSeconds: payload.durationSeconds,
       scoreLimit: payload.scoreLimit,
       password: payload.password,
@@ -321,12 +367,46 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
             )}
           </div>
 
+          <div className="quick-match-box">
+            <div className="quick-match-head">
+              <span className="section-eyebrow">Hızlı Maç</span>
+              <span className="quick-match-hint">Otomatik eşleş</span>
+            </div>
+            <SegmentedControl
+              ariaLabel="Hızlı Maç Formatı"
+              compact
+              options={QUICK_MATCH_FORMAT_OPTIONS}
+              value={quickMatchFormat}
+              onChange={setQuickMatchFormat}
+              disabled={quickMatching || joiningCode !== null}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-lg btn-full"
+              disabled={quickMatching || joiningCode !== null}
+              onClick={() => void handleQuickMatch()}
+            >
+              {quickMatching ? (
+                <>
+                  <span className="spinner" aria-hidden="true" />
+                  Eşleşiyor...
+                </>
+              ) : (
+                <>
+                  <ZapIcon size={16} />
+                  Hızlı Maç
+                </>
+              )}
+            </button>
+          </div>
+
           <button
             type="button"
-            className="btn btn-primary btn-lg btn-full"
+            className="btn btn-secondary btn-full"
+            disabled={quickMatching || joiningCode !== null}
             onClick={handleOpenCreateModal}
           >
-            <PlusIcon size={17} />
+            <PlusIcon size={16} />
             Lobi Oluştur
           </button>
 
@@ -361,7 +441,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
               <button
                 type="submit"
                 className="btn btn-secondary"
-                disabled={joiningCode !== null}
+                disabled={quickMatching || joiningCode !== null}
               >
                 {joiningCode && joiningCode === codeInput ? (
                   <span className="spinner" aria-hidden="true" />
@@ -460,6 +540,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                 const isSpectate =
                   room.status === 'playing' || room.playerCount >= room.maxPlayers;
                 const isBusy = joiningCode === room.code;
+                const fieldTheme = getFieldTheme(room.settings?.fieldType);
                 return (
                   <div key={room.code} className="room-row">
                     <div className="room-row-info">
@@ -485,6 +566,17 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                     </div>
 
                     <div className="room-row-meta">
+                      <span
+                        className="badge badge-field"
+                        title={`Saha: ${fieldTheme.label}`}
+                      >
+                        <span
+                          className="field-badge-dot"
+                          style={{ backgroundColor: fieldTheme.badgeDot }}
+                          aria-hidden="true"
+                        />
+                        {fieldTheme.shortLabel}
+                      </span>
                       <span className="badge badge-format">{room.format}</span>
                       <span
                         className="room-capacity tabular-nums"
@@ -509,7 +601,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                       <button
                         type="button"
                         className={`btn btn-sm ${isSpectate ? 'btn-secondary' : 'btn-primary'}`}
-                        disabled={joiningCode !== null}
+                        disabled={quickMatching || joiningCode !== null}
                         onClick={() => void attemptJoinRoom(room.code, room)}
                       >
                         {isBusy && <span className="spinner" aria-hidden="true" />}

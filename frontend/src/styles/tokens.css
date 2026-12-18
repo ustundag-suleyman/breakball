@@ -1,37 +1,37 @@
 :root {
-  /* === Yüzey & Arka Plan (Yeşil Gece Stadyumu) === */
-  --bg-canvas-void: #070d07;
-  --bg-primary: #0c130b;
-  --bg-surface: #121b10;
-  --bg-elevated: #182416;
-  --bg-interactive: #20301d;
-  --bg-interactive-active: #283b24;
-  --bg-glass: rgba(18, 27, 16, 0.80);
-  --bg-backdrop: rgba(6, 11, 5, 0.78);
+  /* === Yüzey & Arka Plan (#00B444 Zümrüt Gece Stadyumu) === */
+  --bg-canvas-void: #050c08;
+  --bg-primary: #09120d;
+  --bg-surface: #0f1a14;
+  --bg-elevated: #15231b;
+  --bg-interactive: #1c2f24;
+  --bg-interactive-active: #243b2e;
+  --bg-glass: rgba(15, 26, 20, 0.82);
+  --bg-backdrop: rgba(4, 10, 6, 0.78);
 
   /* === Kenarlıklar === */
-  --border-subtle: rgba(232, 247, 228, 0.08);
-  --border-default: rgba(232, 247, 228, 0.14);
-  --border-strong: rgba(232, 247, 228, 0.26);
-  --border-accent: rgba(89, 179, 0, 0.62);
+  --border-subtle: rgba(230, 248, 237, 0.08);
+  --border-default: rgba(230, 248, 237, 0.14);
+  --border-strong: rgba(230, 248, 237, 0.26);
+  --border-accent: rgba(0, 180, 68, 0.58);
 
-  /* === Ana Marka & Aksiyon (#59B300) === */
-  --accent-primary: #59B300;
-  --accent-hover: #69cc07;
-  --accent-active: #4b9600;
-  --accent-text: #7ce01b;
-  --accent-tint: rgba(89, 179, 0, 0.16);
-  --accent-glow: rgba(89, 179, 0, 0.32);
-  --text-on-accent: #081105; /* #59B300 üzerinde 7.20:1 AAA — asla beyaz kullanma */
+  /* === Ana Marka & Aksiyon (#00B444) === */
+  --accent-primary: #00B444;
+  --accent-hover: #12c956;
+  --accent-active: #009839;
+  --accent-text: #34e073;
+  --accent-tint: rgba(0, 180, 68, 0.16);
+  --accent-glow: rgba(0, 180, 68, 0.32);
+  --text-on-accent: #021007; /* #00B444 üzerinde 7.05:1 AAA — asla beyaz kullanma */
 
-  /* === Dinamik Takım A Varsayılanı (violet / Lila — lobi seçiminde runtime güncellenir) === */
+  /* === Dinamik Takım A Varsayılanı (violet / Lila — runtime güncellenir) === */
   --team-a: #a78bfa;
   --team-a-bright: #c4b5fd;
   --team-a-deep: #6d28d9;
   --team-a-tint: rgba(167, 139, 250, 0.14);
   --team-a-border: rgba(167, 139, 250, 0.44);
 
-  /* === Dinamik Takım B Varsayılanı (orange / Mercan — lobi seçiminde runtime güncellenir) === */
+  /* === Dinamik Takım B Varsayılanı (orange / Mercan — runtime güncellenir) === */
   --team-b: #fb923c;
   --team-b-bright: #fdba74;
   --team-b-deep: #c2410c;
@@ -45,10 +45,10 @@
   --spectator-border: rgba(148, 163, 184, 0.30);
 
   /* === Metin === */
-  --text-primary: #f2f7f0;
-  --text-secondary: #a5b6a1;
-  --text-muted: #7d9179;
-  --text-disabled: #4e5e4b;
+  --text-primary: #eef7f1;
+  --text-secondary: #a1b8aa;
+  --text-muted: #7e9788;
+  --text-disabled: #4a5e52;
 
   /* === Anlamsal Durum Renkleri === */
   --status-success: #4ade80;
@@ -67,15 +67,15 @@
   --status-info-tint: rgba(56, 189, 248, 0.14);
   --status-info-border: rgba(56, 189, 248, 0.38);
 
-  /* === Saha Renkleri (#59B300 Uyumlu Gece Çimi) === */
-  --pitch-turf-a: #152814;
-  --pitch-turf-b: #1a3118;
-  --pitch-wall: #101d0f;
-  --pitch-border-wall: #264223;
-  --pitch-line: rgba(238, 249, 235, 0.34);
-  --pitch-line-strong: rgba(238, 249, 235, 0.56);
-  --pitch-floodlight: rgba(89, 179, 0, 0.08);
-  --pitch-post: #e4eee2;
+  /* === Varsayılan Klasik Çim Tokenları (Canvas 3 saha için FIELD_THEMES kullanır) === */
+  --pitch-turf-a: #102a1b;
+  --pitch-turf-b: #143322;
+  --pitch-wall: #0c1b13;
+  --pitch-border-wall: #1e422e;
+  --pitch-line: rgba(234, 250, 240, 0.36);
+  --pitch-line-strong: rgba(234, 250, 240, 0.60);
+  --pitch-floodlight: rgba(0, 180, 68, 0.09);
+  --pitch-post: #e6f2ea;
 
   /* === Tipografi === */
   --font-display: 'Space Grotesk', 'Inter', system-ui, -apple-system, sans-serif;
@@ -104,8 +104,8 @@
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.34);
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.54);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.64);
-  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(232, 247, 228, 0.06);
-  --shadow-accent: 0 0 20px rgba(89, 179, 0, 0.28);
+  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(230, 248, 237, 0.06);
+  --shadow-accent: 0 0 20px rgba(0, 180, 68, 0.28);
   --blur-glass: blur(12px);
 
   /* === Z-Index === */

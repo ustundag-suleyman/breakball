@@ -7,7 +7,11 @@ export type TeamColorId =
   | 'gold'
   | 'cyan'
   | 'pink'
-  | 'magenta';
+  | 'magenta'
+  | 'white'
+  | 'teal'
+  | 'indigo'
+  | 'amber';
 
 export interface TeamColorPreset {
   id: TeamColorId;
@@ -30,6 +34,7 @@ export type RoomTeams = Record<TeamId, TeamConfig>;
 
 export type PlayerRole = TeamId | 'spectator';
 export type MatchFormat = '1v1' | '2v2' | '3v3';
+export type FieldType = 'classic' | 'futsal' | 'ice';
 export type MatchDurationOption = 120 | 180 | 300;
 export type ScoreLimitOption = 0 | 3 | 5;
 export type RoomStatus = 'waiting' | 'playing';
@@ -73,6 +78,7 @@ export interface MatchSettings {
   durationSeconds: MatchDurationOption;
   /** 0 means unlimited (Limitsiz) */
   scoreLimit: ScoreLimitOption;
+  fieldType: FieldType;
 }
 
 export interface PlayerInput {

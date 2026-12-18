@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
   VALIDATION,
@@ -289,6 +290,7 @@ export function MatchView({
     <div ref={containerRef} className="match-screen">
       <ArenaCanvas
         field={field}
+        fieldType={room.settings.fieldType ?? DEFAULT_FIELD_TYPE}
         playerId={playerId}
         teamAColor={teamAColor}
         teamBColor={teamBColor}

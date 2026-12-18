@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react';
 export interface SegmentedOption<T extends string | number> {
   value: T;
   label: string;
+  title?: string;
 }
 
 interface SegmentedControlProps<T extends string | number> {
@@ -51,6 +52,7 @@ export function SegmentedControl<T extends string | number>({
             aria-checked={selected}
             disabled={disabled}
             className={`segmented-btn${selected ? ' active' : ''}`}
+            title={opt.title}
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
           >

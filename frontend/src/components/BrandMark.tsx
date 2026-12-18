@@ -1,5 +1,4 @@
 import { APP_VERSION } from '@breakball/shared';
-import { BrandBallIcon } from './Icons.tsx';
 
 interface BrandMarkProps {
   compact?: boolean;
@@ -9,9 +8,6 @@ interface BrandMarkProps {
 export function BrandMark({ compact = false, onClick }: BrandMarkProps) {
   const content = (
     <>
-      <span className={`brand-mark${compact ? ' brand-mark-compact' : ''}`}>
-        <BrandBallIcon size={compact ? 14 : 18} />
-      </span>
       <span className={`brand-wordmark${compact ? ' brand-wordmark-compact' : ''}`}>
         breakball
         <span className="brand-dot" aria-hidden="true" />

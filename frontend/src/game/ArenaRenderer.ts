@@ -1,15 +1,17 @@
 import {
+  DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   PHYSICS,
   SNAPSHOT_RATE,
   getTeamColorPreset,
   type FieldConfig,
+  type FieldType,
   type MatchSnapshot,
   type PlayerPhysicsState,
   type TeamColorPreset,
   type TeamId,
 } from '@breakball/shared';
-import { ARENA_PALETTE } from './arenaPalette.ts';
+import { ARENA_PALETTE, getFieldTheme } from './arenaPalette.ts';
 
 interface LayoutMetrics {
   viewportW: number;
@@ -155,16 +157,17 @@ function drawRoundedRectPath(
 }
 
 /**
- * High-performance 60+ FPS HTML5 2D Arena Renderer (v0.2):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.3):
  * - Zero shadowBlur in hot render loop
- * - Pre-rendered player disc & ball sprites (zero per-frame gradient allocations)
- * - Cached offscreen static pitch (Z0-Z4)
+ * - Pre-rendered player disc (r=21) & ball sprites (zero per-frame gradient allocations)
+ * - Cached offscreen static pitch for 3 themes: classic / futsal / ice (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5)
- * - Tight 2-layer semi-transparent kick ring (Z8) & compact shockwave (Z6)
- * - Reusable buffers for interpolation & effect compaction
+ * - Prominent 3-layer Space kick ring (Z8) & expressive 2-eye characters (Z9)
+ * - Reusable buffers for sub-frame interpolation & effect compaction
  */
 export class ArenaRenderer {
   private field: FieldConfig;
+  private fieldType: FieldType;
   private localPlayerId: string | null;
   private reducedMotion: boolean;
   private teamAColor: TeamColorPreset;
@@ -212,13 +215,23 @@ export class ArenaRenderer {
     localPlayerId: string | null,
     reducedMotion = false,
     teamAColor?: TeamColorPreset,
-    teamBColor?: TeamColorPreset
+    teamBColor?: TeamColorPreset,
+    fieldType: FieldType = DEFAULT_FIELD_TYPE
   ) {
     this.field = field;
+    this.fieldType = fieldType;
     this.localPlayerId = localPlayerId;
     this.reducedMotion = reducedMotion;
     this.teamAColor = teamAColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.A);
     this.teamBColor = teamBColor ?? getTeamColorPreset(DEFAULT_TEAM_COLOR_IDS.B);
+  }
+
+  public setFieldType(fieldType: FieldType): void {
+    if (this.fieldType !== fieldType) {
+      this.fieldType = fieldType;
+      this.pitchCacheKey = '';
+      this.spriteCacheKey = '';
+    }
   }
 
   public setField(field: FieldConfig): void {
@@ -502,7 +515,7 @@ export class ArenaRenderer {
     if (this.pitchCacheCanvas) {
       ctx.drawImage(this.pitchCacheCanvas, 0, 0, m.viewportW, m.viewportH);
     } else {
-      ctx.fillStyle = ARENA_PALETTE.voidBg;
+      ctx.fillStyle = getFieldTheme(this.fieldType).voidBg;
       ctx.fillRect(0, 0, m.viewportW, m.viewportH);
     }
 
@@ -550,7 +563,7 @@ export class ArenaRenderer {
     // In-place compaction (zero array allocations per frame)
     this.compactByAge(this.ballTrail, nowMs, 130);
     this.compactByAge(this.dashGhosts, nowMs, 180);
-    this.compactByAge(this.kickShockwaves, nowMs, 150);
+    this.compactByAge(this.kickShockwaves, nowMs, 165);
     this.compactByAge(this.postFlashes, nowMs, 220);
 
     // Z6: Ground Effects (dash ghosts, compact kick shockwaves, ball trail)
@@ -559,7 +572,7 @@ export class ArenaRenderer {
     // Z7: Ground Shadows
     this.drawShadows(ctx, m, players, ball);
 
-    // Z8: Tight 2-Layer Active Kick Rings (no shadowBlur)
+    // Z8: Prominent Tight 3-Layer Active Kick Rings (no shadowBlur)
     this.drawKickRings(ctx, m, players, nowMs);
 
     // Z9: Pre-rendered Player Discs
@@ -807,7 +820,7 @@ export class ArenaRenderer {
     const m = this.metrics;
     if (!m || typeof document === 'undefined') return;
 
-    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}:${this.teamAColor.id}:${this.teamBColor.id}`;
+    const key = `${m.viewportW}x${m.viewportH}@${m.dpr}:${this.field.format}:${this.field.width}x${this.field.height}:${this.teamAColor.id}:${this.teamBColor.id}:${this.fieldType}`;
     if (key === this.pitchCacheKey && this.pitchCacheCanvas) {
       return;
     }
@@ -820,6 +833,7 @@ export class ArenaRenderer {
 
     ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
 
+    const theme = getFieldTheme(this.fieldType);
     const f = this.field;
     const s = m.scale;
     const px = m.pitchOriginX;
@@ -831,8 +845,8 @@ export class ArenaRenderer {
     const goalY = py + (ph - gw) / 2;
     const wallPad = m.wallMargin * s;
 
-    // Z0: Stadium void + subtle green night vignette
-    ctx.fillStyle = ARENA_PALETTE.voidBg;
+    // Z0: Stadium void + subtle theme-matched vignette
+    ctx.fillStyle = theme.voidBg;
     ctx.fillRect(0, 0, m.viewportW, m.viewportH);
 
     const vig = ctx.createRadialGradient(
@@ -843,8 +857,8 @@ export class ArenaRenderer {
       m.viewportH / 2,
       Math.max(m.viewportW, m.viewportH) * 0.78
     );
-    vig.addColorStop(0, 'rgba(26, 49, 24, 0.24)');
-    vig.addColorStop(1, 'rgba(4, 9, 4, 0.62)');
+    vig.addColorStop(0, theme.vignetteCenter);
+    vig.addColorStop(1, theme.vignetteEdge);
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, m.viewportW, m.viewportH);
 
@@ -854,13 +868,13 @@ export class ArenaRenderer {
     const wallW = pw + gd * 2 + wallPad * 2;
     const wallH = ph + wallPad * 2;
     drawRoundedRectPath(ctx, wallX, wallY, wallW, wallH, 18 * s);
-    ctx.fillStyle = ARENA_PALETTE.wallBg;
+    ctx.fillStyle = theme.wallBg;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = ARENA_PALETTE.wallBorder;
+    ctx.strokeStyle = theme.wallBorder;
     ctx.stroke();
 
-    // Z2: Turf + 10 alternating vertical stripes clipped by rounded pitch corners
+    // Z2: Playing surface + 10 alternating vertical stripes clipped by rounded pitch corners
     ctx.save();
     drawRoundedRectPath(ctx, px, py, pw, ph, f.cornerRadius * s);
     ctx.clip();
@@ -868,11 +882,54 @@ export class ArenaRenderer {
     const stripes = 10;
     const stripeW = pw / stripes;
     for (let i = 0; i < stripes; i++) {
-      ctx.fillStyle = i % 2 === 0 ? ARENA_PALETTE.turfA : ARENA_PALETTE.turfB;
+      ctx.fillStyle = i % 2 === 0 ? theme.surfaceA : theme.surfaceB;
       ctx.fillRect(px + i * stripeW, py, stripeW + 0.5, ph);
     }
 
-    // Z3: 4 corner #59B300 stadium floodlights
+    // Theme-specific static surface textures (zero hot-loop runtime cost)
+    if (this.fieldType === 'futsal' && theme.plankSeam) {
+      const plankH = Math.max(24, 55 * s);
+      ctx.strokeStyle = theme.plankSeam;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < stripes; i++) {
+        const x0 = px + i * stripeW;
+        const x1 = x0 + stripeW;
+        const yOffset = (i % 2) * (plankH * 0.5);
+        for (let y = py + yOffset; y < py + ph; y += plankH) {
+          ctx.moveTo(x0, y);
+          ctx.lineTo(x1, y);
+        }
+      }
+      ctx.stroke();
+    } else if (this.fieldType === 'ice') {
+      if (theme.iceSheen) {
+        ctx.fillStyle = theme.iceSheen;
+        const skew = ph * 0.44;
+        const bandW = pw * 0.13;
+        const starts = [0.1, 0.44, 0.76];
+        for (let i = 0; i < starts.length; i++) {
+          const bx0 = px + pw * starts[i];
+          ctx.beginPath();
+          ctx.moveTo(bx0, py);
+          ctx.lineTo(bx0 + bandW, py);
+          ctx.lineTo(bx0 + bandW - skew, py + ph);
+          ctx.lineTo(bx0 - skew, py + ph);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      if (theme.iceCreaseTint) {
+        const penW = f.penaltyAreaWidth * s;
+        const penH = f.penaltyAreaHeight * s;
+        const penY = py + (ph - penH) / 2;
+        ctx.fillStyle = theme.iceCreaseTint;
+        ctx.fillRect(px, penY, penW, penH);
+        ctx.fillRect(px + pw - penW, penY, penW, penH);
+      }
+    }
+
+    // Z3: 4 corner stadium floodlights matched to field theme
     const floodR = pw * 0.44;
     const corners: Array<[number, number]> = [
       [px, py],
@@ -882,15 +939,15 @@ export class ArenaRenderer {
     ];
     for (const [cx, cy] of corners) {
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, floodR);
-      grad.addColorStop(0, ARENA_PALETTE.floodlightCenter);
-      grad.addColorStop(1, ARENA_PALETTE.floodlightEdge);
+      grad.addColorStop(0, theme.floodlightCenter);
+      grad.addColorStop(1, theme.floodlightEdge);
       ctx.fillStyle = grad;
       ctx.fillRect(px, py, pw, ph);
     }
 
-    // Z4: Pitch lines inside clipped turf
+    // Z4: Pitch lines inside clipped surface
     const lineW = Math.max(1.5, 2 * s);
-    ctx.strokeStyle = ARENA_PALETTE.line;
+    ctx.strokeStyle = theme.line;
     ctx.lineWidth = lineW;
 
     // Center line
@@ -912,7 +969,7 @@ export class ArenaRenderer {
     ctx.strokeRect(px + pw - penW, penY, penW, penH);
 
     // Center spot
-    ctx.fillStyle = ARENA_PALETTE.lineStrong;
+    ctx.fillStyle = theme.lineStrong;
     ctx.beginPath();
     ctx.arc(px + pw / 2, py + ph / 2, Math.max(3, 4 * s), 0, Math.PI * 2);
     ctx.fill();
@@ -921,7 +978,7 @@ export class ArenaRenderer {
 
     // Outer pitch boundary stroke (skipping goal openings cleanly)
     const cr = f.cornerRadius * s;
-    ctx.strokeStyle = ARENA_PALETTE.line;
+    ctx.strokeStyle = theme.line;
     ctx.lineWidth = Math.max(1.5, 2 * s);
     ctx.beginPath();
     ctx.moveTo(px, goalY);
@@ -940,7 +997,7 @@ export class ArenaRenderer {
     ctx.stroke();
 
     // Crisp goal lines
-    ctx.strokeStyle = ARENA_PALETTE.lineStrong;
+    ctx.strokeStyle = theme.lineStrong;
     ctx.lineWidth = Math.max(1.5, 2 * s);
     ctx.beginPath();
     ctx.moveTo(px, goalY);
@@ -957,21 +1014,23 @@ export class ArenaRenderer {
     const m = this.metrics;
     if (!m || typeof document === 'undefined') return;
 
-    const key = `${m.scale.toFixed(4)}@${m.dpr}:${this.teamAColor.id}:${this.teamBColor.id}`;
+    const key = `${m.scale.toFixed(4)}@${m.dpr}:${this.teamAColor.id}:${this.teamBColor.id}:${this.fieldType}`;
     if (key === this.spriteCacheKey && this.playerSpriteA && this.playerSpriteB && this.ballSprite) {
       return;
     }
 
-    this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor);
-    this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor);
-    this.ballSprite = this.createBallSprite(m.scale, m.dpr);
+    const theme = getFieldTheme(this.fieldType);
+    this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor, theme.postStroke);
+    this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor, theme.postStroke);
+    this.ballSprite = this.createBallSprite(m.scale, m.dpr, theme.ballStroke);
     this.spriteCacheKey = key;
   }
 
   private createPlayerDiscSprite(
     scale: number,
     dpr: number,
-    preset: TeamColorPreset
+    preset: TeamColorPreset,
+    outerStroke: string
   ): CachedSprite | null {
     const r = PHYSICS.playerRadius * scale;
     const pad = Math.ceil(4 * scale + 3);
@@ -1008,7 +1067,7 @@ export class ArenaRenderer {
 
     // Outer dark separation border
     ctx.lineWidth = Math.max(1.2, 1.5 * scale);
-    ctx.strokeStyle = ARENA_PALETTE.goalpostStroke;
+    ctx.strokeStyle = outerStroke;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
@@ -1016,7 +1075,7 @@ export class ArenaRenderer {
     return { canvas, logicalSize, halfSize };
   }
 
-  private createBallSprite(scale: number, dpr: number): CachedSprite | null {
+  private createBallSprite(scale: number, dpr: number, ballStroke: string): CachedSprite | null {
     const r = PHYSICS.ballRadius * scale;
     const pad = Math.ceil(4 * scale + 3);
     const logicalSize = Math.ceil((r + pad) * 2);
@@ -1048,7 +1107,7 @@ export class ArenaRenderer {
     ctx.fill();
 
     ctx.lineWidth = Math.max(1.5, 2 * scale);
-    ctx.strokeStyle = ARENA_PALETTE.ballStroke;
+    ctx.strokeStyle = ballStroke;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
@@ -1225,20 +1284,20 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // Z6 v0.2 Compact Kick Shockwaves (150ms, ease-out, playerRadius+3 -> playerRadius+16, NO shadowBlur)
+    // Z6 v0.3 Crisp Kick Shockwaves (165ms, ease-out, playerRadius+3.5 -> playerRadius+19, NO shadowBlur)
     for (let i = 0; i < this.kickShockwaves.length; i++) {
       const wave = this.kickShockwaves[i];
-      const progress = clamp((nowMs - wave.createdAt) / 150, 0, 1);
+      const progress = clamp((nowMs - wave.createdAt) / 165, 0, 1);
       const easeOut = 1 - (1 - progress) * (1 - progress);
-      const radius = lerp(PHYSICS.playerRadius + 3, PHYSICS.playerRadius + 16, easeOut) * s;
-      const alpha = (1 - progress) * 0.55;
+      const radius = lerp(PHYSICS.playerRadius + 3.5, PHYSICS.playerRadius + 19, easeOut) * s;
+      const alpha = (1 - progress) * 0.78;
       if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(wave.x, m);
       const sy = this.worldToScreenY(wave.y, m);
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = ARENA_PALETTE.kickShockwave;
-      ctx.lineWidth = Math.max(0.8, lerp(2.2, 0.8, progress) * s);
+      ctx.lineWidth = Math.max(1.0, lerp(3.0, 1.0, progress) * s);
       ctx.beginPath();
       ctx.arc(sx, sy, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -1310,8 +1369,8 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z8 v0.2 Tight & Soft Space Kick Ring (playerRadius + 2.5..3.5px).
-   * Strictly NO shadowBlur and NO fill to preserve 60+ FPS and clean turf legibility.
+   * Z8 v0.3 Prominent Tight 3-Layer Space Kick Ring (playerRadius + 1.8..4.5px).
+   * Strictly NO shadowBlur and NO fill to preserve 60-240 Hz fluidity across all 3 field themes.
    */
   private drawKickRings(
     ctx: CanvasRenderingContext2D,
@@ -1320,11 +1379,13 @@ export class ArenaRenderer {
     nowMs: number
   ): void {
     const s = m.scale;
-    const breathe = this.reducedMotion ? 0 : Math.sin(nowMs * 0.006) * 0.5 * s;
-    const outerR = (PHYSICS.playerRadius + 3.5) * s + breathe;
-    const innerR = (PHYSICS.playerRadius + 2.5) * s + breathe * 0.6;
-    const outerWidth = Math.max(3, 4.5 * s);
-    const innerWidth = Math.max(1.5, 2 * s);
+    const breathe = this.reducedMotion ? 0 : Math.sin(nowMs * 0.008) * 0.75 * s;
+    const outerR = (PHYSICS.playerRadius + 4.5) * s + breathe;
+    const mainR = (PHYSICS.playerRadius + 3.0) * s + breathe * 0.65;
+    const innerR = (PHYSICS.playerRadius + 1.8) * s;
+    const outerWidth = Math.max(4.5, 6.0 * s);
+    const mainWidth = Math.max(2.2, 2.8 * s);
+    const innerWidth = Math.max(1.0, 1.2 * s);
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -1333,19 +1394,28 @@ export class ArenaRenderer {
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
 
-      // Layer 1: Soft outer halo
+      // Layer 1: Prominent soft outer halo
       ctx.lineWidth = outerWidth;
       ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickHaloLocal : ARENA_PALETTE.kickHaloOther;
       ctx.beginPath();
       ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Layer 2: Crisp thin main kick ring
-      ctx.lineWidth = innerWidth;
+      // Layer 2: Strong bright main kick ring
+      ctx.lineWidth = mainWidth;
       ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickRingLocal : ARENA_PALETTE.kickRingOther;
       ctx.beginPath();
-      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.arc(sx, sy, mainR, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Layer 3 (local player only): Crisp white inner spark edge
+      if (isLocal) {
+        ctx.lineWidth = innerWidth;
+        ctx.strokeStyle = ARENA_PALETTE.kickInnerEdgeLocal;
+        ctx.beginPath();
+        ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
   }
 
@@ -1356,9 +1426,14 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
     const r = PHYSICS.playerRadius * s;
-    const facingDotR = Math.max(2, 3 * s);
     const localRingW = Math.max(1.5, 1.8 * s);
     const localRingR = r + 2.5 * s;
+
+    const eyeForward = r * 0.34;
+    const eyeSpread = r * 0.29;
+    const scleraR = Math.max(2.6, r * 0.205);
+    const eyeStrokeW = Math.max(0.9, 1.15 * s);
+    const showGlint = s >= 0.75;
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -1392,14 +1467,47 @@ export class ArenaRenderer {
         ctx.stroke();
       }
 
-      // Facing indicator dot inside disc
+      // Z9 v0.3: 2 expressive eyes following facing vector (replaces legacy single facing dot)
       const fLen = Math.hypot(p.facingX, p.facingY) || 1;
       const fx = p.facingX / fLen;
       const fy = p.facingY / fLen;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.beginPath();
-      ctx.arc(sx + fx * r * 0.58, sy + fy * r * 0.58, facingDotR, 0, Math.PI * 2);
-      ctx.fill();
+      const perpX = -fy;
+      const perpY = fx;
+
+      const isFocused = p.kickActive || p.isDashing;
+      const pupilR = Math.max(1.3, scleraR * (isFocused ? 0.54 : 0.50));
+      const pupilOff = scleraR * (isFocused ? 0.36 : 0.28);
+      const glintR = Math.max(0.7, pupilR * 0.34);
+
+      for (let side = -1; side <= 1; side += 2) {
+        const ex = sx + fx * eyeForward + perpX * eyeSpread * side;
+        const ey = sy + fy * eyeForward + perpY * eyeSpread * side;
+
+        // 1) White sclera + thin dark outline
+        ctx.beginPath();
+        ctx.arc(ex, ey, scleraR, 0, Math.PI * 2);
+        ctx.fillStyle = ARENA_PALETTE.eyeSclera;
+        ctx.fill();
+        ctx.lineWidth = eyeStrokeW;
+        ctx.strokeStyle = ARENA_PALETTE.eyeStroke;
+        ctx.stroke();
+
+        // 2) Dark pupil offset toward facing direction
+        const pxEye = ex + fx * pupilOff;
+        const pyEye = ey + fy * pupilOff;
+        ctx.beginPath();
+        ctx.arc(pxEye, pyEye, pupilR, 0, Math.PI * 2);
+        ctx.fillStyle = ARENA_PALETTE.eyePupil;
+        ctx.fill();
+
+        // 3) Micro glint (skip on very small scale)
+        if (showGlint) {
+          ctx.beginPath();
+          ctx.arc(pxEye - pupilR * 0.32, pyEye - pupilR * 0.32, glintR, 0, Math.PI * 2);
+          ctx.fillStyle = ARENA_PALETTE.eyeGlint;
+          ctx.fill();
+        }
+      }
     }
   }
 
@@ -1436,8 +1544,9 @@ export class ArenaRenderer {
     const goalBottom = goalTop + f.goalWidth;
     const postR = f.postRadius * s;
 
-    ctx.fillStyle = ARENA_PALETTE.goalpost;
-    ctx.strokeStyle = ARENA_PALETTE.goalpostStroke;
+    const theme = getFieldTheme(this.fieldType);
+    ctx.fillStyle = theme.post;
+    ctx.strokeStyle = theme.postStroke;
     ctx.lineWidth = 2;
 
     const drawPost = (wx: number, wy: number) => {

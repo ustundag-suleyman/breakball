@@ -1,19 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   DEFAULT_MATCH_SETTINGS,
   DURATION_OPTIONS,
+  FIELD_TYPES,
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
   VALIDATION,
   validateRoomName,
   validateRoomPassword,
+  type FieldType,
   type MatchDurationOption,
   type MatchFormat,
   type ScoreLimitOption,
 } from '@breakball/shared';
 import { Modal } from './Modal.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
-import { AlertIcon, EyeIcon, EyeOffIcon } from './Icons.tsx';
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon } from './Icons.tsx';
+import { FIELD_THEMES } from '../game/arenaPalette.ts';
 import {
   formatDurationLabel,
   formatFieldHint,
@@ -27,6 +30,7 @@ interface CreateLobbyModalProps {
   onSubmit: (payload: {
     name: string;
     format: MatchFormat;
+    fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
     password?: string;
@@ -40,12 +44,14 @@ const DURATION_SEG_OPTIONS = DURATION_OPTIONS.map((d) => ({
 }));
 const SCORE_SEG_OPTIONS = SCORE_LIMIT_OPTIONS.map((s) => ({
   value: s,
-  label: formatScoreLimitLabel(s),
+  label: s === 0 ? '∞' : `${s}`,
+  title: formatScoreLimitLabel(s),
 }));
 
 export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLobbyModalProps) {
   const [name, setName] = useState('');
   const [format, setFormat] = useState<MatchFormat>(DEFAULT_MATCH_SETTINGS.format);
+  const [fieldType, setFieldType] = useState<FieldType>(DEFAULT_MATCH_SETTINGS.fieldType);
   const [durationSeconds, setDurationSeconds] = useState<MatchDurationOption>(
     DEFAULT_MATCH_SETTINGS.durationSeconds
   );
@@ -63,6 +69,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
     if (open) {
       setName(nickname ? `${nickname} Odası`.slice(0, VALIDATION.roomNameMaxLength) : '');
       setFormat(DEFAULT_MATCH_SETTINGS.format);
+      setFieldType(DEFAULT_MATCH_SETTINGS.fieldType);
       setDurationSeconds(DEFAULT_MATCH_SETTINGS.durationSeconds);
       setScoreLimit(DEFAULT_MATCH_SETTINGS.scoreLimit);
       setPassword('');
@@ -73,6 +80,17 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
       setSubmitting(false);
     }
   }, [open, nickname]);
+
+  const handleFieldTypeKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (submitting) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setFieldType(FIELD_TYPES[(idx + 1) % FIELD_TYPES.length]);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setFieldType(FIELD_TYPES[(idx - 1 + FIELD_TYPES.length) % FIELD_TYPES.length]);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -98,6 +116,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
     const result = await onSubmit({
       name: nameCheck.value,
       format,
+      fieldType,
       durationSeconds,
       scoreLimit,
       password: passCheck.value ?? undefined,
@@ -187,25 +206,86 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
         </div>
 
         <div className="field">
-          <span className="field-label">Maç Süresi</span>
-          <SegmentedControl
-            ariaLabel="Maç Süresi"
-            options={DURATION_SEG_OPTIONS}
-            value={durationSeconds}
-            onChange={setDurationSeconds}
-            disabled={submitting}
-          />
+          <span className="field-label">Saha Tipi (Görsel Tema)</span>
+          <div
+            className="field-type-grid"
+            role="radiogroup"
+            aria-label="Saha Tipi"
+          >
+            {FIELD_TYPES.map((ft, idx) => {
+              const theme = FIELD_THEMES[ft];
+              const selected = fieldType === ft;
+              return (
+                <button
+                  key={ft}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={submitting}
+                  className="field-type-card"
+                  onClick={() => setFieldType(ft)}
+                  onKeyDown={(e) => handleFieldTypeKeyDown(e, idx)}
+                >
+                  <div className="field-type-preview" aria-hidden="true">
+                    {[0, 1, 2, 3, 4].map((stripeIdx) => (
+                      <span
+                        key={stripeIdx}
+                        className="field-type-preview-stripe"
+                        style={{
+                          backgroundColor:
+                            stripeIdx % 2 === 0 ? theme.surfaceA : theme.surfaceB,
+                        }}
+                      />
+                    ))}
+                    <span
+                      className="field-type-preview-midline"
+                      style={{ backgroundColor: theme.line }}
+                    />
+                    <span
+                      className="field-type-preview-circle"
+                      style={{ borderColor: theme.lineStrong }}
+                    />
+                    {selected && (
+                      <span className="field-type-check">
+                        <CheckIcon size={11} />
+                      </span>
+                    )}
+                  </div>
+                  <div className="field-type-meta">
+                    <span className="field-type-name">{theme.label}</span>
+                    <span className="field-type-tagline">{theme.tagline}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <span className="field-hint">Tüm sahalarda oyun fiziği standarttır.</span>
         </div>
 
-        <div className="field">
-          <span className="field-label">Gol Limiti</span>
-          <SegmentedControl
-            ariaLabel="Gol Limiti"
-            options={SCORE_SEG_OPTIONS}
-            value={scoreLimit}
-            onChange={setScoreLimit}
-            disabled={submitting}
-          />
+        <div className="modal-two-col">
+          <div className="field">
+            <span className="field-label">Maç Süresi</span>
+            <SegmentedControl
+              ariaLabel="Maç Süresi"
+              compact
+              options={DURATION_SEG_OPTIONS}
+              value={durationSeconds}
+              onChange={setDurationSeconds}
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="field">
+            <span className="field-label">Gol Limiti</span>
+            <SegmentedControl
+              ariaLabel="Gol Limiti"
+              compact
+              options={SCORE_SEG_OPTIONS}
+              value={scoreLimit}
+              onChange={setScoreLimit}
+              disabled={submitting}
+            />
+          </div>
         </div>
 
         <div className="field">

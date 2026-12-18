@@ -40,6 +40,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     format: '1v1',
     durationSeconds: 180,
     scoreLimit: 3,
+    fieldType: 'classic',
   };
 
   const twoPlayers: MatchParticipant[] = [
@@ -271,7 +272,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('detects goals, runs celebration and post-goal countdown, and finishes at score limit', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 2 },
+      { format: '1v1', durationSeconds: 180, scoreLimit: 2 as unknown as 3, fieldType: 'classic' },
       twoPlayers
     );
     advancePastCountdown(engine);
@@ -326,7 +327,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('enters Golden Goal overtime on tie at regulation end and finishes on next goal', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 120, scoreLimit: 3 },
+      { format: '1v1', durationSeconds: 120, scoreLimit: 3, fieldType: 'classic' },
       twoPlayers
     );
     advancePastCountdown(engine);
@@ -365,7 +366,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.2 tuned speed constants (-30% player, -20% ball)', () => {
+  it('uses exact v0.3 tuned physics constants (playerRadius=21, kickRange=45, -30% player / -20% ball speeds)', () => {
+    expect(PHYSICS.playerRadius).toBe(21);
+    expect(PHYSICS.ballRadius).toBe(13);
+    expect(PHYSICS.kickRange).toBe(45);
+    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBe(11);
     expect(PHYSICS.playerAcceleration).toBe(1470);
     expect(PHYSICS.playerMaxSpeed).toBe(220.5);
     expect(PHYSICS.dashImpulse).toBe(406);
@@ -446,7 +451,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       { id: 'b2', nickname: 'ForvetB', team: 'B' },
     ];
     const engine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 5 },
+      { format: '2v2', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       fourPlayers
     );
     advancePastCountdown(engine);
@@ -567,7 +572,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
     // Case 1: 0-0 match -> mvpPlayerId is null
     const zeroEngine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 3 },
+      { format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
       fourPlayers
     );
     const zeroSummary = zeroEngine.forceFinish(null, 'host_ended');
@@ -576,7 +581,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
     // Case 2: Equal points (3 pts each) -> winning team tie-breaker picks winner's player
     const tieWinnerEngine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 3 },
+      { format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
       fourPlayers
     );
     advancePastCountdown(tieWinnerEngine);

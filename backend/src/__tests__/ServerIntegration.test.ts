@@ -60,6 +60,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
+    expect(healthJson.version).toBe('v0.3');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -398,5 +399,123 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(rematchStarted.snapshot.score).toEqual({ A: 0, B: 0 });
     expect(rematchStarted.snapshot.phase).toBe('countdown');
     expect(rematchEvents.some((e) => e.starting)).toBe(true);
+  });
+
+  it('handles room:quick_match, 3 field types, and 12 team colors end-to-end over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const browserClient = await connectClient(port);
+    const player1 = await connectClient(port);
+    const player2 = await connectClient(port);
+    const lockedHost = await connectClient(port);
+    clients.push(browserClient, player1, player2, lockedHost);
+
+    // Create a password-protected 1v1 room that quick_match must skip
+    const lockedRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        lockedHost.emit(
+          'room:create',
+          {
+            nickname: 'KilitHost',
+            name: 'Ozel Oda',
+            format: '1v1',
+            password: 'gizli',
+            fieldType: 'ice',
+          },
+          resolve
+        );
+      }
+    );
+    expect(lockedRes.ok).toBe(true);
+    if (!lockedRes.ok) return;
+    expect(lockedRes.data.room.settings.fieldType).toBe('ice');
+
+    // Track rooms:updated on lobby browser client
+    const lobbyUpdates: RoomSummary[][] = [];
+    browserClient.on('rooms:updated', (rooms) => lobbyUpdates.push(rooms));
+
+    // (a) player1 calls room:quick_match -> no eligible open 1v1 room -> creates new open room (matchedExisting: false)
+    const p1RoomStatePromise = new Promise<RoomState>((resolve) => {
+      player1.once('room:state', resolve);
+    });
+    const qm1 = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      player1.emit('room:quick_match', { nickname: 'HizliBir', format: '1v1' }, resolve);
+    });
+    expect(qm1.ok).toBe(true);
+    if (!qm1.ok) return;
+    expect(qm1.data.matchedExisting).toBe(false);
+    expect(qm1.data.room.code).not.toBe(lockedRes.data.room.code);
+    expect(qm1.data.room.settings.fieldType).toBe('classic');
+    const p1ReceivedState = await p1RoomStatePromise;
+    expect(p1ReceivedState.code).toBe(qm1.data.room.code);
+
+    // Host updates fieldType to 'futsal' and chooses new v0.3 team color 'teal'
+    const updateFieldRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      player1.emit('room:update_settings', { fieldType: 'futsal' }, resolve);
+    });
+    expect(updateFieldRes.ok).toBe(true);
+
+    const updateColorRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      player1.emit('room:update_team', { team: 'A', colorId: 'teal' }, resolve);
+    });
+    expect(updateColorRes.ok).toBe(true);
+
+    // (c) player1 calling room:quick_match while already in a room -> ALREADY_IN_ROOM
+    const dupQm = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      player1.emit('room:quick_match', { nickname: 'HizliBir', format: '1v1' }, resolve);
+    });
+    expect(dupQm.ok).toBe(false);
+    if (!dupQm.ok) expect(dupQm.error.code).toBe('ALREADY_IN_ROOM');
+
+    // (b) player2 calls room:quick_match for 1v1 -> skips locked room, joins player1's room on Team B (matchedExisting: true)
+    const p1SeesJoinPromise = new Promise<RoomState>((resolve) => {
+      player1.on('room:state', (st) => {
+        if (st.players.length === 2) resolve(st);
+      });
+    });
+    const p2RoomStatePromise = new Promise<RoomState>((resolve) => {
+      player2.once('room:state', resolve);
+    });
+
+    const qm2 = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      player2.emit('room:quick_match', { nickname: 'HizliIki', format: '1v1' }, resolve);
+    });
+    expect(qm2.ok).toBe(true);
+    if (!qm2.ok) return;
+    expect(qm2.data.matchedExisting).toBe(true);
+    expect(qm2.data.room.code).toBe(qm1.data.room.code);
+    expect(qm2.data.room.settings.fieldType).toBe('futsal');
+    expect(qm2.data.room.players.find((p) => p.id === player2.id)?.role).toBe('B');
+
+    const [p1AfterJoin, p2AfterJoin] = await Promise.all([p1SeesJoinPromise, p2RoomStatePromise]);
+    expect(p1AfterJoin.players).toHaveLength(2);
+    expect(p2AfterJoin.code).toBe(qm1.data.room.code);
+
+    // player2 picks new v0.3 color 'amber' (and gets conflict on 'teal')
+    const conflictColor = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      player2.emit('room:update_team', { team: 'B', colorId: 'teal' }, resolve);
+    });
+    expect(conflictColor.ok).toBe(false);
+    if (!conflictColor.ok) expect(conflictColor.error.code).toBe('TEAM_COLOR_CONFLICT');
+
+    const amberColor = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      player2.emit('room:update_team', { team: 'B', colorId: 'amber' }, resolve);
+    });
+    expect(amberColor.ok).toBe(true);
+
+    // Lobby browser received live rooms:updated containing the futsal quick-match room
+    await new Promise((r) => setTimeout(r, 50));
+    const latestRooms = lobbyUpdates[lobbyUpdates.length - 1] ?? [];
+    const listedQmRoom = latestRooms.find((r) => r.code === qm1.data.room.code);
+    expect(listedQmRoom).toBeDefined();
+    expect(listedQmRoom?.settings.fieldType).toBe('futsal');
+    expect(listedQmRoom?.playerCount).toBe(2);
   });
 });

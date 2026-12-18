@@ -258,6 +258,34 @@ export function createBreakballServer(
         ack?.(result);
       });
 
+      socket.on('room:quick_match', (payload, ack) => {
+        if (!rateLimiter.allowAction(socket.id)) {
+          ack?.({
+            ok: false,
+            error: { code: 'RATE_LIMITED', message: 'Çok fazla istek gönderdiniz. Lütfen bekleyin.' },
+          });
+          return;
+        }
+
+        const nicknameToUse = payload?.nickname ?? socket.data.nickname ?? '';
+        const result = roomManager.quickMatch(socket.id, nicknameToUse, payload);
+
+        if (!result.ok) {
+          ack?.(result);
+          return;
+        }
+
+        const nickCheck = validateNickname(nicknameToUse);
+        if (nickCheck.valid) socket.data.nickname = nickCheck.value;
+
+        socket.leave(LOBBY_BROADCAST_ROOM);
+        socket.join(socketRoomKey(result.data.room.code));
+        socket.data.roomCode = result.data.room.code;
+
+        socket.emit('room:state', result.data.room);
+        ack?.(result);
+      });
+
       socket.on('room:leave', (ack) => {
         const currentCode = socket.data.roomCode;
         roomManager.leaveRoom(socket.id);

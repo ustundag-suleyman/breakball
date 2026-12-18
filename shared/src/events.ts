@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   ErrorCode,
   FieldConfig,
+  FieldType,
   MatchDurationOption,
   MatchEndSummary,
   MatchFormat,
@@ -26,6 +27,7 @@ export interface CreateRoomPayload {
   password?: string;
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
+  fieldType?: FieldType;
 }
 
 export interface JoinRoomPayload {
@@ -34,11 +36,17 @@ export interface JoinRoomPayload {
   password?: string;
 }
 
+export interface QuickMatchPayload {
+  nickname?: string;
+  format: MatchFormat;
+}
+
 export interface UpdateSettingsPayload {
   name?: string;
   format?: MatchFormat;
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
+  fieldType?: FieldType;
 }
 
 export interface UpdateTeamPayload {
@@ -73,6 +81,12 @@ export interface ClientToServerEvents {
   'room:join': (
     payload: JoinRoomPayload,
     ack: AckCallback<{ room: RoomState; playerId: string; snapshot?: MatchSnapshot }>
+  ) => void;
+
+  /** Atomically match into the fullest open waiting room for the requested format, or create one */
+  'room:quick_match': (
+    payload: QuickMatchPayload,
+    ack: AckCallback<{ room: RoomState; playerId: string; matchedExisting: boolean }>
   ) => void;
 
   /** Leave the current room */

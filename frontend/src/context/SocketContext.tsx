@@ -23,6 +23,7 @@ import type {
   MatchSnapshot,
   PlayerInput,
   PlayerRole,
+  QuickMatchPayload,
   RematchVoteState,
   RoomState,
   RoomSummary,
@@ -75,6 +76,9 @@ interface SocketContextValue {
   joinRoom: (
     payload: JoinRoomPayload
   ) => Promise<AckResponse<{ room: RoomState; playerId: string; snapshot?: MatchSnapshot }>>;
+  quickMatch: (
+    payload: QuickMatchPayload
+  ) => Promise<AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>>;
   leaveRoom: () => Promise<void>;
   switchRole: (role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   updateSettings: (payload: UpdateSettingsPayload) => Promise<AckResponse<{ ok: true }>>;
@@ -449,6 +453,25 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [applyRoomState, applySnapshot, emitWithAck]
   );
 
+  const quickMatch = useCallback(
+    async (payload: QuickMatchPayload) => {
+      const res = await emitWithAck<{
+        room: RoomState;
+        playerId: string;
+        matchedExisting: boolean;
+      }>((socket, done) => {
+        socket.emit('room:quick_match', payload, done);
+      });
+      if (res.ok) {
+        playerIdRef.current = res.data.playerId;
+        setPlayerId(res.data.playerId);
+        applyRoomState(res.data.room, true);
+      }
+      return res;
+    },
+    [applyRoomState, emitWithAck]
+  );
+
   const leaveRoom = useCallback(async () => {
     const socket = socketRef.current;
     clearRoomClientState();
@@ -566,6 +589,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       checkRoom,
       createRoom,
       joinRoom,
+      quickMatch,
       leaveRoom,
       switchRole,
       updateSettings,
@@ -599,6 +623,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       checkRoom,
       createRoom,
       joinRoom,
+      quickMatch,
       leaveRoom,
       switchRole,
       updateSettings,

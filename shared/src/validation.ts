@@ -1,11 +1,13 @@
 import {
   DURATION_OPTIONS,
+  FIELD_TYPES,
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
   TEAM_COLOR_PRESETS,
   VALIDATION,
 } from './constants.js';
 import type {
+  FieldType,
   MatchDurationOption,
   MatchFormat,
   MatchSettings,
@@ -200,6 +202,10 @@ export function isValidScoreLimitOption(value: unknown): value is ScoreLimitOpti
   );
 }
 
+export function isValidFieldType(value: unknown): value is FieldType {
+  return typeof value === 'string' && (FIELD_TYPES as readonly string[]).includes(value);
+}
+
 export function validateMatchSettings(
   partial: Partial<MatchSettings>,
   fallback: MatchSettings
@@ -211,6 +217,7 @@ export function validateMatchSettings(
       : fallback.durationSeconds;
   const scoreLimit =
     partial.scoreLimit !== undefined ? partial.scoreLimit : fallback.scoreLimit;
+  const fieldType = partial.fieldType !== undefined ? partial.fieldType : fallback.fieldType;
 
   if (!isValidMatchFormat(format)) {
     return { valid: false, value: fallback, error: 'Geçersiz maç formatı.' };
@@ -221,6 +228,9 @@ export function validateMatchSettings(
   if (!isValidScoreLimitOption(scoreLimit)) {
     return { valid: false, value: fallback, error: 'Geçersiz gol limiti.' };
   }
+  if (!isValidFieldType(fieldType)) {
+    return { valid: false, value: fallback, error: 'Geçersiz saha tipi.' };
+  }
 
   return {
     valid: true,
@@ -228,6 +238,7 @@ export function validateMatchSettings(
       format,
       durationSeconds,
       scoreLimit,
+      fieldType,
     },
   };
 }

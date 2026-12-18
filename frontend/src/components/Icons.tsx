@@ -2,12 +2,18 @@ import type { SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-export function BrandBallIcon({ size = 16, ...props }: IconProps) {
+export function ZapIcon({ size = 16, ...props }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
-      <circle cx="12" cy="12" r="9" stroke="#59B300" strokeWidth="2.2" />
-      <circle cx="12" cy="12" r="3.6" fill="#59B300" />
-      <path d="M12 3v5.4M12 15.6V21M3 12h5.4M15.6 12H21" stroke="rgba(124,224,27,0.48)" strokeWidth="1.6" />
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon({ size = 12, ...props }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <polyline points="6 9 12 15 18 9" />
     </svg>
   );
 }

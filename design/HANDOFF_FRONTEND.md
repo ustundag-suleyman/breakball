@@ -1,48 +1,48 @@
-# breakball — Frontend Geliştirici Teslimatı (Handoff) `v0.2`
+# breakball — Frontend Geliştirici Teslimatı (Handoff) `v0.3`
 
-Bu belge `breakball v0.2` için `frontend/` uygulamasında (React + TypeScript + Vite + HTML5 Canvas 2D + Web Audio API) doğrudan kullanılabilecek CSS tokenlarını, 8 takım rengi paleti sabitlerini, bileşen hiyerarşisini, 60+ FPS dostu Canvas çizim spesifikasyonunu (esnek kale fileleri ve yenilenmiş vuruş halkası dahil) ve güncellenmiş ses sentez matrisini içerir.
+Bu belge `breakball v0.3` için `frontend/` (ve hizalı `shared/` sabitleri) uygulamasında doğrudan kullanılabilecek `#00B444` CSS tokenlarını, **12 takım rengi** paletini, **3 saha teması** (`FIELD_THEMES`) spesifikasyonunu, güncellenmiş React bileşen/metin kurallarını, **2 gözlü +5% büyük karakter** ile **daha belirgin Space vuruş halkası** Canvas matematiğini ve **60–240 Hz yüksek FPS** akıcılık yönergelerini içerir.
 
-> **Sözleşme Notu**: Fizik ölçüleri (`FIELD_PRESETS`, `PHYSICS`), `APP_VERSION`, `TEAM_COLOR_PRESETS`, gol/asist/MVP ve hızlı rövanş olayları için tek doğruluk kaynağı `shared/` sözleşmesidir. Aşağıdaki spesifikasyon `shared/` tipleriyle doğrudan hizalanacak şekilde hazırlanmıştır.
+> **Sözleşme Notu**: Fizik ölçüleri (`FIELD_PRESETS`, `PHYSICS`), `APP_VERSION = 'v0.3'`, `TEAM_COLOR_PRESETS` (12 renk), `FieldType = 'classic' | 'futsal' | 'ice'`, `quick_match` ve oda ayarları için tek doğruluk kaynağı `shared/` sözleşmesidir.
 
 ---
 
-## 1. Doğrudan Kullanılabilir CSS Değişkenleri (`tokens.css`)
+## 1. Doğrudan Kullanılabilir CSS Değişkenleri (`tokens.css` — `v0.3`)
 
 ```css
 :root {
-  /* === Yüzey & Arka Plan (Yeşil Gece Stadyumu) === */
-  --bg-canvas-void: #070d07;
-  --bg-primary: #0c130b;
-  --bg-surface: #121b10;
-  --bg-elevated: #182416;
-  --bg-interactive: #20301d;
-  --bg-interactive-active: #283b24;
-  --bg-glass: rgba(18, 27, 16, 0.80);
-  --bg-backdrop: rgba(6, 11, 5, 0.78);
+  /* === Yüzey & Arka Plan (#00B444 Zümrüt Gece Stadyumu) === */
+  --bg-canvas-void: #050c08;
+  --bg-primary: #09120d;
+  --bg-surface: #0f1a14;
+  --bg-elevated: #15231b;
+  --bg-interactive: #1c2f24;
+  --bg-interactive-active: #243b2e;
+  --bg-glass: rgba(15, 26, 20, 0.82);
+  --bg-backdrop: rgba(4, 10, 6, 0.78);
 
   /* === Kenarlıklar === */
-  --border-subtle: rgba(232, 247, 228, 0.08);
-  --border-default: rgba(232, 247, 228, 0.14);
-  --border-strong: rgba(232, 247, 228, 0.26);
-  --border-accent: rgba(89, 179, 0, 0.62);
+  --border-subtle: rgba(230, 248, 237, 0.08);
+  --border-default: rgba(230, 248, 237, 0.14);
+  --border-strong: rgba(230, 248, 237, 0.26);
+  --border-accent: rgba(0, 180, 68, 0.58);
 
-  /* === Ana Marka & Aksiyon (#59B300) === */
-  --accent-primary: #59B300;
-  --accent-hover: #69cc07;
-  --accent-active: #4b9600;
-  --accent-text: #7ce01b;
-  --accent-tint: rgba(89, 179, 0, 0.16);
-  --accent-glow: rgba(89, 179, 0, 0.32);
-  --text-on-accent: #081105; /* #59B300 üzerinde 7.20:1 AAA — asla beyaz kullanma */
+  /* === Ana Marka & Aksiyon (#00B444) === */
+  --accent-primary: #00B444;
+  --accent-hover: #12c956;
+  --accent-active: #009839;
+  --accent-text: #34e073;
+  --accent-tint: rgba(0, 180, 68, 0.16);
+  --accent-glow: rgba(0, 180, 68, 0.32);
+  --text-on-accent: #021007; /* #00B444 üzerinde 7.05:1 AAA — asla beyaz kullanma */
 
-  /* === Dinamik Takım A Varsayılanı (violet / Lila — lobi seçiminde runtime güncellenir) === */
+  /* === Dinamik Takım A Varsayılanı (violet / Lila — runtime güncellenir) === */
   --team-a: #a78bfa;
   --team-a-bright: #c4b5fd;
   --team-a-deep: #6d28d9;
   --team-a-tint: rgba(167, 139, 250, 0.14);
   --team-a-border: rgba(167, 139, 250, 0.44);
 
-  /* === Dinamik Takım B Varsayılanı (orange / Mercan — lobi seçiminde runtime güncellenir) === */
+  /* === Dinamik Takım B Varsayılanı (orange / Mercan — runtime güncellenir) === */
   --team-b: #fb923c;
   --team-b-bright: #fdba74;
   --team-b-deep: #c2410c;
@@ -56,10 +56,10 @@ Bu belge `breakball v0.2` için `frontend/` uygulamasında (React + TypeScript +
   --spectator-border: rgba(148, 163, 184, 0.30);
 
   /* === Metin === */
-  --text-primary: #f2f7f0;
-  --text-secondary: #a5b6a1;
-  --text-muted: #7d9179;
-  --text-disabled: #4e5e4b;
+  --text-primary: #eef7f1;
+  --text-secondary: #a1b8aa;
+  --text-muted: #7e9788;
+  --text-disabled: #4a5e52;
 
   /* === Anlamsal Durum Renkleri === */
   --status-success: #4ade80;
@@ -78,15 +78,15 @@ Bu belge `breakball v0.2` için `frontend/` uygulamasında (React + TypeScript +
   --status-info-tint: rgba(56, 189, 248, 0.14);
   --status-info-border: rgba(56, 189, 248, 0.38);
 
-  /* === Saha Renkleri (#59B300 Uyumlu Gece Çimi) === */
-  --pitch-turf-a: #152814;
-  --pitch-turf-b: #1a3118;
-  --pitch-wall: #101d0f;
-  --pitch-border-wall: #264223;
-  --pitch-line: rgba(238, 249, 235, 0.34);
-  --pitch-line-strong: rgba(238, 249, 235, 0.56);
-  --pitch-floodlight: rgba(89, 179, 0, 0.08);
-  --pitch-post: #e4eee2;
+  /* === Varsayılan Klasik Çim Tokenları (Canvas 3 saha için FIELD_THEMES kullanır) === */
+  --pitch-turf-a: #102a1b;
+  --pitch-turf-b: #143322;
+  --pitch-wall: #0c1b13;
+  --pitch-border-wall: #1e422e;
+  --pitch-line: rgba(234, 250, 240, 0.36);
+  --pitch-line-strong: rgba(234, 250, 240, 0.60);
+  --pitch-floodlight: rgba(0, 180, 68, 0.09);
+  --pitch-post: #e6f2ea;
 
   /* === Tipografi === */
   --font-display: 'Space Grotesk', 'Inter', system-ui, -apple-system, sans-serif;
@@ -115,8 +115,8 @@ Bu belge `breakball v0.2` için `frontend/` uygulamasında (React + TypeScript +
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.34);
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.54);
   --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.64);
-  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(232, 247, 228, 0.06);
-  --shadow-accent: 0 0 20px rgba(89, 179, 0, 0.28);
+  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(230, 248, 237, 0.06);
+  --shadow-accent: 0 0 20px rgba(0, 180, 68, 0.28);
   --blur-glass: blur(12px);
 
   /* === Z-Index === */
@@ -134,51 +134,167 @@ Bu belge `breakball v0.2` için `frontend/` uygulamasında (React + TypeScript +
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
 }
+```
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+### 1.1 `BrandMark` Temizliği ve `v0.3` Rozeti
+- `BrandBallIcon` ve kapsayıcı `.brand-mark` / `.brand-mark-compact` tamamen kaldırılır.
+- `APP_VERSION = 'v0.3'` tek sabitten okunur.
+- `BrandMark` yalnızca yalın tipografik `breakball` (+ `.brand-dot`) ve yanında `.brand-version-badge` (`v0.3`) render eder:
+  ```tsx
+  <span className={`brand-wordmark${compact ? ' brand-wordmark-compact' : ''}`}>
+    breakball
+    <span className="brand-dot" aria-hidden="true" />
+  </span>
+  <span className="brand-version-badge" aria-label={`Sürüm ${APP_VERSION}`}>
+    {APP_VERSION}
+  </span>
+  ```
+
+### 1.2 Yeni & Güncellenmiş CSS Sınıfları (`global.css` Özeti)
+
+```css
+/* Belirgin TeamColorPicker "Renk" kapsül butonu */
+.color-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-interactive);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--duration-fast) var(--ease-standard),
+              border-color var(--duration-fast) var(--ease-standard),
+              box-shadow var(--duration-fast) var(--ease-standard);
+}
+.color-picker-btn:hover {
+  background: var(--bg-interactive-active);
+  border-color: var(--border-strong);
+}
+.color-picker-btn[aria-expanded="true"] {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(0, 180, 68, 0.20);
+}
+.color-picker-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+.color-picker-chevron {
+  color: var(--text-secondary);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.color-picker-btn[aria-expanded="true"] .color-picker-chevron {
+  transform: rotate(180deg);
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 2px;
+/* 4x3 (12 renk) Popover Izgarası & Yüksek Kontrastlı Onay İkonu */
+.color-popover {
+  width: 196px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+}
+.color-popover-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 32px);
+  gap: 10px;
+}
+.color-swatch-option.selected {
+  color: var(--text-on-accent); /* #021007: tüm 12 renkte >= 6.52:1 kontrast */
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--text-primary);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+/* Lobi Host Satır İçi Aksiyonları — "Takım Değiştir" ve "İzle" taşma koruması */
+.host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.mini-action-btn {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+}
+
+/* Ana Sayfa Hızlı Maç Bloğu */
+.quick-match-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-accent);
+  box-shadow: inset 0 1px 0 rgba(0, 180, 68, 0.14);
+}
+
+/* CreateLobbyModal 3 Saha Tipi Kart Izgarası */
+.field-type-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.field-type-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard),
+              background var(--duration-fast) var(--ease-standard);
+}
+.field-type-card[aria-checked="true"] {
+  border: 1.5px solid var(--accent-primary);
+  background: var(--accent-tint);
+}
+.field-type-preview {
+  width: 100%;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+/* Yüksek-Hz (120/144/240 FPS) 3 Basamaklı Kaymasız FPS Kapsülü */
+.perf-metric-fps {
+  min-width: 72px; /* 240 FPS + durum noktası için sabit genişlik */
+}
+.perf-metric-ping {
+  min-width: 56px;
+}
+@media (max-width: 767px) {
+  .perf-metric-fps { min-width: 64px; }
+  .perf-metric-ping { min-width: 48px; }
 }
 ```
 
-### 1.1 Versiyon Sabiti ve Marka Rozeti (`BrandMark`)
-- `APP_VERSION = 'v0.2'` tek sabitten okunur (gelecek sürümlerde yalnızca bu sabit güncellenir).
-- Hem `HomePage` üst çubuğunda hem `WaitingLobbyView` üst çubuğunda `breakball` logosunun hemen yanında gösterilir:
-  ```css
-  .brand-version-badge {
-    display: inline-flex;
-    align-items: center;
-    height: 20px;
-    padding: 0 7px;
-    border-radius: var(--radius-full);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    background: var(--accent-tint);
-    color: var(--accent-text);
-    border: 1px solid var(--border-accent);
-    user-select: none;
-  }
-  ```
-
 ---
 
-## 2. 8 Takım Rengi Paleti Sabiti (`TEAM_COLOR_PRESETS`)
+## 2. 12 Takım Rengi Paleti Sabiti (`TEAM_COLOR_PRESETS` — `v0.3`)
 
-Hem UI (Lobi, Skor Tabelası, Gol Bannerı, Maç Sonu) hem Canvas (Oyuncu Diskleri, Esnek Kale Fileleri) bu tek kaynaktan beslenir:
+Hem UI hem Canvas bu tek kaynaktan beslenir (`shared/src/constants.ts`):
 
 ```ts
 export type TeamColorId =
@@ -189,7 +305,11 @@ export type TeamColorId =
   | 'gold'
   | 'cyan'
   | 'pink'
-  | 'magenta';
+  | 'magenta'
+  | 'white'
+  | 'teal'
+  | 'indigo'
+  | 'amber';
 
 export interface TeamColorPreset {
   id: TeamColorId;
@@ -297,190 +417,388 @@ export const TEAM_COLOR_PRESETS: readonly TeamColorPreset[] = [
     tint: 'rgba(232, 121, 249, 0.14)',
     border: 'rgba(232, 121, 249, 0.44)',
   },
+  {
+    id: 'white',
+    name: 'Beyaz',
+    primary: '#e2e8f0',
+    bright: '#f8fafc',
+    deep: '#64748b',
+    goalBg: 'rgba(226, 232, 240, 0.13)',
+    goalNet: 'rgba(248, 250, 252, 0.32)',
+    tint: 'rgba(226, 232, 240, 0.14)',
+    border: 'rgba(226, 232, 240, 0.46)',
+  },
+  {
+    id: 'teal',
+    name: 'Deniz Yeşili',
+    primary: '#2dd4bf',
+    bright: '#5eead4',
+    deep: '#0f766e',
+    goalBg: 'rgba(45, 212, 191, 0.13)',
+    goalNet: 'rgba(94, 234, 212, 0.30)',
+    tint: 'rgba(45, 212, 191, 0.14)',
+    border: 'rgba(45, 212, 191, 0.44)',
+  },
+  {
+    id: 'indigo',
+    name: 'İndigo',
+    primary: '#818cf8',
+    bright: '#a5b4fc',
+    deep: '#4338ca',
+    goalBg: 'rgba(129, 140, 248, 0.13)',
+    goalNet: 'rgba(165, 180, 252, 0.30)',
+    tint: 'rgba(129, 140, 248, 0.14)',
+    border: 'rgba(129, 140, 248, 0.44)',
+  },
+  {
+    id: 'amber',
+    name: 'Kehribar',
+    primary: '#f59e0b',
+    bright: '#fcd34d',
+    deep: '#b45309',
+    goalBg: 'rgba(245, 158, 11, 0.13)',
+    goalNet: 'rgba(252, 211, 77, 0.30)',
+    tint: 'rgba(245, 158, 11, 0.14)',
+    border: 'rgba(245, 158, 11, 0.44)',
+  },
 ] as const;
 ```
 
-- **CSS Değişken Senkronizasyonu**: Oda state'inde `teams.A.colorId` veya `teams.B.colorId` değiştiğinde `RoomPage` kök kapsayıcısında inline CSS custom properties (`--team-a`, `--team-a-bright`, `--team-a-deep`, `--team-a-tint`, `--team-a-border` ve `--team-b-*`) güncellenir; böylece lobi, sohbet, skor tabelası, gol overlay'i ve maç sonu tek noktadan reaktif kalır.
+---
+
+## 3. 3 Farklı Saha Teması (`FIELD_THEMES` — `v0.3` YENİ)
+
+```ts
+export type FieldType = 'classic' | 'futsal' | 'ice';
+
+export const DEFAULT_FIELD_TYPE: FieldType = 'classic';
+export const FIELD_TYPES: readonly FieldType[] = ['classic', 'futsal', 'ice'] as const;
+
+export interface FieldTheme {
+  id: FieldType;
+  label: string;        // Tam Türkçe ad (Modal, tooltip, lobi rozeti)
+  shortLabel: string;   // Kompakt rozet ve segmented kontrol etiketi
+  tagline: string;      // Modal mini-kart alt metni
+  badgeDot: string;     // Rozet / önizleme vurgu noktası
+  voidBg: string;
+  vignetteCenter: string;
+  vignetteEdge: string;
+  wallBg: string;
+  wallBorder: string;
+  surfaceA: string;
+  surfaceB: string;
+  line: string;
+  lineStrong: string;
+  floodlightCenter: string;
+  floodlightEdge: string;
+  post: string;
+  postStroke: string;
+  ballStroke: string;
+  /** Yalnızca 'futsal': parke tahta derz çizgisi */
+  plankSeam?: string;
+  /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
+  iceSheen?: string;
+  iceCreaseTint?: string;
+}
+
+export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
+  classic: {
+    id: 'classic',
+    label: 'Klasik Çim',
+    shortLabel: 'Çim',
+    tagline: 'Gece Çimi',
+    badgeDot: '#00B444',
+    voidBg: '#050c08',
+    vignetteCenter: 'rgba(19, 51, 34, 0.26)',
+    vignetteEdge: 'rgba(3, 9, 5, 0.64)',
+    wallBg: '#0c1b13',
+    wallBorder: '#1e422e',
+    surfaceA: '#102a1b',
+    surfaceB: '#143322',
+    line: 'rgba(234, 250, 240, 0.36)',
+    lineStrong: 'rgba(234, 250, 240, 0.60)',
+    floodlightCenter: 'rgba(0, 180, 68, 0.09)',
+    floodlightEdge: 'rgba(0, 180, 68, 0)',
+    post: '#e6f2ea',
+    postStroke: '#09120d',
+    ballStroke: '#102016',
+  },
+  futsal: {
+    id: 'futsal',
+    label: 'Salon Futsal',
+    shortLabel: 'Futsal',
+    tagline: 'Kapalı Parke',
+    badgeDot: '#b46936',
+    voidBg: '#0c0907',
+    vignetteCenter: 'rgba(54, 35, 22, 0.28)',
+    vignetteEdge: 'rgba(8, 5, 4, 0.66)',
+    wallBg: '#1c140e',
+    wallBorder: '#3f2c1f',
+    surfaceA: '#2b1e14',
+    surfaceB: '#322318',
+    line: 'rgba(255, 243, 224, 0.38)',
+    lineStrong: 'rgba(255, 243, 224, 0.64)',
+    floodlightCenter: 'rgba(251, 191, 36, 0.08)',
+    floodlightEdge: 'rgba(251, 191, 36, 0)',
+    post: '#f5ede0',
+    postStroke: '#1a120c',
+    ballStroke: '#1a120c',
+    plankSeam: 'rgba(15, 9, 5, 0.22)',
+  },
+  ice: {
+    id: 'ice',
+    label: 'Buz Arenası',
+    shortLabel: 'Buz',
+    tagline: 'Koyu Buz',
+    badgeDot: '#38bdf8',
+    voidBg: '#050a12',
+    vignetteCenter: 'rgba(20, 48, 76, 0.28)',
+    vignetteEdge: 'rgba(3, 7, 14, 0.66)',
+    wallBg: '#0c1726',
+    wallBorder: '#213c5c',
+    surfaceA: '#102338',
+    surfaceB: '#152c45',
+    line: 'rgba(219, 242, 255, 0.38)',
+    lineStrong: 'rgba(224, 244, 255, 0.64)',
+    floodlightCenter: 'rgba(56, 189, 248, 0.10)',
+    floodlightEdge: 'rgba(56, 189, 248, 0)',
+    post: '#e6f2fa',
+    postStroke: '#08111c',
+    ballStroke: '#0b1624',
+    iceSheen: 'rgba(186, 230, 253, 0.05)',
+    iceCreaseTint: 'rgba(56, 189, 248, 0.09)',
+  },
+};
+```
+
+### 3.1 Statik Önbellekte Saha Doku Çizimi (Sıfır Çalışma Zamanı Maliyeti)
+Tüm saha yüzeyi tek seferde `pitchCacheCanvas` (`OffscreenCanvas`) üzerine çizilir; `pitchCacheKey` içine `${this.fieldType}` eklenir:
+- **`classic`**: 10 dikey çim şeridi (`surfaceA` / `surfaceB`) + 4 köşe `#00B444` projektör ışığı.
+- **`futsal`**: 10 dikey parke şeridi (`surfaceA` / `surfaceB`) + şeritler içinde şaşırtmalı ince yatay parke derzleri (`lineWidth = 1`, `plankSeam`, her şeritte `~55 * s` aralıklı, tek/çift sütunda yarım ofset) + sıcak salon tavan projektörleri.
+- **`ice`**: 10 dikey koyu buz şeridi (`surfaceA` / `surfaceB`) + 3 geniş diyagonal buz yansıma bandı (`iceSheen`, `rotate(-24deg)` veya paralelkenar dolgu) + sol/sağ ceza alanı içinde çok hafif `iceCreaseTint` buz parlaklığı + 4 köşe soğuk mavi projektör.
 
 ---
 
-## 3. React Bileşen Hiyerarşisi (`frontend/src/`, `v0.2`)
+## 4. React Bileşen Hiyerarşisi ve Etkileşim Kuralları (`v0.3`)
 
 ```text
 App
 ├── ToastProvider
-├── SoundProvider (Web Audio API: yeni bounce_net + yumuşak ıslık dash)
-├── SocketProvider (bağlantı, ping, oda/takım özelleştirme, rövanş oylaması)
+├── SoundProvider (Web Audio API: bounce_net + yumuşak ıslık dash)
+├── SocketProvider (quickMatch, fieldType, 12 takım rengi, rövanş)
 └── Router / ViewState
     ├── HomePage ("/")
     │   ├── TopHeader
-    │   │   ├── BrandMark (`breakball` + `v0.2` rozeti)
+    │   │   ├── BrandMark (yalın `breakball.` + `v0.3` rozeti, top ikonu YOK)
     │   │   └── ConnectionStatus + SoundToggle
-    │   ├── IdentityActionCard (NicknameInput, CreateLobbyButton, JoinByCodeForm)
-    │   ├── OpenRoomsPanel (RoomFilterPills, RoomList)
-    │   └── ControlsFooterBar
+    │   ├── IdentityActionCard
+    │   │   ├── NicknameInput
+    │   │   ├── QuickMatchBox (1v1/2v2/3v3 SegmentedControl + Primary `⚡ Hızlı Maç`)
+    │   │   ├── CreateLobbyButton (Secondary `+ Lobi Oluştur`)
+    │   │   └── JoinByCodeForm
+    │   ├── OpenRoomsPanel (RoomFilterPills, RoomList + FieldTypeBadge [`Çim`/`Futsal`/`Buz`])
+    │   ├── ControlsFooterBar
+    │   └── CreateLobbyModal (Oda Adı, Format, FieldTypeSelector [3 mini kart], Süre, Gol, Şifre)
     │
-    └── RoomPage ("/room/:code")  [dinamik --team-a-* / --team-b-* CSS değişkenleri]
-        ├── QuickNicknameModal
-        ├── PasswordPromptModal
-        ├── WaitingLobbyView (room.status === 'waiting')
-        │   ├── LobbyHeader (Çık, kompakt BrandMark [v0.2], Oda Adı, #KOD, Davet Kopyala)
+    └── RoomPage ("/room/:code")
+        ├── QuickNicknameModal / PasswordPromptModal
+        ├── WaitingLobbyView
+        │   ├── LobbyHeader (Çık, yalın kompakt BrandMark [v0.3], Oda Adı, #KOD, Davet)
         │   ├── TeamColumnsGrid
-        │   │   ├── TeamColumn (team="A")
-        │   │   │   ├── TeamHeaderBar
-        │   │   │   │   ├── TeamColorPicker (4×2 swatch popover, rakip rengi kilitli)
-        │   │   │   │   └── InlineTeamNameEditor (2–18 kr, kalem ikonu, Enter/Esc)
-        │   │   │   └── PlayerRow[] + JoinTeamButton ("Katıl · {teamName}")
-        │   │   ├── SpectatorColumn
-        │   │   └── TeamColumn (team="B")
+        │   │   ├── TeamColumn (A / B)
+        │   │   │   ├── TeamHeaderBar (belirgin `[● Renk ▾]` TeamColorPicker + InlineTeamNameEditor)
+        │   │   │   ├── PlayerRow[] (Host aksiyonları: `Takım Değiştir`, `İzle`, `✕` / İzleyicide `→ A`, `→ B`)
+        │   │   │   └── TeamFootButton (`Bu Takımdasın` | `Takım Dolu` | `Takım Değiştir` | `Katıl · {name}`)
+        │   │   └── SpectatorColumn
         │   ├── LobbyChatPanel
-        │   └── LobbySettingsFooter (Host ayarları + Maçı Başlat)
+        │   └── LobbySettingsFooter (Host: Format, Süre, Gol, `Saha [Çim|Futsal|Buz]`; diğerleri: FieldTypeBadge)
         │
-        └── MatchView (room.status === 'playing' | 'finished')
-            ├── ArenaCanvas (HTML5 2D Canvas, 60+ FPS, FPS ölçümü callback'i)
-            ├── MatchScoreboardHUD (özel takım adları & renkleri, kronometre, Altın Gol)
-            ├── MatchUtilityHUD
-            │   ├── PerfMetricsCapsule (`60 FPS | 24 ms`, renk eşikli, tabular-nums)
-            │   └── SoundToggle, FullscreenToggle, EscapeMenuButton
-            ├── MatchChatOverlay
-            ├── SpectatorBadge
-            ├── GoalCelebrationOverlay (takım rengi + özel takım adı + golcü/asistçi)
-            ├── ReconnectBanner
-            ├── MatchEscapeModal
-            └── PostMatchSummaryModal
-                ├── WinnerHeader (özel takım rengi + adı + Altın Gol rozeti)
-                ├── PlayerStatsTable (Oyuncu + ★ MVP rozeti, Takım, Gol, Asist)
-                └── PostMatchActions
-                    ├── QuickRematchButton (`Hızlı Rövanş (x/y)` / `✓ Rövanş İstendi`)
-                    ├── ReturnToLobbyButton (yalnızca Host)
-                    └── LeaveRoomButton
+        └── MatchView
+            ├── ArenaCanvas (fieldType, 2 gözlü r=21 oyuncu, belirgin Space halkası, 60-240 Hz rAF)
+            ├── MatchScoreboardHUD
+            ├── MatchUtilityHUD (PerfMetricsCapsule [min-width 72px `144 FPS | 24 ms`] + Kontroller)
+            └── Overlay'ler + PostMatchSummaryModal
 ```
 
-### 3.1 Maç İçi FPS Sayacı Ölçüm Kuralı (`MatchUtilityHUD`)
-- `ArenaCanvas` `requestAnimationFrame` döngüsü içinde her kare `frameCount++` sayar; her `500 ms`'de bir `Math.round((frameCount * 1000) / elapsedMs)` hesaplayıp `onFpsSample(fps)` callback'iyle `MatchView` state'ine iletir (saniyede yalnızca 2 React güncellemesi — sıfır render yükü!).
-- Renk sınıfları:
-  - `fps >= 55` → `var(--status-success)` (`#4ade80`)
-  - `fps >= 40 && fps < 55` → `var(--status-warning)` (`#fbbf24`)
-  - `fps < 40` → `var(--status-danger)` (`#f87171`)
-- Ping eşikleri aynı kapsülün sağ bölmesinde korunur: `< 60 ms` `#4ade80`, `60–120 ms` `#fbbf24`, `> 120 ms` `#f87171`.
+### 4.1 `WaitingLobbyView` Kesin Buton Metni Mantığı
+```ts
+// 1) Host satır içi aksiyonları (renderPlayerCard)
+// player.role === 'A' -> rakibe geçiş: "Takım Değiştir" (hedef 'B'), izleyiciye alma: "İzle"
+// player.role === 'B' -> rakibe geçiş: "Takım Değiştir" (hedef 'A'), izleyiciye alma: "İzle"
+// player.role === 'spectator' -> "→ A" ve "→ B"
+
+// 2) Takım sütunu alt butonu (team-col-foot, targetTeam: 'A' | 'B')
+const isSameTeam = myPlayer?.role === targetTeam;
+const isOppositeTeam = myPlayer?.role === (targetTeam === 'A' ? 'B' : 'A');
+const isTeamFull = targetPlayers.length >= teamCapacity;
+
+const buttonLabel = isSameTeam
+  ? 'Bu Takımdasın'
+  : isTeamFull
+    ? 'Takım Dolu'
+    : isOppositeTeam
+      ? 'Takım Değiştir'
+      : `Katıl · ${targetTeamName}`;
+```
 
 ---
 
-## 4. HTML5 Canvas 2D Çizim Spesifikasyonu (`v0.2`)
+## 5. HTML5 Canvas 2D Çizim ve Yüksek-Hz Performans Spesifikasyonu (`v0.3`)
 
-### 4.1 Ölçekleme ve Sabitler
-- DPR (`Math.min(window.devicePixelRatio || 1, 2)`), `PAD_TOP = 84`, `PAD_BOTTOM = 28`, `PAD_X = 36`, `WALL_MARGIN = 22` ve `shared/FIELD_PRESETS` / `shared/PHYSICS` ölçüleri değişmeden korunur.
-- `ArenaRenderer` yeni `setTeamColors(teamA: TeamColorPreset, teamB: TeamColorPreset)` metodunu destekler (renk değişiminde statik saha önbelleği temizlenir).
+### 5.1 Fizik Sabitleri Güncellemesi (`shared/src/constants.ts`)
+- `PHYSICS.playerRadius`: `20` → **`21`** (+%5)
+- `PHYSICS.kickRange`: `44` → **`45`** (topa temas kenar payı `45 - (21 + 13) = 11px` korunur)
+- Diğer tüm fizik sabitleri 3 saha tipinde de %100 aynı kalır.
 
-### 4.2 Güncellenmiş Canvas Paleti (`arenaPalette.ts`)
+### 5.2 Yüksek FPS (60 / 120 / 144 / 240 Hz) Akıcılık Kuralları
+1. **Yapay FPS Tavanı Yok**: `ArenaCanvas` döngüsü tarayıcının yerel `window.requestAnimationFrame(frame)` hızında sınırsız çalışır (monitör/tarayıcı VSync hızına göre 60, 90, 120, 144 veya 240 FPS).
+2. **Düşük Gecikmeli 2D Bağlam**:
+   ```ts
+   const ctx =
+     canvas.getContext('2d', { alpha: false, desynchronized: true }) ??
+     canvas.getContext('2d');
+   ```
+   *(Not: Z0 katmanı tüm tuvali `theme.voidBg` ile doldurduğu için `alpha: false` güvenlidir ve tarayıcı kompozitör maliyetini azaltır.)*
+3. **Sürekli Sub-Frame İnterpolasyon**: Sunucu `60 Hz` simüle edip `30 Hz` snapshot yayınlarken, `ArenaRenderer` her rAF karesinde `performance.now()` ile iki snapshot arası pürüzsüz interpolasyon/kısa ekstrapolasyon yaparak 120/144/240 Hz ekranlarda titreşimsiz hareket üretir.
+4. **Sıfır Hot-Loop Tahsisi**: Her karede `shadowBlur`, `createRadialGradient` veya yeni dizi/nesne tahsisinden kaçınılır; `ArenaPalette` ve sprite önbellekleri dışarıda tutulur.
+5. **FPS Örneklemesi**: `ArenaCanvas` `500 ms` pencereyle gerçek çizilen kare sayısını `Math.round((frameCount * 1000) / elapsed)` olarak ölçer ve `MatchUtilityHUD` içindeki `.perf-metric-fps` (`min-width: 72px`, `tabular-nums`) alanına aktarır (`>= 55` yeşil, `40–54` sarı, `< 40` kırmızı).
+
+### 5.3 Ortak Canvas Yardımcı Paleti (`arenaPalette.ts` — `v0.3`)
+Saha renkleri `FIELD_THEMES[fieldType]` üzerinden okunur; saha bağımsız oyuncu/HUD/top sabitleri `ARENA_PALETTE` içinde tutulur:
 
 ```ts
 export const ARENA_PALETTE = {
-  voidBg: '#070d07',
-  wallBg: '#101d0f',
-  wallBorder: '#264223',
-  turfA: '#152814',
-  turfB: '#1a3118',
-  line: 'rgba(238, 249, 235, 0.34)',
-  lineStrong: 'rgba(238, 249, 235, 0.56)',
-  floodlightCenter: 'rgba(89, 179, 0, 0.08)',
-  floodlightEdge: 'rgba(89, 179, 0, 0)',
+  localRing: '#34e073',
+  localRingStroke: '#00B444',
 
-  localRing: '#7ce01b',
-  localRingStroke: '#59B300',
+  // v0.3 Daha Belirgin Sıkı Space Vuruş Halkası (shadowBlur YOK)
+  kickHaloLocal: 'rgba(52, 224, 115, 0.36)',
+  kickRingLocal: 'rgba(110, 252, 160, 0.94)',
+  kickInnerEdgeLocal: 'rgba(255, 255, 255, 0.72)',
+  kickHaloOther: 'rgba(238, 247, 241, 0.28)',
+  kickRingOther: 'rgba(248, 250, 252, 0.84)',
+  kickShockwave: '#34e073',
 
-  // Yenilenmiş sıkı & yumuşak vuruş halkası (shadowBlur YOK)
-  kickHaloLocal: 'rgba(124, 224, 27, 0.22)',
-  kickRingLocal: 'rgba(158, 240, 64, 0.78)',
-  kickHaloOther: 'rgba(242, 247, 240, 0.18)',
-  kickRingOther: 'rgba(242, 247, 240, 0.62)',
-  kickShockwave: 'rgba(124, 224, 27, 0.58)',
+  // v0.3 2 İfadeli Göz Renkleri
+  eyeSclera: '#ffffff',
+  eyeStroke: 'rgba(9, 18, 13, 0.62)',
+  eyePupil: '#07100b',
+  eyeGlint: 'rgba(255, 255, 255, 0.90)',
 
-  dashFullLocal: '#7ce01b',
-  dashFullOther: '#f2f7f0',
-  dashRecharging: 'rgba(124, 224, 27, 0.45)',
-  dashEmpty: 'rgba(238, 249, 235, 0.18)',
-  dashTrackStroke: 'rgba(7, 13, 7, 0.78)',
+  dashFullLocal: '#34e073',
+  dashFullOther: '#eef7f1',
+  dashRecharging: 'rgba(52, 224, 115, 0.48)',
+  dashEmpty: 'rgba(230, 248, 237, 0.18)',
+  dashTrackStroke: 'rgba(5, 12, 8, 0.80)',
 
   ballFill: '#f8fafc',
-  ballStroke: '#182416',
-  ballHighlight: 'rgba(255, 255, 255, 0.85)',
+  ballHighlight: 'rgba(255, 255, 255, 0.88)',
   shadow: 'rgba(0, 0, 0, 0.38)',
-  goalpost: '#e4eee2',
-  goalpostStroke: '#0c130b',
-  nameText: '#f2f7f0',
-  nameShadow: 'rgba(7, 13, 7, 0.88)',
+  nameText: '#eef7f1',
+  nameShadow: 'rgba(5, 12, 8, 0.90)',
 } as const;
 ```
 
-### 4.3 Çizim Sırası (Render Pipeline Z0 → Z11 — `v0.2` Değişiklikleri)
+### 5.4 Z8 — Daha Belirgin Space Vuruş Halkası (240 FPS Dostu, `shadowBlur` YOK)
 
-- **Statik Önbellek (Z0 → Z4)**: Dış stadyum vinyeti (`#070d07`), dış duvar (`#101d0f` / `#264223`), 10 dikey çim şeridi (`#152814` / `#1a3118`), 4 köşe `#59B300` projektör ışığı (`rgba(89, 179, 0, 0.08)`), saha çizgileri ve kale çizgileri tek `OffscreenCanvas` önbelleğinde tutulur.
-- **Z5 — Esnek Kale Fileleri (Dinamik, Takım Renkli — `v0.2` YENİ)**:
-  - Kaleler artık statik önbellekten ayrılıp her karede (veya düşük maliyetle doğrudan) çizilir; böylece top fileye çarptığında fiziksel olarak esneyen ve dalgalanan ağ görünümü elde edilir.
-  - **1D Yay-Kütle Modeli (60+ FPS Dostu)**:
-    - Her kale (`left` = Takım A rengi, `right` = Takım B rengi) arka duvar boyunca `N = 9` düğüm (`nodes[0..8]`, `y` eşit aralıklı `goalTop..goalBottom`, uç düğümler `0` ve `8` sabit direklere bağlı `displacement = 0`) tutar.
-    - Her düğüm: `{ disp: number, vel: number }`.
-    - Fizik adımı (her kare, `dt` max `0.033 s`):
-      - Yay geri çağırımı: `acc = -180 * disp - 11 * vel + 65 * (leftNeighbor + rightNeighbor - 2 * disp)` (komşu bağlaşımı ile gerçekçi dalga yayılımı).
-      - Maksimum esneme sınırı: `clamp(disp, -4, 13)` dünya pikseli (`direction = side === 'left' ? -1 : +1` dışa doğru).
-      - Uyku optimizasyonu: Toplam enerji `< 0.01` ise simülasyon adımı atlanır.
-    - **İtki Tetikleme**:
-      - `bounce_net` veya `goal` olayı geldiğinde (veya top kale cebi arka/yan sınırına yaklaştığında), temas yüksekliği `relY = (event.y - goalTop) / goalWidth` üzerinden en yakın düğümlere Gauss dağılımlı hız verilir:
-        `node.vel += (140 + 200 * intensity) * Math.exp(-Math.pow((i / (N-1) - relY) / 0.28, 2))`
-      - Ayrıca `flashAlpha` (`0.28` bonus opaklık, `420 ms`'de `0`'a sönümlenir) tetiklenir.
-    - **Çizim**:
-      - Dış kale çerçevesi (arka duvar) sabit düz çizgi yerine düğümlerin `(backX + dir * disp * scale, nodeY)` konumlarından geçen yumuşak polyline / `quadraticCurveTo` eğrisiyle çizilir.
-      - İç file ızgarası (`10 * scale` aralıklı yatay ve dikey ipler): Yatay ipler kale çizgisinde sabit (`x = goalLine`), arka duvara yaklaştıkça `t * dir * disp(y)` oranında doğrusal esner; dikey ipler arka duvara yakınlık oranında `disp(y)` kadar eğrilir.
-      - Renkler: Arka dolgu `team.goalBg`, file çizgileri `team.goalNet` (temasta parlaklık artışı), dış çerçeve `2.5 * scale` `team.primary`.
-      - **`prefers-reduced-motion: reduce`**: Düğüm yer değiştirmesi (`disp`) devre dışı bırakılır, yalnızca `flashAlpha` hafif renk vurgusu çalışır.
-- **Z6 — Zemin Efektleri (`v0.2` Güncellemesi)**:
-  - **Dash İzi**: Oyuncunun takım renginde (`team.primary`) son 4 hayalet çember (`180 ms`).
-  - **Zarif Vuruş Dalgası (`player.kickTriggered`)**: Eski büyük `kickRange * 1.15` dalgası kaldırıldı. Yerine `r = (PHYSICS.playerRadius + 3) * scale` → `(PHYSICS.playerRadius + 16) * scale` aralığında `150 ms` içinde `ease-out` ile genişleyip sönen (`alpha: 0.55 → 0`, `lineWidth: 2.2 → 0.8`), **`shadowBlur` kullanmayan** tek temiz halka çizilir.
-  - **Top İzi**: Yüksek hızda (`> 360`) son 5 yarı saydam beyaz nokta.
-- **Z7 — Zemin Gölgeleri**: Oyuncu ve top altında yumuşak eliptik gölge.
-- **Z8 — Yenilenmiş Space (Vuruş) Halkası (`player.kickActive` — `v0.2` YENİ)**:
-  - **Performans Kuralı**: `ctx.shadowBlur` **KESİNLİKLE KULLANILMAZ** (`0`).
-  - **Geometri**: Eski dev `PHYSICS.kickRange` (`44 * scale`) dairesi yerine karakterin kendi dış sınırına sıkıca oturan (`playerRadius + 2..4px` bandı) 2 katmanlı yarı saydam halka çizilir:
-    1. **Yumuşak Dış Halo**: `r = (PHYSICS.playerRadius + 3.5) * scale`, `lineWidth = Math.max(3, 4.5 * scale)`, `strokeStyle = isLocal ? ARENA_PALETTE.kickHaloLocal : ARENA_PALETTE.kickHaloOther` (veya rakip için takım `bright` %20 opaklık).
-    2. **İnce Ana Vuruş Halkası**: `r = (PHYSICS.playerRadius + 2.5) * scale`, `lineWidth = Math.max(1.5, 2 * scale)`, `strokeStyle = isLocal ? ARENA_PALETTE.kickRingLocal : ARENA_PALETTE.kickRingOther`.
-    - Dolgu (`fill`) yapılmaz; saha çizgileri ve çim net kalır.
-    - Opsiyonel mikro nefes: `reducedMotion` kapalıysa `±0.5 * scale` çok hafif sinüs salınımı (`6 rad/s`) ile "vuruşa hazır" hissi verir.
-- **Z9 — Oyuncu Diskleri**:
-  - Ana gövde seçili takım rengi (`team.primary` → `team.deep` hafif radial derinlik), iç kontur `2 * scale` `team.bright`, dış sınır `1.5 * scale` `#0c130b`.
-  - **Yerel Oyuncu Kimlik Vurgusu**: `kickActive` kapalıyken dışta ince `1.8 * scale` `#7ce01b` (düşük profilli) halka; `kickActive` açıldığında Z8 vuruş halkası doğrudan bu kenarı sararak görsel karmaşa yaratmadan netleşir.
-- **Z10 — Top & Kale Direkleri**: Beyaz top (`#f8fafc`, `#182416` kontur) + 4 metalik direk (`#e4eee2`).
-- **Z11 — İsim Etiketi & 3 Dash Şarj Noktası**:
-  - Üstte `nameText` (`#f2f7f0`) + `nameShadow`.
-  - Altta 3 dash noktası: Yerel oyuncuda dolu şarj `#7ce01b`, yenilenen `rgba(124, 224, 27, 0.45)`, boş `rgba(238, 249, 235, 0.18)`.
+```ts
+// playerRadius = 21. Karakter sınırına yakın, 3 sahada da yüksek kontrastlı:
+const breathe = this.reducedMotion ? 0 : Math.sin(nowMs * 0.008) * 0.75 * s;
+const outerR = (PHYSICS.playerRadius + 4.5) * s + breathe;
+const mainR  = (PHYSICS.playerRadius + 3.0) * s + breathe * 0.65;
+const innerR = (PHYSICS.playerRadius + 1.8) * s;
+
+// Katman 1: Yumuşak belirgin dış hale
+ctx.lineWidth = Math.max(4.5, 6.0 * s);
+ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickHaloLocal : ARENA_PALETTE.kickHaloOther;
+ctx.beginPath(); ctx.arc(sx, sy, outerR, 0, Math.PI * 2); ctx.stroke();
+
+// Katman 2: Güçlü parlak ana halka
+ctx.lineWidth = Math.max(2.2, 2.8 * s);
+ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickRingLocal : ARENA_PALETTE.kickRingOther;
+ctx.beginPath(); ctx.arc(sx, sy, mainR, 0, Math.PI * 2); ctx.stroke();
+
+// Katman 3 (yalnızca yerel oyuncu): İnce beyaz iç kıvılcım kenarı
+if (isLocal) {
+  ctx.lineWidth = Math.max(1.0, 1.2 * s);
+  ctx.strokeStyle = ARENA_PALETTE.kickInnerEdgeLocal;
+  ctx.beginPath(); ctx.arc(sx, sy, innerR, 0, Math.PI * 2); ctx.stroke();
+}
+```
+- **Z6 Vuruş Patlama Dalgası (`kickTriggered`)**: `165 ms`, `ease-out`, `r = (PHYSICS.playerRadius + 3.5) * s → (PHYSICS.playerRadius + 19) * s`, `alpha: 0.78 → 0`, `lineWidth: 3.0 → 1.0`, `strokeStyle: ARENA_PALETTE.kickShockwave`, **`shadowBlur` yok**.
+
+### 5.5 Z9 — 2 Minik İfadeli Göz Çizimi (`drawPlayers` — Eski Tek Yön Noktası Kaldırıldı)
+
+Oyuncu gövdesi (`r = 21 * s`) mevcut `playerSpriteA` / `playerSpriteB` önbelleğinden çizilir (`spriteCacheKey` değiştiğinde yeniden üretilir). Eski tek `facing dot` kaldırılır; yerine her oyuncu için bakış yönünü (`facingX`, `facingY`) takip eden **2 minik göz** çizilir:
+
+```ts
+// Birim bakış vektörü (fx, fy) ve dik eksen (-fy, fx)
+const fLen = Math.hypot(p.facingX, p.facingY) || 1;
+const fx = p.facingX / fLen;
+const fy = p.facingY / fLen;
+const perpX = -fy;
+const perpY = fx;
+
+const r = PHYSICS.playerRadius * s;          // 21 * s
+const eyeForward = r * 0.34;                 // ~7.14 * s ileri
+const eyeSpread  = r * 0.29;                 // ~6.09 * s sola/sağa (±40°)
+const scleraR    = Math.max(2.6, r * 0.205); // ~4.30 * s beyaz göz akı
+const isFocused  = p.kickActive || p.isDashing;
+const pupilR     = Math.max(1.3, scleraR * (isFocused ? 0.54 : 0.50));
+const pupilOff   = scleraR * (isFocused ? 0.36 : 0.28);
+const glintR     = Math.max(0.7, pupilR * 0.34);
+
+const eyeStrokeW = Math.max(0.9, 1.15 * s);
+
+for (let side = -1; side <= 1; side += 2) {
+  const ex = sx + fx * eyeForward + perpX * eyeSpread * side;
+  const ey = sy + fy * eyeForward + perpY * eyeSpread * side;
+
+  // 1) Beyaz sklera + ince koyu çerçeve (white/gold/cyan takımlarda net ayrım)
+  ctx.beginPath();
+  ctx.arc(ex, ey, scleraR, 0, Math.PI * 2);
+  ctx.fillStyle = ARENA_PALETTE.eyeSclera;
+  ctx.fill();
+  ctx.lineWidth = eyeStrokeW;
+  ctx.strokeStyle = ARENA_PALETTE.eyeStroke;
+  ctx.stroke();
+
+  // 2) Bakış yönüne ofsetli koyu gözbebeği
+  const pxEye = ex + fx * pupilOff;
+  const pyEye = ey + fy * pupilOff;
+  ctx.beginPath();
+  ctx.arc(pxEye, pyEye, pupilR, 0, Math.PI * 2);
+  ctx.fillStyle = ARENA_PALETTE.eyePupil;
+  ctx.fill();
+
+  // 3) Mikro canlılık parıltısı (küçük ekranlarda gereksiz mikro çizimi atla)
+  if (s >= 0.75) {
+    ctx.beginPath();
+    ctx.arc(pxEye - pupilR * 0.32, pyEye - pupilR * 0.32, glintR, 0, Math.PI * 2);
+    ctx.fillStyle = ARENA_PALETTE.eyeGlint;
+    ctx.fill();
+  }
+}
+```
+
+- **Performans**: Oyuncu başına yalnızca 4–6 hafif `arc` çağrısı, sıfır `shadowBlur`, sıfır gradient → 240 FPS bütçesine etkisi ihmal edilebilir düzeydedir.
+- **Esnek Kale Fileleri (Z5)**: v0.2'deki `N = 9` düğümlü yay-kütle file modeli 3 saha temasında da takım rengiyle birebir çalışmaya devam eder; kale direkleri `theme.post` / `theme.postStroke`, top dış çizgisi `theme.ballStroke` kullanır (`ballSprite` cache anahtarına `this.fieldType` eklenir).
 
 ---
 
-## 5. Web Audio API Ses Tasarım Matrisi (`SoundEngine.ts` — `v0.2`)
+## 6. Web Audio API Ses Tasarım Matrisi (`SoundEngine.ts`)
 
-| Olay (`GameSoundEventType`) | Sentez Tarifi (`v0.2`) | Süre | Varsayılan Gain |
-| :--- | :--- | :--- | :--- |
-| **`kick`** | Düşük üçgen/sinüs vuruş (`170 Hz → 55 Hz` pitch drop) + kısa band-pass darbe | `90 ms` | `0.28` |
-| **`bounce_wall` / `bounce_player`** | Yumuşak sinüs tık (`220 Hz → 120 Hz`), `event.intensity` ile ölçekli | `55 ms` | `0.08–0.18` |
-| **`bounce_post`** | Metalik iki yüksek sinüs/kare ton (`680 Hz` + `1040 Hz`, hızlı sönüm) | `240 ms` | `0.24` |
-| **`bounce_net`** *(v0.2 YENİ)* | **Yumuşak kumaş/ip hışırtısı**: Band-pass filtrelenmiş yumuşak gürültü (`520 Hz → 260 Hz`, `Q = 1.6`, attack `10 ms`, exponential decay) + çok yumuşak boğuk sinüs gövde (`110 Hz → 65 Hz`), `event.intensity` ile ölçekli. Sert duvar tıkından net biçimde ayrışır. | `120–140 ms` | `0.10–0.20` |
-| **`dash`** *(v0.2 GÜNCELLENDİ)* | **Yumuşak ıslık / akıcı hava sesi** (sert beyaz gürültü kaldırıldı):<br>1. **Islık katmanı**: Temiz sinüs (veya çok yumuşak üçgen) kavisli frekans süpürmesi (`480 Hz → 860 Hz` `45 ms`, ardından `860 Hz → 620 Hz` `115 ms`; `18 ms` yumuşak attack, `gain: 0.09`).<br>2. **Hafif hava katmanı**: Dar band-pass gürültü (`1200 Hz → 1900 Hz`, `Q = 3.0`, `gain: 0.05`). | `160 ms` | `0.12` (toplam) |
-| **`whistle_start` / `whistle_end`** | İki yakın sinüs (`2680 Hz` + `2740 Hz` hafif tremolo), bitişte üçlü düdük | `220 ms` / `650 ms` | `0.20` |
-| **`countdown_tick`** | Kısa temiz sinüs bip (`880 Hz`) | `65 ms` | `0.16` |
-| **`overtime_start`** | Stadyum gong + kısa düdük (`180 Hz` + `360 Hz`) | `420 ms` | `0.24` |
-| **`goal`** | Yükselen majör arpej (`C5 → E5 → G5 → C6`) + kısa stadyum kabarması (file sesiyle uyumlu) | `550 ms` | `0.26` |
-
-- **Autoplay & Susturma**: `AudioContext` ilk kullanıcı etkileşiminde `resume()` edilir; susturma `localStorage` (`breakball_muted`) ile kalıcıdır.
+v0.2 ses matrisi aynen korunur: `kick`, `bounce_wall`/`bounce_player`, `bounce_post`, **`bounce_net`** (yumuşak kumaş/ip hışırtısı), **`dash`** (yumuşak ıslık + hafif hava), `whistle_start`/`whistle_end`, `countdown_tick`, `overtime_start`, `goal`.
 
 ---
 
-## 6. Frontend `v0.2` Uygulama ve Doğrulama Kontrol Listesi
+## 7. Frontend & Shared `v0.3` Doğrulama Kontrol Listesi
 
-- [ ] **Yeni `#59B300` Paleti & Kontrast**: `tokens.css` ve `arenaPalette.ts` yeşil-koyu-stadyum yüzeyleriyle güncellendi; `#59B300` buton/segmentlerde her zaman `#081105` metin (`7.20:1`) kullanılıyor.
-- [ ] **Versiyon Rozeti (`v0.2`)**: Hem Ana Sayfa hem Lobi üst çubuğunda `breakball` logosunun hemen yanında tek sabit `APP_VERSION` üzerinden gösteriliyor.
-- [ ] **8 Takım Rengi Seçici**: Lobi takım başlıklarında 4×2 swatch popover çalışıyor; varsayılanlar Takım A = `violet`, Takım B = `orange`; karşı takımın seçtiği renk kilitli/pasif; seçim lobi + HUD + Canvas + maç sonunda anında senkron.
-- [ ] **Inline Takım Adı Düzenleme**: Takım A ve B başlıklarında `2–18` karakter satır içi düzenleme (`Enter`/`Esc`, kalem ikonu) çalışıyor; özel isimler skor tabelası, gol kutlaması, Katıl butonu ve maç sonu tablosunda taşmadan (`ellipsis`) tutarlı görünüyor.
-- [ ] **Canlı FPS + Ping Kapsülü**: Maç HUD sağ üstte `[ ● 60 FPS | ● 24 ms ]` kompakt kapsül `tabular-nums` ile titremeden güncelleniyor (`>=55` yeşil, `40–54` sarı, `<40` kırmızı); 500 ms örnekleme ile ekstra render yükü oluşturmuyor.
-- [ ] **Yenilenmiş Space Vuruş Halkası**: Karakter sınırının hemen dışında (`playerRadius + 2.5..3.5px`), yumuşak yarı saydam ve **`shadowBlur` olmadan** 60+ FPS çiziliyor; şut dalgası kompakt ve akıcı.
-- [ ] **Esnek Kale Fileleri & Yeni Sesler**: Top kale filesine değdiğinde takım rengindeki ağ düğümleri esneyip dalgalanıyor (`prefers-reduced-motion` uyumlu), `bounce_net` kumaş/ip hışırtısı ve güncellenmiş yumuşak ıslık `dash` sesi temiz çalıyor.
-- [ ] **Maç Sonu Gol / Asist / MVP & Hızlı Rövanş**: Maç sonu kartında oyuncu bazlı Gol / Asist / MVP tablosu (altın `★ MVP` vurgusu + takım rengi göstergesi), tek tıkla **Hızlı Rövanş** oylama butonu (`Hızlı Rövanş (x/y)` → `✓ Rövanş İstendi` → herkes onaylayınca anında yeni maç), Host için **Lobiye Dön** ve **Odadan Çık** eksiksiz çalışıyor.
+- [ ] **Yeni `#00B444` Paleti & WCAG 2.1**: Eski sarı-yeşil vurgu paleti tamamen temizlendi; `#00B444` üzerinde yalnızca `--text-on-accent: #021007` (`7.05:1` AAA) kullanılıyor; tüm 12 swatch onay işareti `#021007`.
+- [ ] **Yalın Logo & `v0.3`**: `BrandBallIcon` ve `.brand-mark` kaldırıldı; `breakball.` + `APP_VERSION` (`v0.3`) rozeti hem Ana Sayfa hem Lobi üst barında temiz görünüyor.
+- [ ] **Lobi Metinleri**: Host satırlarında aktif oyuncular için **`Takım Değiştir`** + **`İzle`** (tam kelime, taşmasız wrap), izleyicilerde `→ A` / `→ B`; alt sütun butonunda karşı takımdaki kullanıcı için **`Takım Değiştir`**.
+- [ ] **12 Takım Rengi & Belirgin `Renk` Butonu**: `white`, `teal`, `indigo`, `amber` eklendi (`4×3` popover); yetkili kullanıcıda etiketli `[ ● Renk ▾ ]` kapsül butonu, yetkisizde salt okunur nokta görünüyor; karşı takım rengi kilitli.
+- [ ] **3 Saha Tipi (`classic` / `futsal` / `ice`)**: `CreateLobbyModal`'da 3 görsel mini-kart, `WaitingLobbyView`'de Host `Saha` seçici / diğerleri için rozet, `HomePage` açık odalarda `Çim` / `Futsal` / `Buz` rozeti, Canvas'ta 3 tema dokusu (fizik sabit) çalışıyor.
+- [ ] **Ana Sayfa Hızlı Maç (`1v1` / `2v2` / `3v3`)**: Format seçici + `#00B444` `Hızlı Maç` butonu en dolu müsait açık odaya bağlanıyor, yoksa `classic` standart yeni oda açıp host olarak alıyor (`Eşleşiyor...`, geçersiz nick odağı, çevrimdışı uyarısı eksiksiz).
+- [ ] **+%5 Karakter (`r=21`, `kickRange=45`), 2 Göz & Belirgin Space Halkası**: Eski tek yön noktası gitti; 2 minik göz bakış yönünü takip ediyor, Space basılıyken odaklanıyor; 3 katmanlı sıkı vuruş halkası 3 sahada da net ve `shadowBlur` olmadan çiziliyor.
+- [ ] **Yüksek-Hz Akıcılık & FPS Kapsülü**: Sınırsız rAF + `desynchronized: true` bağlam ipucu + `.perf-metric-fps` `min-width: 72px` ile `60 / 120 / 144 / 240 FPS` değerleri kaymadan akıcı çalışıyor.

@@ -1,10 +1,16 @@
 import { useEffect, useRef } from 'react';
-import { FIXED_DT_MS, type FieldConfig, type TeamColorPreset } from '@breakball/shared';
+import {
+  FIXED_DT_MS,
+  type FieldConfig,
+  type FieldType,
+  type TeamColorPreset,
+} from '@breakball/shared';
 import { useSocket } from '../context/SocketContext.tsx';
 import { ArenaRenderer } from '../game/ArenaRenderer.ts';
 
 interface ArenaCanvasProps {
   field: FieldConfig;
+  fieldType: FieldType;
   playerId: string | null;
   teamAColor: TeamColorPreset;
   teamBColor: TeamColorPreset;
@@ -21,6 +27,7 @@ function isEditableElement(el: Element | null): boolean {
 
 export function ArenaCanvas({
   field,
+  fieldType,
   playerId,
   teamAColor,
   teamBColor,
@@ -38,6 +45,7 @@ export function ArenaCanvas({
   const teamAColorRef = useRef(teamAColor);
   const teamBColorRef = useRef(teamBColor);
   const fieldRef = useRef(field);
+  const fieldTypeRef = useRef(fieldType);
   const playerIdRef = useRef(playerId);
   canControlRef.current = canControl;
   suspendedRef.current = inputSuspended;
@@ -45,6 +53,7 @@ export function ArenaCanvas({
   teamAColorRef.current = teamAColor;
   teamBColorRef.current = teamBColor;
   fieldRef.current = field;
+  fieldTypeRef.current = fieldType;
   playerIdRef.current = playerId;
 
   // Input state kept in mutable refs to avoid React re-renders during 60Hz play
@@ -72,11 +81,13 @@ export function ArenaCanvas({
   });
   const ticksSinceSendRef = useRef(0);
 
-  // Canvas setup, resize observer, snapshot subscription, and 60 FPS rAF render loop
+  // Canvas setup, resize observer, snapshot subscription, and uncapped native-Hz rAF render loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx =
+      canvas.getContext('2d', { alpha: false, desynchronized: true }) ??
+      canvas.getContext('2d');
     if (!ctx) return;
 
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -85,7 +96,8 @@ export function ArenaCanvas({
       playerIdRef.current,
       mediaQuery.matches,
       teamAColorRef.current,
-      teamBColorRef.current
+      teamBColorRef.current,
+      fieldTypeRef.current
     );
     rendererRef.current = renderer;
 
@@ -149,6 +161,10 @@ export function ArenaCanvas({
   useEffect(() => {
     rendererRef.current?.setTeamColors(teamAColor, teamBColor);
   }, [teamAColor, teamBColor]);
+
+  useEffect(() => {
+    rendererRef.current?.setFieldType(fieldType);
+  }, [fieldType]);
 
   // Clear inputs and send zero packet whenever input is suspended (chat/modal opened)
   useEffect(() => {

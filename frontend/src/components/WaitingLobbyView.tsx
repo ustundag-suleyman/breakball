@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
   DURATION_OPTIONS,
+  FIELD_TYPES,
   FORMAT_TEAM_CAPACITY,
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
   VALIDATION,
   type ChatMessage,
+  type FieldType,
   type MatchDurationOption,
   type MatchFormat,
   type PlayerLobbyState,
@@ -24,6 +27,7 @@ import { SegmentedControl } from './SegmentedControl.tsx';
 import { BrandMark } from './BrandMark.tsx';
 import { TeamColorPicker } from './TeamColorPicker.tsx';
 import { InlineTeamNameEditor } from './InlineTeamNameEditor.tsx';
+import { FIELD_THEMES, getFieldTheme } from '../game/arenaPalette.ts';
 import {
   AlertIcon,
   ArrowLeftIcon,
@@ -59,6 +63,11 @@ const DURATION_SEG_OPTIONS = DURATION_OPTIONS.map((d) => ({
 const SCORE_SEG_OPTIONS = SCORE_LIMIT_OPTIONS.map((s) => ({
   value: s,
   label: s === 0 ? '∞' : `${s}`,
+}));
+const FIELD_SEG_OPTIONS = FIELD_TYPES.map((ft) => ({
+  value: ft,
+  label: FIELD_THEMES[ft].shortLabel,
+  title: FIELD_THEMES[ft].label,
 }));
 
 export function WaitingLobbyView({
@@ -163,6 +172,7 @@ export function WaitingLobbyView({
     format?: MatchFormat;
     durationSeconds?: MatchDurationOption;
     scoreLimit?: ScoreLimitOption;
+    fieldType?: FieldType;
   }) => {
     const res = await updateSettings(partial);
     if (!res.ok) {
@@ -270,27 +280,49 @@ export function WaitingLobbyView({
               </div>
             ) : (
               <div className="host-actions">
-                {player.role !== 'A' && (
-                  <button
-                    type="button"
-                    className="mini-action-btn"
-                    disabled={teamA.length >= teamCapacity}
-                    onClick={() => void handleAssignRole(player.id, 'A')}
-                    title={`${teamAName} takımına ata`}
-                  >
-                    → A
-                  </button>
-                )}
-                {player.role !== 'B' && (
+                {player.role === 'A' && (
                   <button
                     type="button"
                     className="mini-action-btn"
                     disabled={teamB.length >= teamCapacity}
                     onClick={() => void handleAssignRole(player.id, 'B')}
-                    title={`${teamBName} takımına ata`}
+                    title={`${teamBName} takımına geçir`}
                   >
-                    → B
+                    Takım Değiştir
                   </button>
+                )}
+                {player.role === 'B' && (
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    disabled={teamA.length >= teamCapacity}
+                    onClick={() => void handleAssignRole(player.id, 'A')}
+                    title={`${teamAName} takımına geçir`}
+                  >
+                    Takım Değiştir
+                  </button>
+                )}
+                {player.role === 'spectator' && (
+                  <>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      disabled={teamA.length >= teamCapacity}
+                      onClick={() => void handleAssignRole(player.id, 'A')}
+                      title={`${teamAName} takımına ata`}
+                    >
+                      → A
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      disabled={teamB.length >= teamCapacity}
+                      onClick={() => void handleAssignRole(player.id, 'B')}
+                      title={`${teamBName} takımına ata`}
+                    >
+                      → B
+                    </button>
+                  </>
                 )}
                 {player.role !== 'spectator' && (
                   <button
@@ -299,7 +331,7 @@ export function WaitingLobbyView({
                     onClick={() => void handleAssignRole(player.id, 'spectator')}
                     title="İzleyiciye al"
                   >
-                    İzl
+                    İzle
                   </button>
                 )}
                 {!isSelf && (
@@ -323,6 +355,44 @@ export function WaitingLobbyView({
 
   const emptySlotsA = Math.max(0, teamCapacity - teamA.length);
   const emptySlotsB = Math.max(0, teamCapacity - teamB.length);
+  const currentFieldType = room.settings.fieldType ?? DEFAULT_FIELD_TYPE;
+  const currentFieldTheme = getFieldTheme(currentFieldType);
+
+  const teamAFootLabel =
+    myPlayer?.role === 'A'
+      ? 'Bu Takımdasın'
+      : teamA.length >= teamCapacity
+        ? 'Takım Dolu'
+        : myPlayer?.role === 'B'
+          ? 'Takım Değiştir'
+          : `Katıl · ${teamAName}`;
+
+  const teamAFootTitle =
+    myPlayer?.role === 'A'
+      ? `Bu takımdasın · ${teamAName}`
+      : teamA.length >= teamCapacity
+        ? `Takım Dolu · ${teamAName}`
+        : myPlayer?.role === 'B'
+          ? `${teamAName} takımına geç`
+          : `Katıl · ${teamAName}`;
+
+  const teamBFootLabel =
+    myPlayer?.role === 'B'
+      ? 'Bu Takımdasın'
+      : teamB.length >= teamCapacity
+        ? 'Takım Dolu'
+        : myPlayer?.role === 'A'
+          ? 'Takım Değiştir'
+          : `Katıl · ${teamBName}`;
+
+  const teamBFootTitle =
+    myPlayer?.role === 'B'
+      ? `Bu takımdasın · ${teamBName}`
+      : teamB.length >= teamCapacity
+        ? `Takım Dolu · ${teamBName}`
+        : myPlayer?.role === 'A'
+          ? `${teamBName} takımına geç`
+          : `Katıl · ${teamBName}`;
 
   return (
     <div className="app-shell">
@@ -426,21 +496,9 @@ export function WaitingLobbyView({
                 className="btn btn-team-a btn-sm btn-full"
                 disabled={myPlayer?.role === 'A' || teamA.length >= teamCapacity}
                 onClick={() => void handleSwitchRole('A')}
-                title={
-                  myPlayer?.role === 'A'
-                    ? `Bu takımdasın · ${teamAName}`
-                    : teamA.length >= teamCapacity
-                      ? `Takım Dolu · ${teamAName}`
-                      : `Katıl · ${teamAName}`
-                }
+                title={teamAFootTitle}
               >
-                <span className="btn-ellipsis">
-                  {myPlayer?.role === 'A'
-                    ? `Bu Takımdasın`
-                    : teamA.length >= teamCapacity
-                      ? `Takım Dolu`
-                      : `Katıl · ${teamAName}`}
-                </span>
+                <span className="btn-ellipsis">{teamAFootLabel}</span>
               </button>
             </div>
           </div>
@@ -515,21 +573,9 @@ export function WaitingLobbyView({
                 className="btn btn-team-b btn-sm btn-full"
                 disabled={myPlayer?.role === 'B' || teamB.length >= teamCapacity}
                 onClick={() => void handleSwitchRole('B')}
-                title={
-                  myPlayer?.role === 'B'
-                    ? `Bu takımdasın · ${teamBName}`
-                    : teamB.length >= teamCapacity
-                      ? `Takım Dolu · ${teamBName}`
-                      : `Katıl · ${teamBName}`
-                }
+                title={teamBFootTitle}
               >
-                <span className="btn-ellipsis">
-                  {myPlayer?.role === 'B'
-                    ? `Bu Takımdasın`
-                    : teamB.length >= teamCapacity
-                      ? `Takım Dolu`
-                      : `Katıl · ${teamBName}`}
-                </span>
+                <span className="btn-ellipsis">{teamBFootLabel}</span>
               </button>
             </div>
           </div>
@@ -637,6 +683,17 @@ export function WaitingLobbyView({
                   onChange={(scoreLimit) => void handleSettingChange({ scoreLimit })}
                 />
               </div>
+
+              <div className="lobby-setting-item">
+                <span className="lobby-setting-label">Saha</span>
+                <SegmentedControl
+                  ariaLabel="Saha Tipi"
+                  compact
+                  options={FIELD_SEG_OPTIONS}
+                  value={currentFieldType}
+                  onChange={(fieldType) => void handleSettingChange({ fieldType })}
+                />
+              </div>
             </>
           ) : (
             <>
@@ -646,6 +703,17 @@ export function WaitingLobbyView({
               </span>
               <span className="badge badge-muted">
                 Hedef: {formatScoreLimitLabel(room.settings.scoreLimit)}
+              </span>
+              <span
+                className="badge badge-field"
+                title={`Saha: ${currentFieldTheme.label}`}
+              >
+                <span
+                  className="field-badge-dot"
+                  style={{ backgroundColor: currentFieldTheme.badgeDot }}
+                  aria-hidden="true"
+                />
+                Saha: {currentFieldTheme.label}
               </span>
             </>
           )}

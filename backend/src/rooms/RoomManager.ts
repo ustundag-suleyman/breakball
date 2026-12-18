@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  DEFAULT_FIELD_TYPE,
   DEFAULT_MATCH_SETTINGS,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
@@ -12,6 +13,7 @@ import {
   VALIDATION,
   getFieldConfig,
   getTeamColorPreset,
+  isValidMatchFormat,
   isValidTeamColorId,
   normalizeRoomCode,
   validateChatMessage,
@@ -25,6 +27,7 @@ import {
   type CreateRoomPayload,
   type ErrorCode,
   type FieldConfig,
+  type FieldType,
   type GameSoundEvent,
   type JoinRoomPayload,
   type MatchEndSummary,
@@ -34,6 +37,7 @@ import {
   type PlayerInput,
   type PlayerLobbyState,
   type PlayerRole,
+  type QuickMatchPayload,
   type RematchVoteState,
   type RoomState,
   type RoomStatus,
@@ -140,6 +144,12 @@ export interface RoomManagerOptions {
   enableGameLoop?: boolean;
 }
 
+const FIELD_TYPE_LABELS: Record<FieldType, string> = {
+  classic: 'Klasik Çim',
+  futsal: 'Salon Futsal',
+  ice: 'Buz Arenası',
+};
+
 interface InternalRoom {
   code: string;
   name: string;
@@ -151,6 +161,7 @@ interface InternalRoom {
   players: Map<string, PlayerLobbyState>;
   chatHistory: ChatMessage[];
   createdAt: number;
+  createdSeq: number;
   engine: PhysicsEngine | null;
   rematchVotes: Set<string>;
   loopTimer: ReturnType<typeof setInterval> | null;
@@ -178,6 +189,7 @@ export class RoomManager {
   private readonly hooks: RoomManagerHooks;
   private readonly enableGameLoop: boolean;
   private joinSequence = 0;
+  private roomSequence = 0;
 
   constructor(options: RoomManagerOptions = {}) {
     this.hooks = options.hooks ?? {};
@@ -237,6 +249,7 @@ export class RoomManager {
         format: payload.format,
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
+        fieldType: payload.fieldType,
       },
       DEFAULT_MATCH_SETTINGS
     );
@@ -271,6 +284,7 @@ export class RoomManager {
       players: new Map([[playerId, hostPlayer]]),
       chatHistory: [],
       createdAt: now,
+      createdSeq: ++this.roomSequence,
       engine: null,
       rematchVotes: new Set(),
       loopTimer: null,
@@ -356,6 +370,81 @@ export class RoomManager {
       room: this.toRoomState(room),
       playerId,
       snapshot: room.engine ? compactSnapshotForNetwork(room.engine.getSnapshot()) : undefined,
+    });
+  }
+
+  public quickMatch(
+    playerId: string,
+    nicknameInput: string,
+    payload: QuickMatchPayload
+  ): AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }> {
+    if (this.playerToRoom.has(playerId)) {
+      return fail('ALREADY_IN_ROOM', 'Zaten bir odadasınız.');
+    }
+
+    const nickCheck = validateNickname(nicknameInput);
+    if (!nickCheck.valid) {
+      return fail('INVALID_NICKNAME', nickCheck.error ?? 'Geçersiz kullanıcı adı.');
+    }
+
+    const format = payload?.format;
+    if (!isValidMatchFormat(format)) {
+      return fail('INVALID_SETTINGS', 'Geçersiz maç formatı.');
+    }
+
+    const maxPlayers = FORMAT_MAX_PLAYERS[format];
+    const candidates: Array<{ room: InternalRoom; activePlayerCount: number }> = [];
+
+    for (const room of this.rooms.values()) {
+      if (room.status !== 'waiting') continue;
+      if (room.passwordHash !== null) continue;
+      if (room.settings.format !== format) continue;
+
+      const activePlayerCount = this.countRole(room, 'A') + this.countRole(room, 'B');
+      if (activePlayerCount >= maxPlayers) continue;
+
+      candidates.push({ room, activePlayerCount });
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => {
+        if (b.activePlayerCount !== a.activePlayerCount) {
+          return b.activePlayerCount - a.activePlayerCount;
+        }
+        if (a.room.createdAt !== b.room.createdAt) {
+          return a.room.createdAt - b.room.createdAt;
+        }
+        return a.room.createdSeq - b.room.createdSeq;
+      });
+
+      const targetRoom = candidates[0].room;
+      const joined = this.joinRoom(playerId, nickCheck.value, { code: targetRoom.code });
+      if (!joined.ok) {
+        return joined;
+      }
+
+      return ok({
+        room: joined.data.room,
+        playerId: joined.data.playerId,
+        matchedExisting: true,
+      });
+    }
+
+    const created = this.createRoom(playerId, nickCheck.value, {
+      name: `Hızlı ${format}`,
+      format,
+      durationSeconds: 180,
+      scoreLimit: 3,
+      fieldType: DEFAULT_FIELD_TYPE,
+    });
+    if (!created.ok) {
+      return created;
+    }
+
+    return ok({
+      room: created.data.room,
+      playerId: created.data.playerId,
+      matchedExisting: false,
     });
   }
 
@@ -485,11 +574,13 @@ export class RoomManager {
       nextName = nameCheck.value;
     }
 
+    const prevFieldType = room.settings.fieldType;
     const settingsCheck = validateMatchSettings(
       {
         format: payload.format,
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
+        fieldType: payload.fieldType,
       },
       room.settings
     );
@@ -502,6 +593,13 @@ export class RoomManager {
 
     // Enforce team capacity limits if format was reduced (e.g. 3v3 -> 1v1)
     this.enforceTeamCapacities(room);
+
+    if (room.settings.fieldType !== prevFieldType) {
+      this.pushSystemMessage(
+        room,
+        `Saha tipi ${FIELD_TYPE_LABELS[room.settings.fieldType]} olarak değiştirildi.`
+      );
+    }
 
     this.emitRoomStateChanged(room);
     this.emitRoomsChanged();

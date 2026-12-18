@@ -1,5 +1,6 @@
 import type {
   FieldConfig,
+  FieldType,
   MatchDurationOption,
   MatchFormat,
   MatchSettings,
@@ -9,7 +10,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.2';
+export const APP_VERSION = 'v0.3';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -42,10 +43,14 @@ export const MAX_SPECTATORS_PER_ROOM = 8;
 export const DURATION_OPTIONS: readonly MatchDurationOption[] = [120, 180, 300] as const;
 export const SCORE_LIMIT_OPTIONS: readonly ScoreLimitOption[] = [3, 5, 0] as const;
 
+export const DEFAULT_FIELD_TYPE: FieldType = 'classic';
+export const FIELD_TYPES: readonly FieldType[] = ['classic', 'futsal', 'ice'] as const;
+
 export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
   format: '2v2',
   durationSeconds: 180,
   scoreLimit: 3,
+  fieldType: DEFAULT_FIELD_TYPE,
 };
 
 /** Duration of post-goal celebration before resetting for kickoff (seconds) */
@@ -94,7 +99,7 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
 };
 
 export const PHYSICS = {
-  playerRadius: 20,
+  playerRadius: 21,
   ballRadius: 13,
   playerMass: 2.2,
   ballMass: 1.0,
@@ -122,7 +127,7 @@ export const PHYSICS = {
 
   /** Kick (Shoot / Pass) parameters */
   /** Max center-to-center distance between player and ball for a kick to connect */
-  kickRange: 44,
+  kickRange: 45,
   /** Base shot speed applied along (ball - player) vector (px/s) */
   kickImpulse: 496,
   /** Fraction of player's own velocity added to the shot */
@@ -273,6 +278,50 @@ export const TEAM_COLOR_PRESETS: readonly TeamColorPreset[] = [
     goalNet: 'rgba(245, 208, 254, 0.30)',
     tint: 'rgba(232, 121, 249, 0.14)',
     border: 'rgba(232, 121, 249, 0.44)',
+  },
+  {
+    id: 'white',
+    name: 'Beyaz',
+    primary: '#e2e8f0',
+    bright: '#f8fafc',
+    deep: '#64748b',
+    goalBg: 'rgba(226, 232, 240, 0.13)',
+    goalNet: 'rgba(248, 250, 252, 0.32)',
+    tint: 'rgba(226, 232, 240, 0.14)',
+    border: 'rgba(226, 232, 240, 0.46)',
+  },
+  {
+    id: 'teal',
+    name: 'Deniz Yeşili',
+    primary: '#2dd4bf',
+    bright: '#5eead4',
+    deep: '#0f766e',
+    goalBg: 'rgba(45, 212, 191, 0.13)',
+    goalNet: 'rgba(94, 234, 212, 0.30)',
+    tint: 'rgba(45, 212, 191, 0.14)',
+    border: 'rgba(45, 212, 191, 0.44)',
+  },
+  {
+    id: 'indigo',
+    name: 'İndigo',
+    primary: '#818cf8',
+    bright: '#a5b4fc',
+    deep: '#4338ca',
+    goalBg: 'rgba(129, 140, 248, 0.13)',
+    goalNet: 'rgba(165, 180, 252, 0.30)',
+    tint: 'rgba(129, 140, 248, 0.14)',
+    border: 'rgba(129, 140, 248, 0.44)',
+  },
+  {
+    id: 'amber',
+    name: 'Kehribar',
+    primary: '#f59e0b',
+    bright: '#fcd34d',
+    deep: '#b45309',
+    goalBg: 'rgba(245, 158, 11, 0.13)',
+    goalNet: 'rgba(252, 211, 77, 0.30)',
+    tint: 'rgba(245, 158, 11, 0.14)',
+    border: 'rgba(245, 158, 11, 0.44)',
   },
 ] as const;
 

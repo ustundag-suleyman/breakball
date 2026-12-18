@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
   GOAL_CELEBRATION_SECONDS,
@@ -10,6 +11,8 @@ import {
   TEAM_COLOR_PRESETS,
   TICK_RATE,
   getTeamColorPreset,
+  type FieldType,
+  type MatchFormat,
   type MatchSnapshot,
   type RematchVoteState,
   type TeamColorId,
@@ -410,9 +413,13 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(Object.keys(compacted).sort()).toEqual(Object.keys(raw).sort());
   });
 
-  it('customizes team names and colors with role permissions, conflict guard, and validation', () => {
-    expect(TEAM_COLOR_PRESETS).toHaveLength(8);
+  it('customizes team names and colors (12 presets incl. v0.3 colors) with role permissions, conflict guard, and validation', () => {
+    expect(TEAM_COLOR_PRESETS).toHaveLength(12);
     expect(getTeamColorPreset('invalid' as TeamColorId).id).toBe('violet');
+    expect(getTeamColorPreset('white')).toMatchObject({ name: 'Beyaz', primary: '#e2e8f0' });
+    expect(getTeamColorPreset('teal')).toMatchObject({ name: 'Deniz Yeşili', primary: '#2dd4bf' });
+    expect(getTeamColorPreset('indigo')).toMatchObject({ name: 'İndigo', primary: '#818cf8' });
+    expect(getTeamColorPreset('amber')).toMatchObject({ name: 'Kehribar', primary: '#f59e0b' });
 
     const onRoomStateChanged = vi.fn();
     const manager = new RoomManager({
@@ -491,6 +498,15 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     });
     expect(badColor.ok).toBe(false);
     if (!badColor.ok) expect(badColor.error.code).toBe('INVALID_TEAM_COLOR');
+
+    // New v0.3 colors: white, teal, indigo, amber + conflict guard on them
+    expect(manager.updateTeam('host', { team: 'A', colorId: 'white' }).ok).toBe(true);
+    expect(manager.updateTeam('pB', { team: 'B', colorId: 'teal' }).ok).toBe(true);
+    const v03Conflict = manager.updateTeam('pB', { team: 'B', colorId: 'white' });
+    expect(v03Conflict.ok).toBe(false);
+    if (!v03Conflict.ok) expect(v03Conflict.error.code).toBe('TEAM_COLOR_CONFLICT');
+    expect(manager.updateTeam('host', { team: 'A', colorId: 'indigo' }).ok).toBe(true);
+    expect(manager.updateTeam('pB', { team: 'B', colorId: 'amber' }).ok).toBe(true);
 
     // System chat logged team changes
     const state = manager.getRoomState(code)!;
@@ -666,6 +682,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       format: '2v2',
       durationSeconds: 120,
       scoreLimit: 3,
+      fieldType: DEFAULT_FIELD_TYPE,
     });
 
     // Edge case 2: Finish second match via forfeit (b1 leaves -> Team B empty) -> canRematch becomes false
@@ -675,5 +692,167 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const blockedVote = manager.voteRematch('a1');
     expect(blockedVote.ok).toBe(false);
     if (!blockedVote.ok) expect(blockedVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
+  });
+
+  it('supports 3 field types (classic, futsal, ice) on create and host update, rejecting invalid fieldType', () => {
+    const onRoomStateChanged = vi.fn();
+    const onRoomsChanged = vi.fn();
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: { onRoomStateChanged, onRoomsChanged },
+    });
+
+    // 1. Omitted fieldType defaults to 'classic'
+    const defaultRoom = manager.createRoom('u1', 'Kaptan1', { name: 'Klasik Oda', format: '1v1' });
+    expect(defaultRoom.ok).toBe(true);
+    if (!defaultRoom.ok) return;
+    expect(defaultRoom.data.room.settings.fieldType).toBe('classic');
+    expect(manager.getRoomSummary(defaultRoom.data.room.code)?.settings.fieldType).toBe('classic');
+
+    // 2. Explicit 'futsal' and 'ice' field types on create
+    const futsalRoom = manager.createRoom('u2', 'Kaptan2', {
+      name: 'Futsal Salonu',
+      format: '2v2',
+      fieldType: 'futsal',
+    });
+    expect(futsalRoom.ok).toBe(true);
+    if (!futsalRoom.ok) return;
+    expect(futsalRoom.data.room.settings.fieldType).toBe('futsal');
+    expect(manager.getRoomSummary(futsalRoom.data.room.code)?.settings.fieldType).toBe('futsal');
+
+    // 3. Invalid fieldType rejected on create
+    const invalidCreate = manager.createRoom('u3', 'Kaptan3', {
+      name: 'Hatali Saha',
+      format: '1v1',
+      fieldType: 'sand' as FieldType,
+    });
+    expect(invalidCreate.ok).toBe(false);
+    if (!invalidCreate.ok) expect(invalidCreate.error.code).toBe('INVALID_SETTINGS');
+
+    // 4. Host updates fieldType while waiting -> emits room:state, rooms:updated, and system message
+    onRoomStateChanged.mockClear();
+    onRoomsChanged.mockClear();
+    const updateIce = manager.updateSettings('u2', { fieldType: 'ice' });
+    expect(updateIce.ok).toBe(true);
+    const updatedState = manager.getRoomState(futsalRoom.data.room.code)!;
+    expect(updatedState.settings.fieldType).toBe('ice');
+    expect(manager.getRoomSummary(futsalRoom.data.room.code)?.settings.fieldType).toBe('ice');
+    expect(onRoomStateChanged).toHaveBeenCalledTimes(1);
+    expect(onRoomsChanged).toHaveBeenCalledTimes(1);
+    expect(
+      updatedState.chatHistory.some(
+        (m) => m.senderRole === 'system' && m.text.includes('Buz Arenası')
+      )
+    ).toBe(true);
+
+    // 5. Invalid fieldType rejected on updateSettings
+    const invalidUpdate = manager.updateSettings('u2', { fieldType: 'mud' as FieldType });
+    expect(invalidUpdate.ok).toBe(false);
+    if (!invalidUpdate.ok) expect(invalidUpdate.error.code).toBe('INVALID_SETTINGS');
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('ice');
+  });
+
+  it('matches players atomically via quickMatch (creates when empty, skips ineligible rooms, picks fullest then oldest, blocks ALREADY_IN_ROOM)', () => {
+    const manager = new RoomManager({ enableGameLoop: false });
+
+    // Validation errors
+    const badNick = manager.quickMatch('u0', 'x', { format: '2v2' });
+    expect(badNick.ok).toBe(false);
+    if (!badNick.ok) expect(badNick.error.code).toBe('INVALID_NICKNAME');
+
+    const badFormat = manager.quickMatch('u0', 'Gecerli', { format: '5v5' as MatchFormat });
+    expect(badFormat.ok).toBe(false);
+    if (!badFormat.ok) expect(badFormat.error.code).toBe('INVALID_SETTINGS');
+
+    // (a) No open rooms -> creates a new passwordless open room with defaults (matchedExisting: false)
+    const firstQuick = manager.quickMatch('q1', 'HizliOyuncu', { format: '1v1' });
+    expect(firstQuick.ok).toBe(true);
+    if (!firstQuick.ok) return;
+    expect(firstQuick.data.matchedExisting).toBe(false);
+    expect(firstQuick.data.room.name).toBe('Hızlı 1v1');
+    expect(firstQuick.data.room.hasPassword).toBe(false);
+    expect(firstQuick.data.room.hostId).toBe('q1');
+    expect(firstQuick.data.room.players[0].role).toBe('A');
+    expect(firstQuick.data.room.settings).toEqual({
+      format: '1v1',
+      durationSeconds: 180,
+      scoreLimit: 3,
+      fieldType: 'classic',
+    });
+
+    // (c) Player already in a room -> ALREADY_IN_ROOM
+    const alreadyIn = manager.quickMatch('q1', 'HizliOyuncu', { format: '2v2' });
+    expect(alreadyIn.ok).toBe(false);
+    if (!alreadyIn.ok) expect(alreadyIn.error.code).toBe('ALREADY_IN_ROOM');
+
+    // Clean up q1's 1v1 room and prepare a rich candidate pool for 2v2 matching
+    manager.leaveRoom('q1');
+
+    // Ineligible 1: password-protected 2v2 with 3 players
+    const locked = manager.createRoom('l1', 'Kilit1', {
+      name: 'Kilitli',
+      format: '2v2',
+      password: 'secret',
+    });
+    if (!locked.ok) throw new Error('failed');
+    manager.joinRoom('l2', 'Kilit2', { code: locked.data.room.code, password: 'secret' });
+    manager.joinRoom('l3', 'Kilit3', { code: locked.data.room.code, password: 'secret' });
+
+    // Ineligible 2: wrong format (3v3) with 5 players
+    const wrongFmt = manager.createRoom('w1', 'Farkli1', { name: 'UcUc', format: '3v3' });
+    if (!wrongFmt.ok) throw new Error('failed');
+    for (let i = 2; i <= 5; i++) {
+      manager.joinRoom(`w${i}`, `Farkli${i}`, { code: wrongFmt.data.room.code });
+    }
+
+    // Ineligible 3: 2v2 currently playing (2 players)
+    const playingRoom = manager.createRoom('p1', 'Oynayan1', { name: 'MacVar', format: '2v2' });
+    if (!playingRoom.ok) throw new Error('failed');
+    manager.joinRoom('p2', 'Oynayan2', { code: playingRoom.data.room.code });
+    expect(manager.startMatch('p1').ok).toBe(true);
+
+    // Ineligible 4: full 2v2 waiting room (4/4 active players)
+    const fullRoom = manager.createRoom('f1', 'Dolu1', { name: 'DoluOda', format: '2v2' });
+    if (!fullRoom.ok) throw new Error('failed');
+    manager.joinRoom('f2', 'Dolu2', { code: fullRoom.data.room.code });
+    manager.joinRoom('f3', 'Dolu3', { code: fullRoom.data.room.code });
+    manager.joinRoom('f4', 'Dolu4', { code: fullRoom.data.room.code });
+
+    // Eligible A: 2v2 waiting, 1 player (created earlier)
+    const sparseRoom = manager.createRoom('s1', 'AzOyuncu', { name: 'BosSayilir', format: '2v2' });
+    if (!sparseRoom.ok) throw new Error('failed');
+
+    // Eligible B: 2v2 waiting, 2 players (older of the 2-player rooms)
+    const olderFullest = manager.createRoom('o1', 'Eski1', { name: 'EskiIki', format: '2v2' });
+    if (!olderFullest.ok) throw new Error('failed');
+    manager.joinRoom('o2', 'Eski2', { code: olderFullest.data.room.code });
+
+    // Eligible C: 2v2 waiting, 2 players (newer of the 2-player rooms)
+    const newerFullest = manager.createRoom('n1', 'Yeni1', { name: 'YeniIki', format: '2v2' });
+    if (!newerFullest.ok) throw new Error('failed');
+    manager.joinRoom('n2', 'Yeni2', { code: newerFullest.data.room.code });
+
+    // (b) Quick match for 2v2 picks olderFullest (2 players, oldest) -> becomes 3/4!
+    const match1 = manager.quickMatch('qm1', 'Arayan1', { format: '2v2' });
+    expect(match1.ok).toBe(true);
+    if (!match1.ok) return;
+    expect(match1.data.matchedExisting).toBe(true);
+    expect(match1.data.room.code).toBe(olderFullest.data.room.code);
+    expect(match1.data.room.players.find((p) => p.id === 'qm1')?.role).toBe('A');
+
+    // Next quick match for 2v2 sees olderFullest now has 3 players (fullest!) -> joins Team B (4/4)
+    const match2 = manager.quickMatch('qm2', 'Arayan2', { format: '2v2' });
+    expect(match2.ok).toBe(true);
+    if (!match2.ok) return;
+    expect(match2.data.matchedExisting).toBe(true);
+    expect(match2.data.room.code).toBe(olderFullest.data.room.code);
+    expect(match2.data.room.players.find((p) => p.id === 'qm2')?.role).toBe('B');
+
+    // Now olderFullest is 4/4 full; next quick match picks newerFullest (2 players > sparseRoom's 1 player)
+    const match3 = manager.quickMatch('qm3', 'Arayan3', { format: '2v2' });
+    expect(match3.ok).toBe(true);
+    if (!match3.ok) return;
+    expect(match3.data.matchedExisting).toBe(true);
+    expect(match3.data.room.code).toBe(newerFullest.data.room.code);
   });
 });

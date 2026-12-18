@@ -4,7 +4,7 @@ import {
   getTeamColorPreset,
   type TeamColorId,
 } from '@breakball/shared';
-import { BanIcon, CheckIcon } from './Icons.tsx';
+import { BanIcon, CheckIcon, ChevronDownIcon } from './Icons.tsx';
 
 interface TeamColorPickerProps {
   selectedColorId: TeamColorId;
@@ -56,10 +56,10 @@ export function TeamColorPicker({
   if (!canEdit) {
     return (
       <span
-        className="color-swatch-trigger static"
+        className="color-picker-dot static"
         style={{
           backgroundColor: selectedPreset.primary,
-          boxShadow: `inset 0 0 0 2px ${selectedPreset.bright}`,
+          boxShadow: `inset 0 0 0 1.5px ${selectedPreset.bright}`,
         }}
         title={`${teamLabel} rengi: ${selectedPreset.name}`}
         aria-hidden="true"
@@ -71,11 +71,7 @@ export function TeamColorPicker({
     <div ref={wrapRef} className="color-picker-wrap">
       <button
         type="button"
-        className="color-swatch-trigger"
-        style={{
-          backgroundColor: selectedPreset.primary,
-          boxShadow: `inset 0 0 0 2px ${selectedPreset.bright}`,
-        }}
+        className="color-picker-btn"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`${teamLabel} rengini seç (${selectedPreset.name})`}
@@ -84,7 +80,18 @@ export function TeamColorPicker({
           setHoveredColorId(null);
           setOpen((prev) => !prev);
         }}
-      />
+      >
+        <span
+          className="color-picker-dot"
+          style={{
+            backgroundColor: selectedPreset.primary,
+            boxShadow: `inset 0 0 0 1.5px ${selectedPreset.bright}`,
+          }}
+          aria-hidden="true"
+        />
+        <span>Renk</span>
+        <ChevronDownIcon size={12} className="color-picker-chevron" />
+      </button>
 
       {open && (
         <div
