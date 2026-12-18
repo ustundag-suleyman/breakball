@@ -10,7 +10,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.4';
+export const APP_VERSION = 'v0.5';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -149,6 +149,15 @@ export const PHYSICS = {
 
   /** Number of collision solver sub-iterations per 60Hz tick */
   collisionIterations: 2,
+
+  /** PowerShot (Güçlü Şut) pickup & buff parameters */
+  powerShotRadius: 11.73,
+  powerShotDurationMs: 15_000,
+  powerShotKickMultiplier: 1.3,
+  powerShotFirstSpawnMinMs: 8_000,
+  powerShotFirstSpawnMaxMs: 12_000,
+  powerShotRespawnMinMs: 18_000,
+  powerShotRespawnMaxMs: 24_000,
 } as const;
 
 export const VALIDATION = {
@@ -322,6 +331,42 @@ export const TEAM_COLOR_PRESETS: readonly TeamColorPreset[] = [
     goalNet: 'rgba(252, 211, 77, 0.30)',
     tint: 'rgba(245, 158, 11, 0.14)',
     border: 'rgba(245, 158, 11, 0.44)',
+  },
+  {
+    id: 'galatasaray',
+    name: 'Galatasaray',
+    primary: '#C8102E',
+    secondary: '#FDB912',
+    bright: '#FDE047',
+    deep: '#880A1F',
+    goalBg: 'rgba(200, 16, 46, 0.14)',
+    goalNet: 'rgba(253, 185, 18, 0.34)',
+    tint: 'rgba(200, 16, 46, 0.14)',
+    border: 'rgba(253, 185, 18, 0.50)',
+  },
+  {
+    id: 'fenerbahce',
+    name: 'Fenerbahçe',
+    primary: '#153E90',
+    secondary: '#FFD100',
+    bright: '#FFE566',
+    deep: '#0B2358',
+    goalBg: 'rgba(21, 62, 144, 0.16)',
+    goalNet: 'rgba(255, 209, 0, 0.34)',
+    tint: 'rgba(21, 62, 144, 0.16)',
+    border: 'rgba(255, 209, 0, 0.50)',
+  },
+  {
+    id: 'besiktas',
+    name: 'Beşiktaş',
+    primary: '#14181F',
+    secondary: '#F8FAFC',
+    bright: '#FFFFFF',
+    deep: '#090B0F',
+    goalBg: 'rgba(248, 250, 252, 0.12)',
+    goalNet: 'rgba(248, 250, 252, 0.32)',
+    tint: 'rgba(248, 250, 252, 0.12)',
+    border: 'rgba(248, 250, 252, 0.44)',
   },
 ] as const;
 

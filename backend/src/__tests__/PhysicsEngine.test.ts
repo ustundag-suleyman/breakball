@@ -366,7 +366,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.4 tuned physics constants (playerRadius=21, ballRadius=11.73, kickRange=45, -30% player / -20% ball speeds)', () => {
+  it('uses exact v0.5 tuned physics and PowerShot constants', () => {
     expect(PHYSICS.playerRadius).toBe(21);
     expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
@@ -379,6 +379,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(PHYSICS.kickImpulse).toBe(496);
     expect(PHYSICS.playerDamping).toBe(0.9);
     expect(PHYSICS.ballDamping).toBe(0.986);
+    expect(PHYSICS.powerShotRadius).toBe(11.73);
+    expect(PHYSICS.powerShotDurationMs).toBe(15_000);
+    expect(PHYSICS.powerShotKickMultiplier).toBe(1.3);
+    expect(PHYSICS.powerShotFirstSpawnMinMs).toBe(8_000);
+    expect(PHYSICS.powerShotFirstSpawnMaxMs).toBe(12_000);
+    expect(PHYSICS.powerShotRespawnMinMs).toBe(18_000);
+    expect(PHYSICS.powerShotRespawnMaxMs).toBe(24_000);
   });
 
   it('emits bounce_net events with team ownership on back and side goal net impacts (including celebration)', () => {
@@ -817,5 +824,211 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(engine.getSnapshot().kickoffTeam).toBe('B');
     engine.removePlayer('pB');
     expect(engine.getSnapshot().kickoffTeam).toBeNull();
+  });
+
+  it('spawns PowerShot in safe bounds, grants 15s +30% kick buff, freezes timer across goal/countdown/kickoff, expires cleanly, and respawns', () => {
+    // Deterministic rng returning 0 => first spawn = 8s (480 ticks), respawn = 18s (1080 ticks), safe coords at (minX, minY)
+    let rngCalls = 0;
+    const deterministicRng = () => {
+      rngCalls += 1;
+      return 0;
+    };
+    const engine = new PhysicsEngine(
+      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      twoPlayers,
+      deterministicRng
+    );
+    expect(rngCalls).toBe(1);
+
+    // 1. No pickup during countdown
+    expect(engine.getSnapshot().powerShotPickup).toBeNull();
+    advanceTicks(engine, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE));
+    expect(engine.getSnapshot().phase).toBe('playing');
+    expect(engine.getSnapshot().powerShotPickup).toBeNull();
+
+    // 2. Spawns right at 8.0s (480 ticks) of open play within safe bounds
+    advanceTicks(engine, 479);
+    expect(engine.getSnapshot().powerShotPickup).toBeNull();
+
+    const spawnSnap = engine.step(FIXED_DT);
+    const pickup = spawnSnap.powerShotPickup;
+    expect(pickup).not.toBeNull();
+    if (!pickup) return;
+
+    const minX = engine.field.penaltyAreaWidth * 0.85;
+    const maxX = engine.field.width - minX;
+    expect(pickup.id).toBe(1);
+    expect(pickup.radius).toBe(PHYSICS.powerShotRadius);
+    expect(pickup.x).toBeGreaterThanOrEqual(minX);
+    expect(pickup.x).toBeLessThanOrEqual(maxX);
+    expect(pickup.y).toBeGreaterThanOrEqual(70);
+    expect(pickup.y).toBeLessThanOrEqual(engine.field.height - 70);
+
+    // Check clearance from players and ball
+    const minPlayerClearance = PHYSICS.playerRadius + PHYSICS.powerShotRadius + 40;
+    const minBallClearance = PHYSICS.ballRadius + PHYSICS.powerShotRadius + 30;
+    for (const p of spawnSnap.players) {
+      expect(Math.hypot(pickup.x - p.x, pickup.y - p.y)).toBeGreaterThanOrEqual(
+        minPlayerClearance - 0.05
+      );
+    }
+    expect(Math.hypot(pickup.x - spawnSnap.ball.x, pickup.y - spawnSnap.ball.y)).toBeGreaterThanOrEqual(
+      minBallClearance - 0.05
+    );
+
+    // 3. Measure baseline stationary normal kick speed for pB before PowerShot
+    const measureStationaryKick = (playerId: string) => {
+      const debug = engine.getDebugState();
+      const player = debug.players.get(playerId)!;
+      player.x = 300;
+      player.y = 270;
+      player.vx = 0;
+      player.vy = 0;
+      player.kickCooldownMs = 0;
+      debug.ball.x = 300 + PHYSICS.kickRange - 6; // outside collision overlap (39 > 32.73), inside kickRange (45)
+      debug.ball.y = 270;
+      debug.ball.vx = 0;
+      debug.ball.vy = 0;
+      engine.setPlayerInput(playerId, createBaseInput({ kick: true }));
+      const snap = engine.step(FIXED_DT);
+      engine.setPlayerInput(playerId, createBaseInput({ kick: false }));
+      return snap;
+    };
+
+    const normalKickSnap = measureStationaryKick('pB');
+    expect(normalKickSnap.ball.vx).toBeCloseTo(PHYSICS.kickImpulse, 2);
+    expect(normalKickSnap.events.some((e) => e.type === 'kick')).toBe(true);
+    expect(normalKickSnap.events.some((e) => e.type === 'powershot_kick')).toBe(false);
+
+    // 4. Closest player picks up PowerShot when both are in range -> pA is closer
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      const pB = debug.players.get('pB')!;
+      pA.x = pickup.x + 2;
+      pA.y = pickup.y;
+      pA.vx = 0;
+      pA.vy = 0;
+      pB.x = pickup.x + 25;
+      pB.y = pickup.y;
+      pB.vx = 0;
+      pB.vy = 0;
+    }
+    const pickupSnap = engine.step(FIXED_DT);
+    expect(pickupSnap.powerShotPickup).toBeNull();
+    expect(pickupSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(15);
+    expect(pickupSnap.players.find((p) => p.id === 'pB')!.powerShotRemaining).toBe(0);
+    const pickupEvent = pickupSnap.events.find((e) => e.type === 'powershot_pickup');
+    expect(pickupEvent).toMatchObject({
+      type: 'powershot_pickup',
+      x: pickup.x,
+      y: pickup.y,
+      team: 'A',
+    });
+
+    // 5. PowerShot kick is exact +30% faster and emits powershot_kick (not kick)
+    const powerKickSnap = measureStationaryKick('pA');
+    expect(powerKickSnap.ball.vx).toBeCloseTo(
+      PHYSICS.kickImpulse * PHYSICS.powerShotKickMultiplier,
+      2
+    );
+    expect(powerKickSnap.ball.vx / normalKickSnap.ball.vx).toBeCloseTo(1.3, 4);
+    expect(powerKickSnap.events.some((e) => e.type === 'powershot_kick')).toBe(true);
+    expect(powerKickSnap.events.some((e) => e.type === 'kick')).toBe(false);
+
+    // 6. Score a goal while pA has PowerShot -> duration freezes during celebration, countdown, and kickoff wait
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pA';
+      debug.ball.lastTouchedTeam = 'A';
+    }
+    const goalSnap = engine.step(FIXED_DT);
+    expect(goalSnap.phase).toBe('goal_scored');
+    const frozenRemaining = goalSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining;
+    expect(frozenRemaining).toBeGreaterThan(14);
+
+    // Through goal celebration
+    const afterCel = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    expect(afterCel.phase).toBe('countdown');
+    expect(afterCel.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(frozenRemaining);
+
+    // Through post-goal countdown
+    const afterCd = advancePastCountdown(engine);
+    expect(afterCd.phase).toBe('playing');
+    expect(afterCd.kickoffTeam).toBe('B');
+    expect(afterCd.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(frozenRemaining);
+
+    // Through 120 ticks (2 seconds) of kickoff lock (Team B has not touched ball yet)
+    const duringLock = advanceTicks(engine, 120);
+    expect(duringLock.kickoffTeam).toBe('B');
+    expect(duringLock.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(frozenRemaining);
+
+    // Unlock kickoff by having Team B kick the ball
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = engine.field.width / 2 + PHYSICS.kickRange - 6;
+      pB.y = engine.field.height / 2;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pB', createBaseInput({ kick: true }));
+    const unlockSnap = engine.step(FIXED_DT);
+    engine.setPlayerInput('pB', createBaseInput({ kick: false }));
+    expect(unlockSnap.kickoffTeam).toBeNull();
+
+    // 7. Advance remaining open play ticks past 15s total -> PowerShot expires and returns to normal kick
+    const afterExpire = advanceTicks(engine, 900);
+    expect(afterExpire.players.find((p) => p.id === 'pA')!.powerShotRemaining).toBe(0);
+
+    const postExpireKick = measureStationaryKick('pA');
+    expect(postExpireKick.ball.vx).toBeCloseTo(PHYSICS.kickImpulse, 2);
+    expect(postExpireKick.events.some((e) => e.type === 'kick')).toBe(true);
+    expect(postExpireKick.events.some((e) => e.type === 'powershot_kick')).toBe(false);
+
+    // 8. Advance further open play so 18s respawn completes -> second pickup spawns with id=2
+    const respawnSnap = advanceTicks(engine, 240);
+    expect(respawnSnap.powerShotPickup).not.toBeNull();
+    expect(respawnSnap.powerShotPickup?.id).toBe(2);
+
+    // 9. Uncollected pickup is cleared on goal and rescheduled in 8–12s of next open play
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+    }
+    const goalClearsPickup = engine.step(FIXED_DT);
+    expect(goalClearsPickup.phase).toBe('goal_scored');
+    expect(goalClearsPickup.powerShotPickup).toBeNull();
+
+    advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    advancePastCountdown(engine);
+    // Unlock kickoff (Team B kicks)
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = engine.field.width / 2 + PHYSICS.kickRange - 6;
+      pB.y = engine.field.height / 2;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pB', createBaseInput({ kick: true }));
+    engine.step(FIXED_DT);
+    engine.setPlayerInput('pB', createBaseInput({ kick: false }));
+
+    // Should spawn a fresh pickup (id=3) after 8s (480 ticks) of open play
+    advanceTicks(engine, 478);
+    expect(engine.getSnapshot().powerShotPickup).toBeNull();
+    const freshSpawn = advanceTicks(engine, 2);
+    expect(freshSpawn.powerShotPickup).not.toBeNull();
+    expect(freshSpawn.powerShotPickup?.id).toBe(3);
   });
 });

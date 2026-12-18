@@ -99,6 +99,14 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
     overtimeElapsed: round2(snapshot.overtimeElapsed),
     countdownRemaining: round2(snapshot.countdownRemaining),
     kickoffTeam: snapshot.kickoffTeam,
+    powerShotPickup: snapshot.powerShotPickup
+      ? {
+          id: snapshot.powerShotPickup.id,
+          x: round1(snapshot.powerShotPickup.x),
+          y: round1(snapshot.powerShotPickup.y),
+          radius: round2(snapshot.powerShotPickup.radius),
+        }
+      : null,
     score: {
       A: snapshot.score.A,
       B: snapshot.score.B,
@@ -129,6 +137,7 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
       dashRechargeProgress: round2(p.dashRechargeProgress),
       isDashing: p.isDashing,
       dashTriggered: p.dashTriggered,
+      powerShotRemaining: round2(p.powerShotRemaining),
     })),
     events: snapshot.events.map((ev) => ({
       ...ev,
@@ -172,6 +181,7 @@ interface InternalRoom {
   lastBroadcastPhase: MatchPhase | null;
   lastBroadcastScore: { A: number; B: number } | null;
   lastBroadcastKickoffTeam: TeamId | null;
+  lastBroadcastPowerShotPickupId: number | null;
   pendingEvents: GameSoundEvent[];
   pendingKickTriggered: Set<string>;
   pendingDashTriggered: Set<string>;
@@ -296,6 +306,7 @@ export class RoomManager {
       lastBroadcastPhase: null,
       lastBroadcastScore: null,
       lastBroadcastKickoffTeam: null,
+      lastBroadcastPowerShotPickupId: null,
       pendingEvents: [],
       pendingKickTriggered: new Set(),
       pendingDashTriggered: new Set(),
@@ -825,6 +836,7 @@ export class RoomManager {
     room.lastBroadcastPhase = null;
     room.lastBroadcastScore = null;
     room.lastBroadcastKickoffTeam = null;
+    room.lastBroadcastPowerShotPickupId = null;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -1047,6 +1059,7 @@ export class RoomManager {
     room.lastBroadcastPhase = initialSnapshot.phase;
     room.lastBroadcastScore = { ...initialSnapshot.score };
     room.lastBroadcastKickoffTeam = initialSnapshot.kickoffTeam;
+    room.lastBroadcastPowerShotPickupId = initialSnapshot.powerShotPickup?.id ?? null;
     room.pendingEvents.length = 0;
     room.pendingKickTriggered.clear();
     room.pendingDashTriggered.clear();
@@ -1166,6 +1179,7 @@ export class RoomManager {
     room.lastBroadcastPhase = snapshot.phase;
     room.lastBroadcastScore = { ...snapshot.score };
     room.lastBroadcastKickoffTeam = snapshot.kickoffTeam;
+    room.lastBroadcastPowerShotPickupId = snapshot.powerShotPickup?.id ?? null;
 
     return compactSnapshotForNetwork(merged);
   }
@@ -1210,12 +1224,14 @@ export class RoomManager {
       (snapshot.score.A !== room.lastBroadcastScore.A ||
         snapshot.score.B !== room.lastBroadcastScore.B);
     const kickoffChanged = snapshot.kickoffTeam !== room.lastBroadcastKickoffTeam;
+    const pickupChanged =
+      (snapshot.powerShotPickup?.id ?? null) !== room.lastBroadcastPowerShotPickupId;
     const hasCriticalEvents =
       room.pendingEvents.length > 0 ||
       room.pendingKickTriggered.size > 0 ||
       room.pendingDashTriggered.size > 0;
 
-    if (hasCriticalEvents || phaseChanged || scoreChanged || kickoffChanged) {
+    if (hasCriticalEvents || phaseChanged || scoreChanged || kickoffChanged || pickupChanged) {
       const outbound = this.flushOutboundSnapshot(room, snapshot);
       this.hooks.onMatchSnapshot?.(room.code, outbound, { volatile: false });
     } else if (room.ticksSinceBroadcast >= SNAPSHOT_INTERVAL_TICKS) {

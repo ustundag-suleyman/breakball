@@ -60,7 +60,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.4');
+    expect(healthJson.version).toBe('v0.5');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -517,5 +517,147 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(listedQmRoom).toBeDefined();
     expect(listedQmRoom?.settings.fieldType).toBe('futsal');
     expect(listedQmRoom?.playerCount).toBe(2);
+  });
+
+  it('supports v0.5 dual-color club teams and streams PowerShot pickup & buff state over WebSocket snapshots', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    clients.push(hostClient, guestClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'Cimbom', name: 'Derbi Arena', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'Kanarya', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    // Select dual-color club presets & verify conflict guard
+    const gsRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      hostClient.emit(
+        'room:update_team',
+        { team: 'A', name: 'Galatasaray', colorId: 'galatasaray' },
+        resolve
+      );
+    });
+    expect(gsRes.ok).toBe(true);
+    if (gsRes.ok) {
+      expect(gsRes.data.teams.A).toEqual({ name: 'Galatasaray', colorId: 'galatasaray' });
+    }
+
+    const conflictRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      guestClient.emit('room:update_team', { team: 'B', colorId: 'galatasaray' }, resolve);
+    });
+    expect(conflictRes.ok).toBe(false);
+    if (!conflictRes.ok) expect(conflictRes.error.code).toBe('TEAM_COLOR_CONFLICT');
+
+    const fbRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      guestClient.emit(
+        'room:update_team',
+        { team: 'B', name: 'Fenerbahçe', colorId: 'fenerbahce' },
+        resolve
+      );
+    });
+    expect(fbRes.ok).toBe(true);
+
+    const bjkRes = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
+      guestClient.emit('room:update_team', { team: 'B', colorId: 'besiktas' }, resolve);
+    });
+    expect(bjkRes.ok).toBe(true);
+    if (bjkRes.ok) {
+      expect(bjkRes.data.teams.B.colorId).toBe('besiktas');
+    }
+
+    // Start match and capture WebSocket snapshots
+    const receivedSnapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (snap) => receivedSnapshots.push(snap));
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    // Advance past 3s countdown + up to 12.1s of open play so PowerShot is guaranteed to spawn
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    server.roomManager.stepRoomSimulation(roomCode, Math.ceil(12.1 * TICK_RATE), 20_000);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const spawnSnap = receivedSnapshots.find((s) => s.powerShotPickup !== null);
+    expect(spawnSnap).toBeDefined();
+    expect(spawnSnap?.powerShotPickup?.radius).toBe(PHYSICS.powerShotRadius);
+
+    // Move host onto the spawned pickup and step 1 tick -> WebSocket receives powershot_pickup + powerShotRemaining === 15
+    const engine = server.roomManager.getRoomEngine(roomCode)!;
+    const debug = engine.getDebugState();
+    const pickup = debug.powerShotPickup!;
+    expect(pickup).not.toBeNull();
+    const hostPlayer = debug.players.get(hostClient.id!)!;
+    hostPlayer.x = pickup.x;
+    hostPlayer.y = pickup.y;
+    hostPlayer.vx = 0;
+    hostPlayer.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 1, 40_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const pickupBroadcast = receivedSnapshots.find((s) =>
+      s.events.some((e) => e.type === 'powershot_pickup')
+    );
+    expect(pickupBroadcast).toBeDefined();
+    expect(pickupBroadcast?.powerShotPickup).toBeNull();
+    expect(
+      pickupBroadcast?.players.find((p) => p.id === hostClient.id)?.powerShotRemaining
+    ).toBe(15);
+
+    // Kick ball with active PowerShot -> WebSocket receives powershot_kick event
+    hostPlayer.x = 300;
+    hostPlayer.y = 270;
+    hostPlayer.vx = 0;
+    hostPlayer.vy = 0;
+    hostPlayer.kickCooldownMs = 0;
+    debug.ball.x = 335;
+    debug.ball.y = 270;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.handlePlayerInput(hostClient.id!, {
+      seq: 1,
+      moveX: 0,
+      moveY: 0,
+      kick: true,
+      dash: false,
+    });
+    server.roomManager.stepRoomSimulation(roomCode, 1, 41_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const powerKickBroadcast = receivedSnapshots.find((s) =>
+      s.events.some((e) => e.type === 'powershot_kick')
+    );
+    expect(powerKickBroadcast).toBeDefined();
+    expect(powerKickBroadcast?.ball.vx).toBeCloseTo(
+      PHYSICS.kickImpulse * PHYSICS.powerShotKickMultiplier,
+      1
+    );
   });
 });

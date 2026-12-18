@@ -48,6 +48,12 @@ export class SoundEngine {
       case 'kick':
         this.playKick(ctx, now);
         break;
+      case 'powershot_kick':
+        this.playPowerShotKick(ctx, now);
+        break;
+      case 'powershot_pickup':
+        this.playPowerShotPickup(ctx, now);
+        break;
       case 'bounce_wall':
       case 'bounce_player':
         this.playBounce(ctx, now, clampedIntensity, type === 'bounce_player');
@@ -141,6 +147,85 @@ export class SoundEngine {
     nGain.connect(ctx.destination);
     noise.start(now);
     noise.stop(now + 0.05);
+  }
+
+  private playPowerShotPickup(ctx: AudioContext, now: number): void {
+    // Energetic ascending power-up arpeggio (E5 -> G#5 -> B5 -> E6) with warm sparkle
+    const notes = [659.25, 830.61, 987.77, 1318.51];
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, start + 0.14);
+
+      const peak = idx === notes.length - 1 ? 0.16 : 0.13;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.17);
+    });
+  }
+
+  private playPowerShotKick(ctx: AudioContext, now: number): void {
+    // Deep punchy sub-bass boom (150Hz -> 36Hz) + mid-range power crack + crisp air punch
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(150, now);
+    subOsc.frequency.exponentialRampToValueAtTime(36, now + 0.15);
+
+    subGain.gain.setValueAtTime(0.36, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+
+    subOsc.connect(subGain);
+    subGain.connect(ctx.destination);
+    subOsc.start(now);
+    subOsc.stop(now + 0.175);
+
+    // Mid-range harmonic impact punch
+    const crackOsc = ctx.createOscillator();
+    const crackFilter = ctx.createBiquadFilter();
+    const crackGain = ctx.createGain();
+    crackOsc.type = 'sawtooth';
+    crackOsc.frequency.setValueAtTime(340, now);
+    crackOsc.frequency.exponentialRampToValueAtTime(78, now + 0.11);
+
+    crackFilter.type = 'lowpass';
+    crackFilter.frequency.setValueAtTime(1600, now);
+    crackFilter.frequency.exponentialRampToValueAtTime(360, now + 0.11);
+
+    crackGain.gain.setValueAtTime(0.18, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    crackOsc.connect(crackFilter);
+    crackFilter.connect(crackGain);
+    crackGain.connect(ctx.destination);
+    crackOsc.start(now);
+    crackOsc.stop(now + 0.13);
+
+    // High-energy band-pass noise snap
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1350, now);
+    filter.Q.setValueAtTime(1.1, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.18, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.095);
   }
 
   private playBounce(

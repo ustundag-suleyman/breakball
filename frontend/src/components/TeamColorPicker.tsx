@@ -3,6 +3,7 @@ import {
   TEAM_COLOR_PRESETS,
   getTeamColorPreset,
   type TeamColorId,
+  type TeamColorPreset,
 } from '@breakball/shared';
 import { BanIcon, CheckIcon, ChevronDownIcon } from './Icons.tsx';
 
@@ -12,6 +13,13 @@ interface TeamColorPickerProps {
   canEdit: boolean;
   teamLabel: string;
   onSelectColor: (colorId: TeamColorId) => void;
+}
+
+function getSwatchBackground(preset: TeamColorPreset): string {
+  if (preset.secondary) {
+    return `linear-gradient(135deg, ${preset.primary} 50%, ${preset.secondary} 50%)`;
+  }
+  return preset.primary;
 }
 
 export function TeamColorPicker({
@@ -53,14 +61,18 @@ export function TeamColorPicker({
     };
   }, [open]);
 
+  const selectedDotStyle = {
+    background: getSwatchBackground(selectedPreset),
+    boxShadow: selectedPreset.secondary
+      ? 'inset 0 0 0 1.25px rgba(255, 255, 255, 0.38)'
+      : `inset 0 0 0 1.5px ${selectedPreset.bright}`,
+  };
+
   if (!canEdit) {
     return (
       <span
         className="color-picker-dot static"
-        style={{
-          backgroundColor: selectedPreset.primary,
-          boxShadow: `inset 0 0 0 1.5px ${selectedPreset.bright}`,
-        }}
+        style={selectedDotStyle}
         title={`${teamLabel} rengi: ${selectedPreset.name}`}
         aria-hidden="true"
       />
@@ -81,14 +93,7 @@ export function TeamColorPicker({
           setOpen((prev) => !prev);
         }}
       >
-        <span
-          className="color-picker-dot"
-          style={{
-            backgroundColor: selectedPreset.primary,
-            boxShadow: `inset 0 0 0 1.5px ${selectedPreset.bright}`,
-          }}
-          aria-hidden="true"
-        />
+        <span className="color-picker-dot" style={selectedDotStyle} aria-hidden="true" />
         <span>Renk</span>
         <ChevronDownIcon size={12} className="color-picker-chevron" />
       </button>
@@ -104,6 +109,7 @@ export function TeamColorPicker({
             {TEAM_COLOR_PRESETS.map((preset) => {
               const isSelected = preset.id === selectedColorId;
               const isLocked = preset.id === lockedColorId && !isSelected;
+              const isDual = Boolean(preset.secondary);
               return (
                 <button
                   key={preset.id}
@@ -111,10 +117,10 @@ export function TeamColorPicker({
                   role="option"
                   aria-selected={isSelected}
                   disabled={isLocked}
-                  className={`color-swatch-option${isSelected ? ' selected' : ''}${
-                    isLocked ? ' locked' : ''
-                  }`}
-                  style={{ backgroundColor: preset.primary }}
+                  className={`color-swatch-option${isDual ? ' is-dual' : ''}${
+                    isSelected ? ' selected' : ''
+                  }${isLocked ? ' locked' : ''}`}
+                  style={{ background: getSwatchBackground(preset) }}
                   title={isLocked ? `${preset.name} — Diğer takım tarafından seçili` : preset.name}
                   aria-label={
                     isLocked
@@ -132,9 +138,13 @@ export function TeamColorPicker({
                   }}
                 >
                   {isSelected ? (
-                    <CheckIcon size={14} />
+                    <span className="color-swatch-icon-badge" aria-hidden="true">
+                      <CheckIcon size={12} />
+                    </span>
                   ) : isLocked ? (
-                    <BanIcon size={13} />
+                    <span className="color-swatch-icon-badge locked" aria-hidden="true">
+                      <BanIcon size={11} />
+                    </span>
                   ) : null}
                 </button>
               );

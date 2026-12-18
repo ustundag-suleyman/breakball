@@ -1246,8 +1246,8 @@ button {
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
-.team-col-bar.team-a { background: var(--team-a); }
-.team-col-bar.team-b { background: var(--team-b); }
+.team-col-bar.team-a { background: linear-gradient(90deg, var(--team-a) 50%, var(--team-a-secondary) 50%); }
+.team-col-bar.team-b { background: linear-gradient(90deg, var(--team-b) 50%, var(--team-b-secondary) 50%); }
 .team-col-bar.spectator { background: var(--spectator); }
 
 .team-col-head {
@@ -1342,7 +1342,8 @@ button {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  width: 196px;
+  width: 222px;
+  max-width: calc(100vw - 32px);
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -1365,8 +1366,8 @@ button {
 
 .color-popover-grid {
   display: grid;
-  grid-template-columns: repeat(4, 32px);
-  gap: 10px;
+  grid-template-columns: repeat(5, 32px);
+  gap: 9px;
   justify-content: space-between;
 }
 
@@ -1375,6 +1376,7 @@ button {
   height: 32px;
   border-radius: var(--radius-full);
   border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1383,6 +1385,10 @@ button {
     transform var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard),
     opacity var(--duration-fast) var(--ease-standard);
+}
+
+.color-swatch-option.is-dual {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.28);
 }
 
 .color-swatch-option:hover:not(:disabled) {
@@ -1396,9 +1402,27 @@ button {
 }
 
 .color-swatch-option.locked {
-  opacity: 0.26;
+  opacity: 0.42;
   cursor: not-allowed;
   color: var(--text-primary);
+}
+
+.color-swatch-icon-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: rgba(5, 12, 8, 0.84);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.color-swatch-icon-badge.locked {
+  background: rgba(5, 12, 8, 0.90);
+  color: #f8fafc;
 }
 
 .color-popover-footer {
@@ -1541,8 +1565,8 @@ button {
   flex-shrink: 0;
 }
 
-.team-dot-a { background: var(--team-a); }
-.team-dot-b { background: var(--team-b); }
+.team-dot-a { background: linear-gradient(135deg, var(--team-a) 50%, var(--team-a-secondary) 50%); }
+.team-dot-b { background: linear-gradient(135deg, var(--team-b) 50%, var(--team-b-secondary) 50%); }
 .team-dot-s { background: var(--spectator); }
 
 .team-col-body {
@@ -1849,8 +1873,14 @@ button {
   border-radius: 9999px;
 }
 
-.score-bar-a { background: var(--team-a); box-shadow: 0 0 12px var(--team-a-border); }
-.score-bar-b { background: var(--team-b); box-shadow: 0 0 12px var(--team-b-border); }
+.score-bar-a {
+  background: linear-gradient(180deg, var(--team-a) 50%, var(--team-a-secondary) 50%);
+  box-shadow: 0 0 12px var(--team-a-border);
+}
+.score-bar-b {
+  background: linear-gradient(180deg, var(--team-b) 50%, var(--team-b-secondary) 50%);
+  box-shadow: 0 0 12px var(--team-b-border);
+}
 
 .score-team-label {
   font-size: 12px;
@@ -1955,12 +1985,12 @@ button {
 }
 
 .kickoff-hud-badge.team-A .kickoff-hud-dot {
-  background: var(--team-a);
+  background: linear-gradient(135deg, var(--team-a) 50%, var(--team-a-secondary) 50%);
   box-shadow: 0 0 8px var(--team-a-border);
 }
 
 .kickoff-hud-badge.team-B .kickoff-hud-dot {
-  background: var(--team-b);
+  background: linear-gradient(135deg, var(--team-b) 50%, var(--team-b-secondary) 50%);
   box-shadow: 0 0 8px var(--team-b-border);
 }
 
@@ -2009,7 +2039,8 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .golden-goal-badge,
-  .kickoff-hud-dot {
+  .kickoff-hud-dot,
+  .powershot-hud-badge.is-ending {
     animation: none;
   }
 }
@@ -2247,6 +2278,81 @@ button {
   padding-left: 6px;
 }
 
+/* PowerShot Active Countdown HUD */
+.powershot-hud-badge {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-hud);
+  min-width: 196px;
+  padding: 7px 14px 8px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.22), var(--bg-glass));
+  backdrop-filter: var(--blur-glass);
+  border: 1px solid rgba(251, 191, 36, 0.56);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 18px rgba(245, 158, 11, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.powershot-hud-badge.is-ending {
+  animation: powerShotEndingPulse 0.7s ease-in-out infinite;
+}
+
+.powershot-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.1;
+}
+
+.powershot-hud-icon {
+  color: #fde047;
+  flex-shrink: 0;
+}
+
+.powershot-hud-label {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fef08a;
+  margin-right: auto;
+}
+
+.powershot-hud-timer {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  min-width: 38px;
+  text-align: right;
+}
+
+.powershot-hud-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.powershot-hud-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  transition: width 260ms linear;
+}
+
+@keyframes powerShotEndingPulse {
+  0%, 100% { border-color: rgba(251, 191, 36, 0.56); }
+  50% { border-color: rgba(254, 240, 138, 0.96); }
+}
+
 /* Spectator & Mobile Badges */
 .spectator-hud-badge {
   position: fixed;
@@ -2291,8 +2397,12 @@ button {
   width: 100%;
 }
 
-.summary-top-accent.team-A { background: linear-gradient(90deg, transparent, var(--team-a), transparent); }
-.summary-top-accent.team-B { background: linear-gradient(90deg, transparent, var(--team-b), transparent); }
+.summary-top-accent.team-A {
+  background: linear-gradient(90deg, transparent, var(--team-a) 35%, var(--team-a-secondary) 65%, transparent);
+}
+.summary-top-accent.team-B {
+  background: linear-gradient(90deg, transparent, var(--team-b) 35%, var(--team-b-secondary) 65%, transparent);
+}
 .summary-top-accent.draw { background: linear-gradient(90deg, transparent, var(--accent-primary), transparent); }
 
 .summary-hero {
@@ -2676,5 +2786,14 @@ button {
 
   .mobile-match-hint {
     display: inline-flex;
+  }
+
+  .powershot-hud-badge {
+    left: auto;
+    right: 12px;
+    bottom: 14px;
+    transform: none;
+    min-width: 168px;
+    padding: 6px 11px 7px;
   }
 }

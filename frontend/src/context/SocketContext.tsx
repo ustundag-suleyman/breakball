@@ -44,6 +44,7 @@ export interface MatchHudState {
   overtimeElapsedSec: number;
   countdownSec: number;
   kickoffTeam: TeamId | null;
+  myPowerShotSec: number;
   scoreA: number;
   scoreB: number;
   lastGoal: GoalRecord | null;
@@ -104,13 +105,24 @@ function getBackendUrl(): string {
   return 'http://localhost:3001';
 }
 
-function snapshotToHud(snapshot: MatchSnapshot): MatchHudState {
+function snapshotToHud(snapshot: MatchSnapshot, myPlayerId: string | null): MatchHudState {
+  let myPowerShotSec = 0;
+  if (myPlayerId && snapshot.players) {
+    for (let i = 0; i < snapshot.players.length; i++) {
+      const p = snapshot.players[i];
+      if (p.id === myPlayerId) {
+        myPowerShotSec = p.powerShotRemaining > 0 ? Math.ceil(p.powerShotRemaining) : 0;
+        break;
+      }
+    }
+  }
   return {
     phase: snapshot.phase,
     timeRemainingSec: Math.max(0, Math.ceil(snapshot.timeRemaining)),
     overtimeElapsedSec: Math.max(0, Math.floor(snapshot.overtimeElapsed)),
     countdownSec: Math.max(0, Math.ceil(snapshot.countdownRemaining)),
     kickoffTeam: snapshot.kickoffTeam ?? null,
+    myPowerShotSec,
     scoreA: snapshot.score.A,
     scoreB: snapshot.score.B,
     lastGoal: snapshot.lastGoal,
@@ -126,6 +138,7 @@ function isSameHud(a: MatchHudState | null, b: MatchHudState): boolean {
     a.overtimeElapsedSec === b.overtimeElapsedSec &&
     a.countdownSec === b.countdownSec &&
     a.kickoffTeam === b.kickoffTeam &&
+    a.myPowerShotSec === b.myPowerShotSec &&
     a.scoreA === b.scoreA &&
     a.scoreB === b.scoreB &&
     a.winner === b.winner &&
@@ -172,7 +185,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       for (const listener of snapshotListenersRef.current) {
         listener(snapshot);
       }
-      const nextHud = snapshotToHud(snapshot);
+      const nextHud = snapshotToHud(snapshot, playerIdRef.current);
       setMatchHud((prev) => (isSameHud(prev, nextHud) ? prev : nextHud));
     },
     [playEvent]

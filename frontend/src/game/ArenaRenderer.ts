@@ -8,10 +8,12 @@ import {
   type FieldType,
   type MatchSnapshot,
   type PlayerPhysicsState,
+  type PowerShotPickupState,
   type TeamColorPreset,
   type TeamId,
 } from '@breakball/shared';
-import { ARENA_PALETTE, getFieldTheme } from './arenaPalette.ts';
+import { ARENA_AD_BOARDS } from './adBoards.ts';
+import { ARENA_PALETTE, getFieldTheme, type FieldTheme } from './arenaPalette.ts';
 
 interface LayoutMetrics {
   viewportW: number;
@@ -34,6 +36,14 @@ interface KickShockwave {
   x: number;
   y: number;
   createdAt: number;
+  isPowerShot: boolean;
+}
+
+interface PowerShotBurst {
+  x: number;
+  y: number;
+  createdAt: number;
+  kind: 'pickup' | 'kick';
 }
 
 interface PostFlash {
@@ -46,6 +56,7 @@ interface BallTrailPoint {
   x: number;
   y: number;
   createdAt: number;
+  isPowerShot: boolean;
 }
 
 interface GoalFlash {
@@ -67,6 +78,7 @@ interface RenderPlayer {
   dashCharges: number;
   dashRechargeProgress: number;
   isDashing: boolean;
+  powerShotRemaining: number;
 }
 
 interface PlayerEyeState {
@@ -127,6 +139,7 @@ const NET_FLASH_DURATION_SEC = 0.42;
 const EYE_BLINK_DURATION_MS = 130;
 const EYE_BLINK_MIN_PERIOD_MS = 3200;
 const EYE_BLINK_PERIOD_RANGE_MS = 1600;
+const POWERSHOT_DURATION_SEC = PHYSICS.powerShotDurationMs / 1000;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -182,11 +195,12 @@ function drawRoundedRectPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.4):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.5):
  * - Zero shadowBlur in hot render loop
- * - Pre-rendered player disc (r=21) & ball (r=11.73) sprites (zero per-frame gradient allocations)
- * - Cached offscreen static pitch for 3 themes: classic / futsal / ice (Z0-Z4)
+ * - Pre-rendered single/dual-color player disc (r=21), ball (r=11.73), and PowerShot orb sprites
+ * - Cached offscreen static pitch for 3 themes: classic / futsal / ice + perimeter ad boards (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5) & post-goal kickoff barrier visuals
+ * - PowerShot pickup orb, golden countdown aura arc, and super-shot burst/trail effects
  * - Prominent 3-layer Space kick ring (Z8) & expressive animated 2-eye characters (Z9)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
@@ -206,6 +220,7 @@ export class ArenaRenderer {
   private playerSpriteA: CachedSprite | null = null;
   private playerSpriteB: CachedSprite | null = null;
   private ballSprite: CachedSprite | null = null;
+  private powerShotSprite: CachedSprite | null = null;
   private cachedNameFont = '600 11px Inter, system-ui, sans-serif';
 
   private prevSnapshot: MatchSnapshot | null = null;
@@ -223,11 +238,13 @@ export class ArenaRenderer {
 
   private readonly dashGhosts: DashGhost[] = [];
   private readonly kickShockwaves: KickShockwave[] = [];
+  private readonly powerShotBursts: PowerShotBurst[] = [];
   private readonly postFlashes: PostFlash[] = [];
   private readonly ballTrail: BallTrailPoint[] = [];
   private goalFlash: GoalFlash | null = null;
   private readonly lastDashGhostTime = new Map<string, number>();
   private lastBallTrailTime = 0;
+  private powerShotBallUntil = 0;
 
   // Reusable hot-loop buffers to eliminate per-frame GC allocations
   private readonly prevPlayerMap = new Map<string, PlayerPhysicsState>();
@@ -276,7 +293,14 @@ export class ArenaRenderer {
   }
 
   public setTeamColors(teamA: TeamColorPreset, teamB: TeamColorPreset): void {
-    if (this.teamAColor.id !== teamA.id || this.teamBColor.id !== teamB.id) {
+    if (
+      this.teamAColor.id !== teamA.id ||
+      this.teamAColor.primary !== teamA.primary ||
+      this.teamAColor.secondary !== teamA.secondary ||
+      this.teamBColor.id !== teamB.id ||
+      this.teamBColor.primary !== teamB.primary ||
+      this.teamBColor.secondary !== teamB.secondary
+    ) {
       this.teamAColor = teamA;
       this.teamBColor = teamB;
       this.pitchCacheKey = '';
@@ -326,6 +350,7 @@ export class ArenaRenderer {
         isReset = true;
         this.ballTrail.length = 0;
         this.dashGhosts.length = 0;
+        this.powerShotBallUntil = 0;
         this.prevSnapshot = snapshot;
       } else {
         this.prevSnapshot = prev;
@@ -367,7 +392,12 @@ export class ArenaRenderer {
     for (let i = 0; i < snapshot.players.length; i++) {
       const p = snapshot.players[i];
       if (p.kickTriggered) {
-        this.kickShockwaves.push({ x: p.x, y: p.y, createdAt: nowMs });
+        this.kickShockwaves.push({
+          x: p.x,
+          y: p.y,
+          createdAt: nowMs,
+          isPowerShot: p.powerShotRemaining > 0,
+        });
       }
       if (p.dashTriggered) {
         this.dashGhosts.push({ x: p.x, y: p.y, team: p.team, createdAt: nowMs });
@@ -389,6 +419,21 @@ export class ArenaRenderer {
         const evt = snapshot.events[i];
         if (evt.type === 'bounce_post' && evt.x !== undefined && evt.y !== undefined) {
           this.postFlashes.push({ x: evt.x, y: evt.y, createdAt: nowMs });
+        } else if (evt.type === 'powershot_pickup') {
+          this.powerShotBursts.push({
+            x: evt.x ?? snapshot.ball.x,
+            y: evt.y ?? snapshot.ball.y,
+            createdAt: nowMs,
+            kind: 'pickup',
+          });
+        } else if (evt.type === 'powershot_kick') {
+          this.powerShotBursts.push({
+            x: evt.x ?? snapshot.ball.x,
+            y: evt.y ?? snapshot.ball.y,
+            createdAt: nowMs,
+            kind: 'kick',
+          });
+          this.powerShotBallUntil = nowMs + 750;
         } else if (evt.type === 'bounce_net') {
           const refX = evt.x ?? snapshot.ball.x;
           const side: 'left' | 'right' = refX < this.field.width * 0.5 ? 'left' : 'right';
@@ -601,30 +646,47 @@ export class ArenaRenderer {
     const ball = this.renderBall;
     const players = this.renderPlayers;
 
-    // Update ball trail when moving fast
+    // Update ball trail when moving fast (or glowing golden right after PowerShot kick)
     const ballSpeed = Math.hypot(ball.vx, ball.vy);
-    if (ballSpeed > 360 && nowMs - this.lastBallTrailTime >= 16) {
-      this.ballTrail.push({ x: ball.x, y: ball.y, createdAt: nowMs });
-      if (this.ballTrail.length > 5) {
+    const isPowerShotBall = nowMs < this.powerShotBallUntil;
+    const trailThreshold = isPowerShotBall ? 250 : 360;
+    const maxTrailLen = isPowerShotBall ? 7 : 5;
+    if (ballSpeed > trailThreshold && nowMs - this.lastBallTrailTime >= 16) {
+      this.ballTrail.push({
+        x: ball.x,
+        y: ball.y,
+        createdAt: nowMs,
+        isPowerShot: isPowerShotBall,
+      });
+      while (this.ballTrail.length > maxTrailLen) {
         this.ballTrail.shift();
       }
       this.lastBallTrailTime = nowMs;
     }
 
     // In-place compaction (zero array allocations per frame)
-    this.compactByAge(this.ballTrail, nowMs, 130);
+    this.compactByAge(this.ballTrail, nowMs, 150);
     this.compactByAge(this.dashGhosts, nowMs, 180);
     this.compactByAge(this.kickShockwaves, nowMs, 165);
+    this.compactByAge(this.powerShotBursts, nowMs, 360);
     this.compactByAge(this.postFlashes, nowMs, 220);
 
-    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, ball trail)
+    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, PowerShot bursts, ball trail)
     this.drawGroundEffects(ctx, m, nowMs);
 
     // Z7: Ground Shadows
     this.drawShadows(ctx, m, players, ball);
 
+    // Z7.5: Active PowerShot Pickup Orb on pitch (ball-sized, golden-amber lightning sphere)
+    if (snap.powerShotPickup) {
+      this.drawPowerShotPickup(ctx, m, snap.powerShotPickup, nowMs);
+    }
+
     // Z8: Prominent Tight 3-Layer Active Kick Rings (no shadowBlur)
     this.drawKickRings(ctx, m, players, nowMs);
+
+    // Z8.2: Active PowerShot Player Aura & 15s Circular Countdown Arc
+    this.drawPowerShotAuras(ctx, m, players, nowMs);
 
     // Z9: Pre-rendered Player Discs & Expressive Animated Eyes
     this.drawPlayers(ctx, m, players, ball, nowMs, dt);
@@ -691,6 +753,7 @@ export class ArenaRenderer {
         dashCharges: p.dashCharges,
         dashRechargeProgress: p.dashRechargeProgress,
         isDashing: p.isDashing,
+        powerShotRemaining: p.powerShotRemaining ?? 0,
       };
       this.renderPlayers[index] = target;
     } else {
@@ -707,6 +770,7 @@ export class ArenaRenderer {
       target.dashCharges = p.dashCharges;
       target.dashRechargeProgress = p.dashRechargeProgress;
       target.isDashing = p.isDashing;
+      target.powerShotRemaining = p.powerShotRemaining ?? 0;
     }
   }
 
@@ -1075,16 +1139,110 @@ export class ArenaRenderer {
     ctx.lineTo(px + pw, goalY + gw);
     ctx.stroke();
 
+    // Z4.5: Perimeter stadium ad boards behind goal lines beside each goal (cached statically)
+    this.drawStaticAdBoards(ctx, m, theme);
+
     this.pitchCacheCanvas = offscreen;
     this.pitchCacheKey = key;
+  }
+
+  private drawStaticAdBoards(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    theme: FieldTheme
+  ): void {
+    const f = this.field;
+    const s = m.scale;
+    const px = m.pitchOriginX;
+    const py = m.pitchOriginY;
+    const pw = f.width * s;
+    const goalTopWorld = (f.height - f.goalWidth) * 0.5;
+    const goalBottomWorld = goalTopWorld + f.goalWidth;
+
+    // Position outside goal lines (x < 0 and x > field.width), well clear of goalposts, nets, and corners
+    const boardThickWorld = clamp(f.goalDepth * 0.62, 28, 34);
+    const centerOffsetWorld = f.goalDepth * 0.5 + 4;
+    const topStartWorld = Math.max(14, f.cornerRadius * 0.25);
+    const topEndWorld = goalTopWorld - f.postRadius - 14;
+    const boardLenWorld = topEndWorld - topStartWorld;
+    if (boardLenWorld < 60) return;
+
+    const bottomStartWorld = goalBottomWorld + f.postRadius + 14;
+    const topCenterYWorld = topStartWorld + boardLenWorld * 0.5;
+    const bottomCenterYWorld = bottomStartWorld + boardLenWorld * 0.5;
+
+    const boardLenPx = boardLenWorld * s;
+    const boardThickPx = boardThickWorld * s;
+    const cornerR = Math.max(3, 5 * s);
+    const accentH = Math.max(2, 2.5 * s);
+    const maxTextW = Math.max(20, boardLenPx - 16 * s);
+
+    for (let i = 0; i < ARENA_AD_BOARDS.length; i++) {
+      const board = ARENA_AD_BOARDS[i];
+      const isLeft = board.slot === 'left-top' || board.slot === 'left-bottom';
+      const isTop = board.slot === 'left-top' || board.slot === 'right-top';
+
+      const cx = isLeft
+        ? px - centerOffsetWorld * s
+        : px + pw + centerOffsetWorld * s;
+      const cy = py + (isTop ? topCenterYWorld : bottomCenterYWorld) * s;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      // Left boards rotate -90 deg, right boards rotate +90 deg so text faces inward toward the pitch
+      ctx.rotate(isLeft ? -Math.PI * 0.5 : Math.PI * 0.5);
+
+      const x0 = -boardLenPx * 0.5;
+      const y0 = -boardThickPx * 0.5;
+
+      // Board body + border
+      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+      ctx.fillStyle = theme.adBoardBg;
+      ctx.fill();
+
+      // Subtle pitch-facing LED accent strip clipped to board corners
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = board.accentColor;
+      ctx.globalAlpha = 0.78;
+      ctx.fillRect(x0, y0 + boardThickPx - accentH, boardLenPx, accentH);
+      ctx.restore();
+
+      drawRoundedRectPath(ctx, x0, y0, boardLenPx, boardThickPx, cornerR);
+      ctx.lineWidth = Math.max(1, 1.15 * s);
+      ctx.strokeStyle = theme.adBoardBorder;
+      ctx.stroke();
+
+      // Crisp auto-fitted typography
+      let fontSize = clamp(10.8 * s, 7.5, 13.5);
+      ctx.font = `700 ${fontSize.toFixed(1)}px "Space Grotesk", Inter, system-ui, sans-serif`;
+      const measured = ctx.measureText(board.text).width;
+      if (measured > maxTextW && measured > 0) {
+        fontSize = Math.max(6.2, fontSize * (maxTextW / measured));
+        ctx.font = `700 ${fontSize.toFixed(1)}px "Space Grotesk", Inter, system-ui, sans-serif`;
+      }
+
+      ctx.fillStyle = theme.adBoardText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(board.text, 0, -accentH * 0.35);
+
+      ctx.restore();
+    }
   }
 
   private rebuildSpritesIfNeeded(): void {
     const m = this.metrics;
     if (!m || typeof document === 'undefined') return;
 
-    const key = `${m.scale.toFixed(4)}@${m.dpr}:${this.teamAColor.id}:${this.teamBColor.id}:${this.fieldType}`;
-    if (key === this.spriteCacheKey && this.playerSpriteA && this.playerSpriteB && this.ballSprite) {
+    const key = `${m.scale.toFixed(4)}@${m.dpr}:${this.teamAColor.id}:${this.teamAColor.primary}:${this.teamAColor.secondary ?? ''}:${this.teamBColor.id}:${this.teamBColor.primary}:${this.teamBColor.secondary ?? ''}:${this.fieldType}`;
+    if (
+      key === this.spriteCacheKey &&
+      this.playerSpriteA &&
+      this.playerSpriteB &&
+      this.ballSprite &&
+      this.powerShotSprite
+    ) {
       return;
     }
 
@@ -1092,6 +1250,7 @@ export class ArenaRenderer {
     this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor, theme.postStroke);
     this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor, theme.postStroke);
     this.ballSprite = this.createBallSprite(m.scale, m.dpr, theme.ballStroke);
+    this.powerShotSprite = this.createPowerShotSprite(m.scale, m.dpr, theme.ballStroke);
     this.spriteCacheKey = key;
   }
 
@@ -1118,23 +1277,69 @@ export class ArenaRenderer {
     const cx = halfSize;
     const cy = halfSize;
 
-    // Radial lighting depth gradient (pre-rendered once, zero hot-loop cost)
-    const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.1, cx, cy, r);
-    grad.addColorStop(0, preset.bright);
-    grad.addColorStop(0.55, preset.primary);
-    grad.addColorStop(1, preset.deep);
+    if (preset.secondary) {
+      // Crisp 50/50 diagonal club jersey split (top-left primary / bottom-right secondary) + soft 3D volume
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
+      ctx.fillStyle = preset.primary;
+      ctx.fillRect(cx - r - 2, cy - r - 2, (r + 2) * 2, (r + 2) * 2);
 
-    // Inner bright rim
-    ctx.lineWidth = Math.max(1.5, 2 * scale);
-    ctx.strokeStyle = preset.bright;
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(1, r - 1.5 * scale), 0, Math.PI * 2);
-    ctx.stroke();
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-Math.PI * 0.25);
+      ctx.fillStyle = preset.secondary;
+      ctx.fillRect(-r - 2, 0, (r + 2) * 2, r + 2);
+      ctx.restore();
+
+      // Subtle 3D spherical lighting overlay so both club colors stay vivid and clean
+      const sheen = ctx.createRadialGradient(
+        cx - r * 0.32,
+        cy - r * 0.32,
+        r * 0.08,
+        cx,
+        cy,
+        r * 1.05
+      );
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+      sheen.addColorStop(0.52, 'rgba(255, 255, 255, 0.0)');
+      sheen.addColorStop(1, 'rgba(0, 0, 0, 0.32)');
+      ctx.fillStyle = sheen;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Inner bright rim for crisp edge separation even on dark club halves (e.g. Beşiktaş)
+      ctx.save();
+      ctx.globalAlpha = 0.68;
+      ctx.lineWidth = Math.max(1.4, 1.8 * scale);
+      ctx.strokeStyle = preset.bright;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(1, r - 1.4 * scale), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Radial lighting depth gradient (pre-rendered once, zero hot-loop cost)
+      const grad = ctx.createRadialGradient(cx - r * 0.32, cy - r * 0.32, r * 0.1, cx, cy, r);
+      grad.addColorStop(0, preset.bright);
+      grad.addColorStop(0.55, preset.primary);
+      grad.addColorStop(1, preset.deep);
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Inner bright rim
+      ctx.lineWidth = Math.max(1.5, 2 * scale);
+      ctx.strokeStyle = preset.bright;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(1, r - 1.5 * scale), 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Outer dark separation border
     ctx.lineWidth = Math.max(1.2, 1.5 * scale);
@@ -1142,6 +1347,76 @@ export class ArenaRenderer {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  private createPowerShotSprite(
+    scale: number,
+    dpr: number,
+    outerStroke: string
+  ): CachedSprite | null {
+    const r = PHYSICS.powerShotRadius * scale;
+    const strokeW = Math.max(1.3, 1.65 * scale);
+    const pad = Math.ceil(strokeW + 3 * scale + 2);
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    // Golden-amber radial energy sphere
+    const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, '#fef9c3');
+    grad.addColorStop(0.42, '#fbbf24');
+    grad.addColorStop(0.84, '#d97706');
+    grad.addColorStop(1, '#92400e');
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Inner bright rim
+    ctx.lineWidth = Math.max(1.1, 1.35 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.powerShotCore;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1, r - 1.1 * scale), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Outer separation border
+    ctx.lineWidth = strokeW;
+    ctx.strokeStyle = outerStroke;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp centered lightning bolt icon
+    const bs = r * 0.72;
+    ctx.beginPath();
+    ctx.moveTo(cx + bs * 0.14, cy - bs * 0.92);
+    ctx.lineTo(cx - bs * 0.62, cy + bs * 0.1);
+    ctx.lineTo(cx - bs * 0.04, cy + bs * 0.1);
+    ctx.lineTo(cx - bs * 0.18, cy + bs * 0.92);
+    ctx.lineTo(cx + bs * 0.62, cy - bs * 0.12);
+    ctx.lineTo(cx + bs * 0.04, cy - bs * 0.12);
+    ctx.closePath();
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.powerShotBoltStroke;
+    ctx.stroke();
+    ctx.fillStyle = ARENA_PALETTE.powerShotBoltFill;
+    ctx.fill();
 
     return { canvas, logicalSize, halfSize };
   }
@@ -1328,9 +1603,16 @@ export class ArenaRenderer {
     // Outer elastic goal frame (open at goal line)
     this.traceElasticGoalPath(ctx, goalLineX, backX, dir, goalY, gw, gd, s, nodes, false);
     ctx.strokeStyle = preset.primary;
-    ctx.lineWidth = Math.max(2, 2.5 * s);
+    ctx.lineWidth = Math.max(2.2, 2.8 * s);
     ctx.lineJoin = 'round';
     ctx.stroke();
+
+    // Secondary accent trim on dual-color club presets (ensures high contrast e.g. Beşiktaş)
+    if (preset.secondary) {
+      ctx.strokeStyle = preset.secondary;
+      ctx.lineWidth = Math.max(1.1, 1.3 * s);
+      ctx.stroke();
+    }
   }
 
   /**
@@ -1496,7 +1778,7 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
 
-    // Dash afterimage ghosts (team color)
+    // Dash afterimage ghosts (team color; use secondary on dual-color presets for visibility on dark turf)
     const playerR = PHYSICS.playerRadius * s;
     for (let i = 0; i < this.dashGhosts.length; i++) {
       const ghost = this.dashGhosts[i];
@@ -1505,9 +1787,10 @@ export class ArenaRenderer {
       if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(ghost.x, m);
       const sy = this.worldToScreenY(ghost.y, m);
+      const ghostPreset = ghost.team === 'A' ? this.teamAColor : this.teamBColor;
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = ghost.team === 'A' ? this.teamAColor.primary : this.teamBColor.primary;
+      ctx.fillStyle = ghostPreset.secondary ?? ghostPreset.primary;
       ctx.beginPath();
       ctx.arc(sx, sy, playerR * (0.85 + 0.12 * (1 - progress)), 0, Math.PI * 2);
       ctx.fill();
@@ -1520,41 +1803,86 @@ export class ArenaRenderer {
       const progress = clamp((nowMs - wave.createdAt) / 165, 0, 1);
       const easeOut = 1 - (1 - progress) * (1 - progress);
       const radius = lerp(PHYSICS.playerRadius + 3.5, PHYSICS.playerRadius + 19, easeOut) * s;
-      const alpha = (1 - progress) * 0.78;
+      const alpha = (1 - progress) * (wave.isPowerShot ? 0.9 : 0.78);
       if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(wave.x, m);
       const sy = this.worldToScreenY(wave.y, m);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = ARENA_PALETTE.kickShockwave;
-      ctx.lineWidth = Math.max(1.0, lerp(3.0, 1.0, progress) * s);
+      ctx.strokeStyle = wave.isPowerShot ? ARENA_PALETTE.powerShotBright : ARENA_PALETTE.kickShockwave;
+      ctx.lineWidth = Math.max(1.0, lerp(wave.isPowerShot ? 3.8 : 3.0, 1.0, progress) * s);
       ctx.beginPath();
       ctx.arc(sx, sy, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Ball speed trail
+    // Z6.2 PowerShot pickup & super-shot golden shockwave bursts (NO shadowBlur)
+    for (let i = 0; i < this.powerShotBursts.length; i++) {
+      const burst = this.powerShotBursts[i];
+      const duration = burst.kind === 'pickup' ? 360 : 240;
+      const progress = clamp((nowMs - burst.createdAt) / duration, 0, 1);
+      if (progress >= 1) continue;
+      const easeOut = 1 - (1 - progress) * (1 - progress);
+      const sx = this.worldToScreenX(burst.x, m);
+      const sy = this.worldToScreenY(burst.y, m);
+      const outerR =
+        (burst.kind === 'pickup'
+          ? lerp(PHYSICS.powerShotRadius, PHYSICS.playerRadius + 28, easeOut)
+          : lerp(PHYSICS.playerRadius + 5, PHYSICS.playerRadius + 34, easeOut)) * s;
+      const innerR = outerR * 0.72;
+      const alpha = (1 - progress) * (burst.kind === 'pickup' ? 0.88 : 0.92);
+      if (alpha <= 0.01) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotPrimary;
+      ctx.lineWidth = Math.max(2.0, lerp(6.0, 1.5, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotCore;
+      ctx.lineWidth = Math.max(1.2, lerp(2.8, 0.9, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Ball speed trail (turns golden-amber after a PowerShot kick)
     const ballR = PHYSICS.ballRadius * s;
     const trailLen = this.ballTrail.length;
     for (let i = 0; i < trailLen; i++) {
       const pt = this.ballTrail[i];
       const frac = (i + 1) / (trailLen + 1);
-      const ageFactor = Math.max(0, 1 - (nowMs - pt.createdAt) / 130);
-      const alpha = frac * ageFactor * 0.22;
+      const ageFactor = Math.max(0, 1 - (nowMs - pt.createdAt) / 150);
+      const baseAlpha = pt.isPowerShot ? 0.44 : 0.22;
+      const alpha = frac * ageFactor * baseAlpha;
       if (alpha <= 0.01) continue;
+      const tx = this.worldToScreenX(pt.x, m);
+      const ty = this.worldToScreenY(pt.y, m);
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = ARENA_PALETTE.ballFill;
-      ctx.beginPath();
-      ctx.arc(
-        this.worldToScreenX(pt.x, m),
-        this.worldToScreenY(pt.y, m),
-        ballR * (0.45 + 0.45 * frac),
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
+      if (pt.isPowerShot) {
+        ctx.globalAlpha = alpha * 0.65;
+        ctx.fillStyle = ARENA_PALETTE.powerShotPrimary;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ballR * (0.65 + 0.55 * frac), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = ARENA_PALETTE.powerShotCore;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ballR * (0.4 + 0.42 * frac), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = ARENA_PALETTE.ballFill;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ballR * (0.45 + 0.45 * frac), 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
@@ -1599,6 +1927,143 @@ export class ArenaRenderer {
   }
 
   /**
+   * Z7.5 PowerShot Pickup Orb on the pitch (radius = 11.73, ball-sized).
+   * Pre-rendered golden lightning orb + calm pulse/rotation halo (reducedMotion compliant, zero shadowBlur).
+   */
+  private drawPowerShotPickup(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    pickup: PowerShotPickupState,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const sx = this.worldToScreenX(pickup.x, m);
+    const sy = this.worldToScreenY(pickup.y, m);
+    const r = pickup.radius * s;
+    const reduced = this.reducedMotion;
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowMs * 0.0052);
+    const bobY = reduced ? 0 : Math.sin(nowMs * 0.0044) * 1.6 * s;
+    const orbY = sy + bobY;
+
+    // Soft ground shadow
+    ctx.fillStyle = ARENA_PALETTE.shadow;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 3.0 * s, r * (0.94 - pulse * 0.08), r * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Calm outer golden aura ring + subtle rotating energy arcs
+    ctx.save();
+    const haloR = r + (3.6 + pulse * 2.8) * s;
+    ctx.globalAlpha = reduced ? 0.34 : 0.2 + (1 - pulse) * 0.28;
+    ctx.strokeStyle = ARENA_PALETTE.powerShotPrimary;
+    ctx.lineWidth = Math.max(2.4, 3.2 * s);
+    ctx.beginPath();
+    ctx.arc(sx, orbY, haloR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const orbitR = r + 4.4 * s;
+    const rot = reduced ? 0.4 : nowMs * 0.0022;
+    ctx.globalAlpha = 0.82;
+    ctx.strokeStyle = ARENA_PALETTE.powerShotBright;
+    ctx.lineWidth = Math.max(1.4, 1.7 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot, rot + 1.05);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot + Math.PI, rot + Math.PI + 1.05);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pre-rendered golden-amber lightning sphere
+    if (this.powerShotSprite) {
+      const ratio = pickup.radius / PHYSICS.powerShotRadius;
+      const drawSize = this.powerShotSprite.logicalSize * ratio;
+      const drawHalf = this.powerShotSprite.halfSize * ratio;
+      ctx.drawImage(
+        this.powerShotSprite.canvas,
+        sx - drawHalf,
+        orbY - drawHalf,
+        drawSize,
+        drawSize
+      );
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, orbY, r, 0, Math.PI * 2);
+      ctx.fillStyle = ARENA_PALETTE.powerShotPrimary;
+      ctx.fill();
+    }
+  }
+
+  /**
+   * Z8.2 Golden-amber PowerShot aura and smooth 15s circular countdown arc around powered-up players.
+   * Cleanly sits outside both localRing and kickRing, zero shadowBlur.
+   */
+  private drawPowerShotAuras(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    players: RenderPlayer[],
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const auraR = (PHYSICS.playerRadius + 6.8) * s;
+    const trackW = Math.max(2.0, 2.4 * s);
+    const haloW = Math.max(4.4, 5.4 * s);
+    const arcW = Math.max(2.0, 2.5 * s);
+    const startAngle = -Math.PI * 0.5;
+    let touched = false;
+
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (p.powerShotRemaining <= 0) continue;
+      const frac = clamp(p.powerShotRemaining / POWERSHOT_DURATION_SEC, 0, 1);
+      if (frac <= 0.002) continue;
+
+      if (!touched) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        touched = true;
+      }
+
+      const sx = this.worldToScreenX(p.x, m);
+      const sy = this.worldToScreenY(p.y, m);
+      const endAngle = startAngle + frac * Math.PI * 2;
+      const urgencyAlpha =
+        p.powerShotRemaining <= 3 && !this.reducedMotion
+          ? 0.62 + 0.38 * Math.abs(Math.sin(nowMs * 0.012))
+          : 1;
+
+      // Dim background track circle
+      ctx.globalAlpha = 0.9 * urgencyAlpha;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotTrack;
+      ctx.lineWidth = trackW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Soft golden outer aura behind active arc
+      ctx.globalAlpha = 0.85 * urgencyAlpha;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotHalo;
+      ctx.lineWidth = haloW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, startAngle, endAngle);
+      ctx.stroke();
+
+      // Crisp golden countdown arc
+      ctx.globalAlpha = urgencyAlpha;
+      ctx.strokeStyle = ARENA_PALETTE.powerShotBright;
+      ctx.lineWidth = arcW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, startAngle, endAngle);
+      ctx.stroke();
+    }
+
+    if (touched) {
+      ctx.restore();
+    }
+  }
+
+  /**
    * Z8 Prominent Tight 3-Layer Space Kick Ring (playerRadius + 1.8..4.5px).
    * Strictly NO shadowBlur and NO fill to preserve 60-240 Hz fluidity across all 3 field themes.
    */
@@ -1623,17 +2088,26 @@ export class ArenaRenderer {
       const sx = this.worldToScreenX(p.x, m);
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
+      const hasPowerShot = p.powerShotRemaining > 0;
 
       // Layer 1: Prominent soft outer halo
       ctx.lineWidth = outerWidth;
-      ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickHaloLocal : ARENA_PALETTE.kickHaloOther;
+      ctx.strokeStyle = hasPowerShot
+        ? ARENA_PALETTE.powerShotKickHalo
+        : isLocal
+          ? ARENA_PALETTE.kickHaloLocal
+          : ARENA_PALETTE.kickHaloOther;
       ctx.beginPath();
       ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
       ctx.stroke();
 
       // Layer 2: Strong bright main kick ring
       ctx.lineWidth = mainWidth;
-      ctx.strokeStyle = isLocal ? ARENA_PALETTE.kickRingLocal : ARENA_PALETTE.kickRingOther;
+      ctx.strokeStyle = hasPowerShot
+        ? ARENA_PALETTE.powerShotKickRing
+        : isLocal
+          ? ARENA_PALETTE.kickRingLocal
+          : ARENA_PALETTE.kickRingOther;
       ctx.beginPath();
       ctx.arc(sx, sy, mainR, 0, Math.PI * 2);
       ctx.stroke();
@@ -2006,8 +2480,9 @@ export class ArenaRenderer {
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
 
-      // Nickname above disc
-      const nameY = sy - playerR - 8;
+      // Nickname above disc (extra clearance when golden PowerShot arc is active)
+      const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.5, 3.2 * s) : 0;
+      const nameY = sy - playerR - Math.max(8, 8.5 * s) - auraClearance;
       ctx.lineWidth = 3;
       ctx.lineJoin = 'round';
       ctx.strokeStyle = ARENA_PALETTE.nameShadow;
@@ -2016,7 +2491,7 @@ export class ArenaRenderer {
       ctx.fillText(p.nickname, sx, nameY);
 
       // 3 Dash Charge Dots below disc
-      const dotsY = sy + playerR + 9;
+      const dotsY = sy + playerR + Math.max(9, 9.5 * s) + auraClearance;
       for (let i = 0; i < PHYSICS.dashMaxCharges; i++) {
         const dx = sx + (i - 1) * dotGap;
 

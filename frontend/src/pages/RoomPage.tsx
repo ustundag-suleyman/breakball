@@ -64,11 +64,13 @@ export function RoomPage({
     const presetB = getTeamColorPreset(teamBColorId);
     return {
       '--team-a': presetA.primary,
+      '--team-a-secondary': presetA.secondary ?? presetA.primary,
       '--team-a-bright': presetA.bright,
       '--team-a-deep': presetA.deep,
       '--team-a-tint': presetA.tint,
       '--team-a-border': presetA.border,
       '--team-b': presetB.primary,
+      '--team-b-secondary': presetB.secondary ?? presetB.primary,
       '--team-b-bright': presetB.bright,
       '--team-b-deep': presetB.deep,
       '--team-b-tint': presetB.tint,

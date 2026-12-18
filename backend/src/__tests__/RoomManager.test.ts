@@ -349,6 +349,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       overtimeElapsed: 12.346,
       countdownRemaining: 2.984,
       kickoffTeam: 'B',
+      powerShotPickup: { id: 3, x: 512.46, y: 269.84, radius: 11.73 },
       score: { A: 1, B: 2 },
       lastGoal: null,
       winner: null,
@@ -377,6 +378,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
           dashRechargeProgress: 0.6667,
           isDashing: false,
           dashTriggered: false,
+          powerShotRemaining: 14.346,
         },
       ],
       events: [{ type: 'kick', x: 480.46, y: 270.14, intensity: 0.8765, team: 'A' }],
@@ -389,6 +391,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.overtimeElapsed).toBe(12.35);
     expect(compacted.countdownRemaining).toBe(2.98);
     expect(compacted.kickoffTeam).toBe('B');
+    expect(compacted.powerShotPickup).toEqual({ id: 3, x: 512.5, y: 269.8, radius: 11.73 });
     expect(compacted.ball.x).toBe(480.5);
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
     expect(compacted.ball.vx).toBe(312.7);
@@ -400,6 +403,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.players[0].facingX).toBe(0.71);
     expect(compacted.players[0].facingY).toBe(-0.71);
     expect(compacted.players[0].dashRechargeProgress).toBe(0.67);
+    expect(compacted.players[0].powerShotRemaining).toBe(14.35);
     expect(compacted.events[0]).toEqual({
       type: 'kick',
       x: 480.5,
@@ -415,13 +419,28 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(Object.keys(compacted).sort()).toEqual(Object.keys(raw).sort());
   });
 
-  it('customizes team names and colors (12 presets incl. v0.3 colors) with role permissions, conflict guard, and validation', () => {
-    expect(TEAM_COLOR_PRESETS).toHaveLength(12);
+  it('customizes team names and colors (15 presets incl. v0.5 dual-color clubs) with role permissions, conflict guard, and validation', () => {
+    expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     expect(getTeamColorPreset('invalid' as TeamColorId).id).toBe('violet');
     expect(getTeamColorPreset('white')).toMatchObject({ name: 'Beyaz', primary: '#e2e8f0' });
     expect(getTeamColorPreset('teal')).toMatchObject({ name: 'Deniz Yeşili', primary: '#2dd4bf' });
     expect(getTeamColorPreset('indigo')).toMatchObject({ name: 'İndigo', primary: '#818cf8' });
     expect(getTeamColorPreset('amber')).toMatchObject({ name: 'Kehribar', primary: '#f59e0b' });
+    expect(getTeamColorPreset('galatasaray')).toMatchObject({
+      name: 'Galatasaray',
+      primary: '#C8102E',
+      secondary: '#FDB912',
+    });
+    expect(getTeamColorPreset('fenerbahce')).toMatchObject({
+      name: 'Fenerbahçe',
+      primary: '#153E90',
+      secondary: '#FFD100',
+    });
+    expect(getTeamColorPreset('besiktas')).toMatchObject({
+      name: 'Beşiktaş',
+      primary: '#14181F',
+      secondary: '#F8FAFC',
+    });
 
     const onRoomStateChanged = vi.fn();
     const manager = new RoomManager({
@@ -509,6 +528,17 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!v03Conflict.ok) expect(v03Conflict.error.code).toBe('TEAM_COLOR_CONFLICT');
     expect(manager.updateTeam('host', { team: 'A', colorId: 'indigo' }).ok).toBe(true);
     expect(manager.updateTeam('pB', { team: 'B', colorId: 'amber' }).ok).toBe(true);
+
+    // New v0.5 dual-color club presets: galatasaray, fenerbahce, besiktas + conflict guard
+    expect(manager.updateTeam('host', { team: 'A', colorId: 'galatasaray' }).ok).toBe(true);
+    const gsConflict = manager.updateTeam('pB', { team: 'B', colorId: 'galatasaray' });
+    expect(gsConflict.ok).toBe(false);
+    if (!gsConflict.ok) expect(gsConflict.error.code).toBe('TEAM_COLOR_CONFLICT');
+    expect(manager.updateTeam('pB', { team: 'B', colorId: 'fenerbahce' }).ok).toBe(true);
+    expect(manager.updateTeam('host', { team: 'A', colorId: 'besiktas' }).ok).toBe(true);
+    const bjkConflict = manager.updateTeam('pB', { team: 'B', colorId: 'besiktas' });
+    expect(bjkConflict.ok).toBe(false);
+    if (!bjkConflict.ok) expect(bjkConflict.error.code).toBe('TEAM_COLOR_CONFLICT');
 
     // System chat logged team changes
     const state = manager.getRoomState(code)!;

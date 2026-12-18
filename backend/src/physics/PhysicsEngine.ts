@@ -17,6 +17,7 @@ import {
   type PlayerInput,
   type PlayerMatchStats,
   type PlayerPhysicsState,
+  type PowerShotPickupState,
   type TeamId,
 } from '@breakball/shared';
 
@@ -45,6 +46,7 @@ interface InternalPlayer {
   dashCooldownMs: number;
   dashTriggered: boolean;
   prevDashPressed: boolean;
+  powerShotRemainingMs: number;
   input: NormalizedInput;
 }
 
@@ -99,6 +101,12 @@ export class PhysicsEngine {
   private pendingKickoffTeam: TeamId | null = null;
   private finishedEmitted = false;
 
+  private readonly rng: () => number;
+  private powerShotPickup: PowerShotPickupState | null = null;
+  private nextPowerShotId = 1;
+  private powerShotSpawnTimerMs: number;
+  private powerShotCollectedThisTick = false;
+
   private ball: BallState;
   private readonly participantRoster: MatchParticipant[];
   private players: Map<string, InternalPlayer> = new Map();
@@ -106,10 +114,19 @@ export class PhysicsEngine {
   private prevTouch: BallTouch | null = null;
   private tickEvents: GameSoundEvent[] = [];
 
-  constructor(settings: MatchSettings, participants: MatchParticipant[]) {
+  constructor(
+    settings: MatchSettings,
+    participants: MatchParticipant[],
+    rng: () => number = Math.random
+  ) {
     this.settings = { ...settings };
     this.field = getFieldConfig(settings.format);
     this.timeRemaining = settings.durationSeconds;
+    this.rng = rng;
+    this.powerShotSpawnTimerMs = this.randomRange(
+      PHYSICS.powerShotFirstSpawnMinMs,
+      PHYSICS.powerShotFirstSpawnMaxMs
+    );
     this.ball = this.createCenterBall();
     this.participantRoster = participants.map((p) => ({ ...p }));
 
@@ -133,6 +150,7 @@ export class PhysicsEngine {
         dashCooldownMs: 0,
         dashTriggered: false,
         prevDashPressed: false,
+        powerShotRemainingMs: 0,
         input: { ...DEFAULT_INPUT },
       });
     }
@@ -254,6 +272,7 @@ export class PhysicsEngine {
     this.endReason = reason;
     this.kickoffTeam = null;
     this.pendingKickoffTeam = null;
+    this.powerShotPickup = null;
     this.finishedEmitted = true;
     this.tickEvents.push({ type: 'whistle_end' });
     return this.getEndSummary();
@@ -384,11 +403,13 @@ export class PhysicsEngine {
     ball: BallState;
     players: Map<string, InternalPlayer>;
     phase: MatchPhase;
+    powerShotPickup: PowerShotPickupState | null;
   } {
     return {
       ball: this.ball,
       players: this.players,
       phase: this.phase,
+      powerShotPickup: this.powerShotPickup,
     };
   }
 
@@ -398,6 +419,7 @@ export class PhysicsEngine {
   public step(dt: number = FIXED_DT, serverTime: number = Date.now()): MatchSnapshot {
     this.tick += 1;
     this.tickEvents = [];
+    this.powerShotCollectedThisTick = false;
 
     const dtMs = dt * 1000;
 
@@ -432,6 +454,7 @@ export class PhysicsEngine {
     const clockActiveBeforePhysics = this.kickoffTeam === null;
     if (clockActiveBeforePhysics) {
       this.durationPlayedSeconds += dt;
+      this.tickActivePowerShotDurations(dtMs);
     }
 
     this.stepActivePhysics(dt);
@@ -451,6 +474,7 @@ export class PhysicsEngine {
             this.phase = 'finished';
             this.winner = this.score.A > this.score.B ? 'A' : 'B';
             this.endReason = 'time_up';
+            this.powerShotPickup = null;
             this.tickEvents.push({ type: 'whistle_end' });
           } else {
             this.phase = 'overtime';
@@ -462,6 +486,14 @@ export class PhysicsEngine {
       if (this.kickoffTeam === null) {
         this.overtimeElapsed += dt;
       }
+    }
+
+    if (
+      (this.phase === 'playing' || this.phase === 'overtime') &&
+      this.kickoffTeam === null &&
+      !this.powerShotCollectedThisTick
+    ) {
+      this.tickPowerShotSpawn(dtMs);
     }
 
     return this.buildSnapshot(serverTime);
@@ -656,18 +688,21 @@ export class PhysicsEngine {
         if (dist <= PHYSICS.kickRange) {
           const nx = dist > 1e-6 ? dx / dist : player.facingX;
           const ny = dist > 1e-6 ? dy / dist : player.facingY;
+          const isPowerShot = player.powerShotRemainingMs > 0;
+          const kickMult = isPowerShot ? PHYSICS.powerShotKickMultiplier : 1;
 
           this.ball.vx =
-            nx * PHYSICS.kickImpulse + player.vx * PHYSICS.kickPlayerVelocityFactor;
+            (nx * PHYSICS.kickImpulse + player.vx * PHYSICS.kickPlayerVelocityFactor) * kickMult;
           this.ball.vy =
-            ny * PHYSICS.kickImpulse + player.vy * PHYSICS.kickPlayerVelocityFactor;
+            (ny * PHYSICS.kickImpulse + player.vy * PHYSICS.kickPlayerVelocityFactor) * kickMult;
 
-          const kickedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
-          if (kickedSpeed > PHYSICS.ballMaxSpeed) {
-            const scale = PHYSICS.ballMaxSpeed / kickedSpeed;
+          const rawKickedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
+          if (rawKickedSpeed > PHYSICS.ballMaxSpeed) {
+            const scale = PHYSICS.ballMaxSpeed / rawKickedSpeed;
             this.ball.vx *= scale;
             this.ball.vy *= scale;
           }
+          const kickedSpeed = Math.min(rawKickedSpeed, PHYSICS.ballMaxSpeed);
 
           this.recordBallTouch(player);
           if (this.kickoffTeam !== null && player.team === this.kickoffTeam) {
@@ -677,7 +712,7 @@ export class PhysicsEngine {
           player.kickTriggered = true;
 
           this.tickEvents.push({
-            type: 'kick',
+            type: isPowerShot ? 'powershot_kick' : 'kick',
             x: this.ball.x,
             y: this.ball.y,
             intensity: Math.min(1, kickedSpeed / PHYSICS.ballMaxSpeed),
@@ -750,6 +785,122 @@ export class PhysicsEngine {
       }
       this.resolveWorldBounds(this.ball, PHYSICS.ballRadius, true, emitSounds);
     }
+
+    // 5. PowerShot pickup collection during open play
+    if (allowActions && this.kickoffTeam === null && this.powerShotPickup !== null) {
+      const collectRadius = PHYSICS.playerRadius + PHYSICS.powerShotRadius;
+      const collectRadiusSq = collectRadius * collectRadius;
+      let closestPlayer: InternalPlayer | null = null;
+      let closestDistSq = Infinity;
+
+      for (const player of playerList) {
+        const dx = player.x - this.powerShotPickup.x;
+        const dy = player.y - this.powerShotPickup.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= collectRadiusSq && distSq < closestDistSq) {
+          closestDistSq = distSq;
+          closestPlayer = player;
+        }
+      }
+
+      if (closestPlayer) {
+        const pickupX = this.powerShotPickup.x;
+        const pickupY = this.powerShotPickup.y;
+        closestPlayer.powerShotRemainingMs = PHYSICS.powerShotDurationMs;
+        this.powerShotPickup = null;
+        this.powerShotCollectedThisTick = true;
+        this.powerShotSpawnTimerMs = this.randomRange(
+          PHYSICS.powerShotRespawnMinMs,
+          PHYSICS.powerShotRespawnMaxMs
+        );
+        this.tickEvents.push({
+          type: 'powershot_pickup',
+          x: pickupX,
+          y: pickupY,
+          team: closestPlayer.team,
+        });
+      }
+    }
+  }
+
+  private randomRange(min: number, max: number): number {
+    const raw = this.rng();
+    const u = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.5;
+    return min + u * (max - min);
+  }
+
+  private tickActivePowerShotDurations(dtMs: number): void {
+    for (const player of this.players.values()) {
+      if (player.powerShotRemainingMs > 0) {
+        const next = player.powerShotRemainingMs - dtMs;
+        player.powerShotRemainingMs = next <= TIMER_EPSILON_MS ? 0 : next;
+      }
+    }
+  }
+
+  private tickPowerShotSpawn(dtMs: number): void {
+    if (this.powerShotPickup !== null) return;
+    this.powerShotSpawnTimerMs -= dtMs;
+    if (this.powerShotSpawnTimerMs <= TIMER_EPSILON_MS) {
+      this.powerShotSpawnTimerMs = 0;
+      this.spawnPowerShotPickup();
+    }
+  }
+
+  private spawnPowerShotPickup(): void {
+    const minX = this.field.penaltyAreaWidth * 0.85;
+    const maxX = this.field.width - minX;
+    const minY = 70;
+    const maxY = this.field.height - 70;
+
+    const minPlayerDist = PHYSICS.playerRadius + PHYSICS.powerShotRadius + 40;
+    const minBallDist = PHYSICS.ballRadius + PHYSICS.powerShotRadius + 30;
+    const playerList = Array.from(this.players.values());
+
+    let bestCandidate: { x: number; y: number } = {
+      x: this.field.width / 2,
+      y: this.field.height / 2,
+    };
+    let bestClearance = -Infinity;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const x = this.randomRange(minX, maxX);
+      const y = this.randomRange(minY, maxY);
+
+      const ballDist = Math.hypot(x - this.ball.x, y - this.ball.y);
+      let minDistToEntities = ballDist;
+      let isSafe = ballDist >= minBallDist;
+
+      for (const player of playerList) {
+        const playerDist = Math.hypot(x - player.x, y - player.y);
+        if (playerDist < minDistToEntities) {
+          minDistToEntities = playerDist;
+        }
+        if (playerDist < minPlayerDist) {
+          isSafe = false;
+        }
+      }
+
+      if (isSafe) {
+        bestCandidate = { x, y };
+        break;
+      }
+
+      if (minDistToEntities > bestClearance) {
+        bestClearance = minDistToEntities;
+        bestCandidate = { x, y };
+      }
+    }
+
+    const clampedX = Math.max(minX, Math.min(maxX, Math.round(bestCandidate.x * 100) / 100));
+    const clampedY = Math.max(minY, Math.min(maxY, Math.round(bestCandidate.y * 100) / 100));
+
+    this.powerShotPickup = {
+      id: this.nextPowerShotId++,
+      x: clampedX,
+      y: clampedY,
+      radius: PHYSICS.powerShotRadius,
+    };
   }
 
   private resolveKickoffConstraints(player: InternalPlayer): void {
@@ -1162,6 +1313,13 @@ export class PhysicsEngine {
     });
 
     this.kickoffTeam = null;
+    if (this.powerShotPickup !== null) {
+      this.powerShotPickup = null;
+      this.powerShotSpawnTimerMs = this.randomRange(
+        PHYSICS.powerShotFirstSpawnMinMs,
+        PHYSICS.powerShotFirstSpawnMaxMs
+      );
+    }
     if (wasOvertime) {
       this.winner = scoringTeam;
       this.pendingEndReason = 'golden_goal';
@@ -1206,6 +1364,7 @@ export class PhysicsEngine {
         dashRechargeProgress: Math.round(rechargeProgress * 1000) / 1000,
         isDashing: p.dashTimerMs > 0,
         dashTriggered: p.dashTriggered,
+        powerShotRemaining: Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2))),
       });
     }
 
@@ -1217,6 +1376,7 @@ export class PhysicsEngine {
       overtimeElapsed: Math.round(this.overtimeElapsed * 100) / 100,
       countdownRemaining: Math.round(this.countdownRemaining * 100) / 100,
       kickoffTeam: this.kickoffTeam,
+      powerShotPickup: this.powerShotPickup ? { ...this.powerShotPickup } : null,
       score: { ...this.score },
       lastGoal: this.lastGoal ? { ...this.lastGoal } : null,
       winner: this.winner,

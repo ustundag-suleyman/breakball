@@ -26,6 +26,7 @@
 
   /* === Dinamik Takım A Varsayılanı (violet / Lila — runtime güncellenir) === */
   --team-a: #a78bfa;
+  --team-a-secondary: #a78bfa;
   --team-a-bright: #c4b5fd;
   --team-a-deep: #6d28d9;
   --team-a-tint: rgba(167, 139, 250, 0.14);
@@ -33,6 +34,7 @@
 
   /* === Dinamik Takım B Varsayılanı (orange / Mercan — runtime güncellenir) === */
   --team-b: #fb923c;
+  --team-b-secondary: #fb923c;
   --team-b-bright: #fdba74;
   --team-b-deep: #c2410c;
   --team-b-tint: rgba(251, 146, 60, 0.14);

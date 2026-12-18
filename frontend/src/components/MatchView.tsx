@@ -3,6 +3,7 @@ import {
   DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
+  PHYSICS,
   VALIDATION,
   getTeamColorPreset,
   type ChatMessage,
@@ -27,6 +28,7 @@ import {
   StarIcon,
   VolumeOffIcon,
   VolumeOnIcon,
+  ZapIcon,
 } from './Icons.tsx';
 import {
   formatClock,
@@ -287,6 +289,11 @@ export function MatchView({
       ? 'Topa dokunarak başlat'
       : 'Rakip santrası bekleniyor';
 
+  const myPowerShotSec = hud?.myPowerShotSec ?? 0;
+  const maxPowerShotSec = Math.max(1, Math.round(PHYSICS.powerShotDurationMs / 1000));
+  const powerShotProgressPct = Math.min(100, Math.max(0, (myPowerShotSec / maxPowerShotSec) * 100));
+  const showPowerShotHud = !endSummary && myPowerShotSec > 0;
+
   const fpsTier = fps !== null ? getFpsTier(fps) : 'good';
   const pingTier = pingMs !== null ? getPingTier(pingMs) : 'good';
   const inputSuspended = chatOpen || menuOpen || endSummary !== null;
@@ -512,6 +519,28 @@ export function MatchView({
         )}
       </div>
 
+      {/* PowerShot Active Countdown HUD */}
+      {showPowerShotHud && (
+        <div
+          className={`powershot-hud-badge${myPowerShotSec <= 3 ? ' is-ending' : ''}`}
+          role="status"
+          aria-live="polite"
+          aria-label={`PowerShot aktif, kalan süre ${myPowerShotSec} saniye`}
+        >
+          <div className="powershot-hud-top">
+            <ZapIcon size={14} className="powershot-hud-icon" />
+            <span className="powershot-hud-label">POWERSHOT</span>
+            <span className="powershot-hud-timer tabular-nums">{myPowerShotSec} sn</span>
+          </div>
+          <div className="powershot-hud-track" aria-hidden="true">
+            <div
+              className="powershot-hud-fill"
+              style={{ width: `${powerShotProgressPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Spectator Mode Badge */}
       {isSpectator && (
         <div className="spectator-hud-badge">
@@ -581,21 +610,51 @@ export function MatchView({
             {muted ? 'Ses Kapalı — Aç' : 'Ses Açık — Kapat'}
           </button>
 
-          {isHost && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-full"
-              disabled={returningToLobby}
-              onClick={() => void handleReturnToLobby()}
-            >
-              {returningToLobby && <span className="spinner" aria-hidden="true" />}
-              Lobiye Dön (Maçı Bitir)
-            </button>
-          )}
+          {isHost ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full"
+                disabled={returningToLobby}
+                onClick={() => void handleReturnToLobby()}
+              >
+                {returningToLobby ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <ArrowLeftIcon size={16} />
+                )}
+                Lobiye Dön (Maçı Bitir)
+              </button>
 
-          <button type="button" className="btn btn-danger btn-full" onClick={onLeaveRoom}>
-            Odadan Çık
-          </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-full"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLeaveRoom();
+                }}
+              >
+                Ana Lobiye Dön (Odadan Çık)
+              </button>
+            </>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button
+                type="button"
+                className="btn btn-danger btn-full"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLeaveRoom();
+                }}
+              >
+                <ArrowLeftIcon size={16} />
+                Lobiye Dön
+              </button>
+              <span className="field-hint" style={{ textAlign: 'center' }}>
+                Maçtan çıkıp ana lobiye dönersin.
+              </span>
+            </div>
+          )}
         </div>
       </Modal>
 

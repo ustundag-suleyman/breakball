@@ -11,12 +11,16 @@ export type TeamColorId =
   | 'white'
   | 'teal'
   | 'indigo'
-  | 'amber';
+  | 'amber'
+  | 'galatasaray'
+  | 'fenerbahce'
+  | 'besiktas';
 
 export interface TeamColorPreset {
   id: TeamColorId;
   name: string;
   primary: string;
+  secondary?: string;
   bright: string;
   deep: string;
   goalBg: string;
@@ -127,6 +131,15 @@ export interface PlayerPhysicsState {
   isDashing: boolean;
   /** True on the tick the player triggered a dash */
   dashTriggered: boolean;
+  /** Remaining PowerShot buff duration in seconds (0 when inactive) */
+  powerShotRemaining: number;
+}
+
+export interface PowerShotPickupState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
 }
 
 export interface BallState {
@@ -140,6 +153,8 @@ export interface BallState {
 
 export type GameSoundEventType =
   | 'kick'
+  | 'powershot_kick'
+  | 'powershot_pickup'
   | 'dash'
   | 'bounce_wall'
   | 'bounce_post'
@@ -185,6 +200,8 @@ export interface MatchSnapshot {
   countdownRemaining: number;
   /** Post-goal kickoff lock: team allowed to take kickoff, or null during open play */
   kickoffTeam: TeamId | null;
+  /** Active PowerShot pickup on the pitch, or null when none is spawned */
+  powerShotPickup: PowerShotPickupState | null;
   score: {
     A: number;
     B: number;

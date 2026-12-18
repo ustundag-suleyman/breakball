@@ -20,6 +20,10 @@ export interface FieldTheme {
   post: string;
   postStroke: string;
   ballStroke: string;
+  /** Kale arkası stadyum reklam panosu yüzeyi ve çerçevesi */
+  adBoardBg: string;
+  adBoardBorder: string;
+  adBoardText: string;
   /** Yalnızca 'futsal': parke tahta derz çizgisi */
   plankSeam?: string;
   /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
@@ -48,6 +52,9 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#e6f2ea',
     postStroke: '#09120d',
     ballStroke: '#102016',
+    adBoardBg: 'rgba(6, 15, 10, 0.80)',
+    adBoardBorder: 'rgba(230, 248, 237, 0.16)',
+    adBoardText: 'rgba(238, 247, 241, 0.86)',
   },
   futsal: {
     id: 'futsal',
@@ -69,6 +76,9 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#f5ede0',
     postStroke: '#1a120c',
     ballStroke: '#1a120c',
+    adBoardBg: 'rgba(20, 13, 9, 0.82)',
+    adBoardBorder: 'rgba(255, 243, 224, 0.16)',
+    adBoardText: 'rgba(255, 246, 232, 0.86)',
     plankSeam: 'rgba(15, 9, 5, 0.22)',
   },
   ice: {
@@ -91,6 +101,9 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     post: '#e6f2fa',
     postStroke: '#08111c',
     ballStroke: '#0b1624',
+    adBoardBg: 'rgba(7, 16, 28, 0.82)',
+    adBoardBorder: 'rgba(219, 242, 255, 0.18)',
+    adBoardText: 'rgba(232, 246, 255, 0.88)',
     iceSheen: 'rgba(186, 230, 253, 0.05)',
     iceCreaseTint: 'rgba(56, 189, 248, 0.09)',
   },
@@ -111,6 +124,17 @@ export const ARENA_PALETTE = {
   kickHaloOther: 'rgba(238, 247, 241, 0.28)',
   kickRingOther: 'rgba(248, 250, 252, 0.84)',
   kickShockwave: '#34e073',
+
+  // PowerShot (Güçlü Şut) Altın-Kehribar Efekt Renkleri (shadowBlur YOK)
+  powerShotPrimary: '#f59e0b',
+  powerShotBright: '#fde047',
+  powerShotCore: '#fef08a',
+  powerShotHalo: 'rgba(245, 158, 11, 0.26)',
+  powerShotTrack: 'rgba(251, 191, 36, 0.18)',
+  powerShotKickHalo: 'rgba(251, 191, 36, 0.42)',
+  powerShotKickRing: 'rgba(254, 240, 138, 0.96)',
+  powerShotBoltFill: '#ffffff',
+  powerShotBoltStroke: '#451a03',
 
   // Santra Bariyeri Renkleri (3 saha temasında yüksek kontrast, shadowBlur YOK)
   kickoffBarrierBacking: 'rgba(5, 10, 14, 0.44)',
