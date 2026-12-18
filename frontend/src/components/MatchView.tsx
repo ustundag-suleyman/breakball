@@ -28,6 +28,7 @@ import {
   RefreshIcon,
   ShieldIcon,
   StarIcon,
+  TargetIcon,
   VolumeOffIcon,
   VolumeOnIcon,
   ZapIcon,
@@ -284,7 +285,9 @@ export function MatchView({
     const canRematch =
       rematchState !== null
         ? rematchState.canRematch
-        : teamARoster.length >= 1 && teamBRoster.length >= 1;
+        : room.isTraining
+          ? teamARoster.length + teamBRoster.length >= 1
+          : teamARoster.length >= 1 && teamBRoster.length >= 1;
     const starting = rematchState?.starting ?? false;
     const progressPct =
       totalEligible > 0 ? Math.min(100, Math.round((votedCount / totalEligible) * 100)) : 0;
@@ -298,7 +301,7 @@ export function MatchView({
       starting,
       progressPct,
     };
-  }, [rematchState, room.players, playerId, isSpectator, teamARoster.length, teamBRoster.length]);
+  }, [rematchState, room.players, room.isTraining, playerId, isSpectator, teamARoster.length, teamBRoster.length]);
 
   const scoreA = hud?.scoreA ?? 0;
   const scoreB = hud?.scoreB ?? 0;
@@ -391,6 +394,13 @@ export function MatchView({
             <span className="score-bar score-bar-b" aria-hidden="true" />
           </div>
         </div>
+
+        {room.isTraining && (
+          <div className="training-hud-badge" role="status">
+            <TargetIcon size={12} />
+            <span>ANTRENMAN</span>
+          </div>
+        )}
 
         {isOvertime && (
           <div className="golden-goal-badge" role="status">
@@ -576,7 +586,7 @@ export function MatchView({
         )}
       </div>
 
-      {/* Active Power-Up Countdown HUD Stack (Süper Şut & Süper Kaleci) */}
+      {/* Active Power-Up Countdown HUD Stack (Süper Şut & Süper Kalkan) */}
       {showPowerupHudStack && (
         <div className="powerup-hud-stack" aria-label="Aktif güçlendirmeler">
           {showPowerShotHud && (
@@ -608,11 +618,11 @@ export function MatchView({
               className={`superkeeper-hud-badge${mySuperKeeperSec <= 2 ? ' is-ending' : ''}`}
               role="status"
               aria-live="polite"
-              aria-label={`Süper Kaleci aktif, kalan süre ${mySuperKeeperSec} saniye`}
+              aria-label={`Süper Kalkan aktif, kalan süre ${mySuperKeeperSec} saniye`}
             >
               <div className="superkeeper-hud-top">
                 <ShieldIcon size={14} className="superkeeper-hud-icon" />
-                <span className="superkeeper-hud-label">SÜPER KALECİ</span>
+                <span className="superkeeper-hud-label">SÜPER KALKAN</span>
                 <span className="superkeeper-hud-sep" aria-hidden="true">
                   ·
                 </span>
@@ -718,7 +728,7 @@ export function MatchView({
                 ) : (
                   <ArrowLeftIcon size={16} />
                 )}
-                Lobiye Dön (Maçı Bitir)
+                {room.isTraining ? 'Lobiye Dön (Antrenmanı Bitir)' : 'Lobiye Dön (Maçı Bitir)'}
               </button>
 
               <button
@@ -799,6 +809,12 @@ export function MatchView({
         {endSummary && (
           <>
             <div className="summary-hero">
+              {room.isTraining && (
+                <span className="badge badge-training">
+                  <TargetIcon size={12} />
+                  Antrenman
+                </span>
+              )}
               {endSummary.wasOvertime && (
                 <span className="badge badge-warning">★ ALTIN GOLLE ZAFER ★</span>
               )}
@@ -984,10 +1000,14 @@ export function MatchView({
                 {rematchInfo.starting
                   ? 'Aynı takımlar ve ayarlarla yeni maç anında başlıyor...'
                   : !rematchInfo.canRematch
-                    ? 'Rövanş için her iki takımda en az 1 oyuncu gerekli'
+                    ? room.isTraining
+                      ? 'Yeniden başlatmak için en az 1 aktif oyuncu gerekli'
+                      : 'Rövanş için her iki takımda en az 1 oyuncu gerekli'
                     : rematchInfo.hasVoted
                       ? 'Diğer oyuncuların onayı bekleniyor...'
-                      : 'Tüm aktif oyuncular onayladığında maç anında yeniden başlar'}
+                      : room.isTraining
+                        ? 'Tek tıkla antrenmanı aynı ayarlarla yeniden başlatabilirsin'
+                        : 'Tüm aktif oyuncular onayladığında maç anında yeniden başlar'}
               </div>
             </div>
           </>

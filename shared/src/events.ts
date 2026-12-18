@@ -42,6 +42,12 @@ export interface QuickMatchPayload {
   format: MatchFormat;
 }
 
+export interface StartTrainingPayload {
+  nickname: string;
+  format?: MatchFormat;
+  fieldType?: FieldType;
+}
+
 export interface UpdateSettingsPayload {
   name?: string;
   format?: MatchFormat;
@@ -84,10 +90,21 @@ export interface ClientToServerEvents {
     ack: AckCallback<{ room: RoomState; playerId: string; snapshot?: MatchSnapshot }>
   ) => void;
 
-  /** Atomically match into the fullest open waiting room for the requested format, or create one */
+  /** Atomically match into the fullest open waiting room for the requested format, or return NO_AVAILABLE_ROOM */
   'room:quick_match': (
     payload: QuickMatchPayload,
     ack: AckCallback<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+  ) => void;
+
+  /** Create a private solo training room and immediately start a training match */
+  'room:start_training': (
+    payload: StartTrainingPayload,
+    ack: AckCallback<{
+      room: RoomState;
+      playerId: string;
+      field: FieldConfig;
+      snapshot: MatchSnapshot;
+    }>
   ) => void;
 
   /** Leave the current room */
@@ -125,6 +142,9 @@ export interface ClientToServerEvents {
 
   /** Host-only: start match when both teams have at least 1 player */
   'match:start': (ack?: AckCallback<{ ok: true }>) => void;
+
+  /** Host-only: start a training match from lobby when at least 1 player is on any team */
+  'match:start_training': (ack?: AckCallback<{ ok: true }>) => void;
 
   /** Host-only: return room from finished/active match back to waiting lobby */
   'match:return_to_lobby': (ack?: AckCallback<{ ok: true }>) => void;

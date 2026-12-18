@@ -132,7 +132,7 @@ export const ARENA_PALETTE = {
   powerShotBoltFill: '#ffffff',
   powerShotBoltStroke: '#451a03',
 
-  // SuperKeeper (Süper Kaleci) Turkuaz-Zümrüt Kalkan Renkleri (shadowBlur YOK)
+  // SuperKeeper (Süper Kalkan) Turkuaz-Zümrüt Kalkan Renkleri (shadowBlur YOK)
   superKeeperPrimary: '#10b981',
   superKeeperCyan: '#22d3ee',
   superKeeperBright: '#6ee7b7',

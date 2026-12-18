@@ -11,6 +11,7 @@ import {
   type AckResponse,
   type ClientToServerEvents,
   type EmoteType,
+  type FieldConfig,
   type MatchEndSummary,
   type MatchSnapshot,
   type RematchVoteState,
@@ -62,7 +63,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.8.1');
+    expect(healthJson.version).toBe('v0.9');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -403,15 +404,16 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(rematchEvents.some((e) => e.starting)).toBe(true);
   });
 
-  it('handles room:quick_match, 3 field types, and 12 team colors end-to-end over Socket.IO', async () => {
+  it('handles room:quick_match (NO_AVAILABLE_ROOM when empty, matches open room only), 3 field types, and 12 team colors end-to-end over Socket.IO', async () => {
     server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
     const port = await server.start(0);
 
     const browserClient = await connectClient(port);
     const player1 = await connectClient(port);
     const player2 = await connectClient(port);
+    const player3 = await connectClient(port);
     const lockedHost = await connectClient(port);
-    clients.push(browserClient, player1, player2, lockedHost);
+    clients.push(browserClient, player1, player2, player3, lockedHost);
 
     // Create a password-protected 1v1 room that quick_match must skip
     const lockedRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
@@ -437,24 +439,31 @@ describe('Breakball Express + Socket.IO integration', () => {
     const lobbyUpdates: RoomSummary[][] = [];
     browserClient.on('rooms:updated', (rooms) => lobbyUpdates.push(rooms));
 
-    // (a) player1 calls room:quick_match -> no eligible open 1v1 room -> creates new open room (matchedExisting: false)
-    const p1RoomStatePromise = new Promise<RoomState>((resolve) => {
-      player1.once('room:state', resolve);
-    });
-    const qm1 = await new Promise<
+    // (a) player1 calls room:quick_match -> only a locked room exists -> NO_AVAILABLE_ROOM and no room created
+    const qmEmpty = await new Promise<
       AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
     >((resolve) => {
       player1.emit('room:quick_match', { nickname: 'HizliBir', format: '1v1' }, resolve);
     });
-    expect(qm1.ok).toBe(true);
-    if (!qm1.ok) return;
-    expect(qm1.data.matchedExisting).toBe(false);
-    expect(qm1.data.room.code).not.toBe(lockedRes.data.room.code);
-    expect(qm1.data.room.settings.fieldType).toBe('classic');
-    const p1ReceivedState = await p1RoomStatePromise;
-    expect(p1ReceivedState.code).toBe(qm1.data.room.code);
+    expect(qmEmpty.ok).toBe(false);
+    if (!qmEmpty.ok) expect(qmEmpty.error.code).toBe('NO_AVAILABLE_ROOM');
+    expect(server.roomManager.getRoomCount()).toBe(1);
 
-    // Host updates fieldType to 'futsal' and chooses new v0.3 team color 'teal'
+    // player1 creates an open 1v1 room, updates fieldType to 'futsal', and picks team color 'teal'
+    const openCreate = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        player1.emit(
+          'room:create',
+          { nickname: 'HizliBir', name: 'Acik Arena', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(openCreate.ok).toBe(true);
+    if (!openCreate.ok) return;
+    expect(openCreate.data.room.code).not.toBe(lockedRes.data.room.code);
+    expect(openCreate.data.room.settings.fieldType).toBe('classic');
+
     const updateFieldRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
       player1.emit('room:update_settings', { fieldType: 'futsal' }, resolve);
     });
@@ -492,13 +501,22 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(qm2.ok).toBe(true);
     if (!qm2.ok) return;
     expect(qm2.data.matchedExisting).toBe(true);
-    expect(qm2.data.room.code).toBe(qm1.data.room.code);
+    expect(qm2.data.room.code).toBe(openCreate.data.room.code);
     expect(qm2.data.room.settings.fieldType).toBe('futsal');
     expect(qm2.data.room.players.find((p) => p.id === player2.id)?.role).toBe('B');
 
     const [p1AfterJoin, p2AfterJoin] = await Promise.all([p1SeesJoinPromise, p2RoomStatePromise]);
     expect(p1AfterJoin.players).toHaveLength(2);
-    expect(p2AfterJoin.code).toBe(qm1.data.room.code);
+    expect(p2AfterJoin.code).toBe(openCreate.data.room.code);
+
+    // (d) Now the open 1v1 room is full (2/2) -> player3 calling quick_match gets NO_AVAILABLE_ROOM
+    const qmFull = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      player3.emit('room:quick_match', { nickname: 'HizliUc', format: '1v1' }, resolve);
+    });
+    expect(qmFull.ok).toBe(false);
+    if (!qmFull.ok) expect(qmFull.error.code).toBe('NO_AVAILABLE_ROOM');
 
     // player2 picks new v0.3 color 'amber' (and gets conflict on 'teal')
     const conflictColor = await new Promise<AckResponse<{ teams: RoomTeams }>>((resolve) => {
@@ -512,10 +530,10 @@ describe('Breakball Express + Socket.IO integration', () => {
     });
     expect(amberColor.ok).toBe(true);
 
-    // Lobby browser received live rooms:updated containing the futsal quick-match room
+    // Lobby browser received live rooms:updated containing the futsal room
     await new Promise((r) => setTimeout(r, 50));
     const latestRooms = lobbyUpdates[lobbyUpdates.length - 1] ?? [];
-    const listedQmRoom = latestRooms.find((r) => r.code === qm1.data.room.code);
+    const listedQmRoom = latestRooms.find((r) => r.code === openCreate.data.room.code);
     expect(listedQmRoom).toBeDefined();
     expect(listedQmRoom?.settings.fieldType).toBe('futsal');
     expect(listedQmRoom?.playerCount).toBe(2);
@@ -890,5 +908,166 @@ describe('Breakball Express + Socket.IO integration', () => {
 
     const finalSnap = receivedSnapshots[receivedSnapshots.length - 1];
     expect(finalSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+  });
+
+  it('supports v0.9 solo training via room:start_training and match:start_training over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const soloClient = await connectClient(port);
+    const otherClient = await connectClient(port);
+    const lobbyHost = await connectClient(port);
+    clients.push(soloClient, otherClient, lobbyHost);
+
+    // 1. Direct solo training from home screen via room:start_training
+    const trainRes = await new Promise<
+      AckResponse<{
+        room: RoomState;
+        playerId: string;
+        field: FieldConfig;
+        snapshot: MatchSnapshot;
+      }>
+    >((resolve) => {
+      soloClient.emit(
+        'room:start_training',
+        { nickname: 'AntrenmanPro', format: '1v1', fieldType: 'ice' },
+        resolve
+      );
+    });
+    expect(trainRes.ok).toBe(true);
+    if (!trainRes.ok) return;
+
+    const trainCode = trainRes.data.room.code;
+    expect(trainRes.data.room.isTraining).toBe(true);
+    expect(trainRes.data.room.status).toBe('playing');
+    expect(trainRes.data.room.name).toBe('Antrenman');
+    expect(trainRes.data.room.settings).toEqual({
+      format: '1v1',
+      durationSeconds: 300,
+      scoreLimit: 0,
+      fieldType: 'ice',
+    });
+    expect(trainRes.data.field.format).toBe('1v1');
+    expect(trainRes.data.snapshot.players).toHaveLength(1);
+
+    // Private training room is hidden from REST /api/rooms, rooms:list, and skipped by room:quick_match
+    const apiRoomsRes = await fetch(`http://127.0.0.1:${port}/api/rooms`);
+    const apiRoomsJson = (await apiRoomsRes.json()) as { rooms: RoomSummary[] };
+    expect(apiRoomsJson.rooms.some((r) => r.code === trainCode)).toBe(false);
+
+    const listAck = await new Promise<AckResponse<{ rooms: RoomSummary[] }>>((resolve) => {
+      otherClient.emit('rooms:list', resolve);
+    });
+    expect(listAck.ok).toBe(true);
+    if (listAck.ok) {
+      expect(listAck.data.rooms.some((r) => r.code === trainCode)).toBe(false);
+    }
+
+    const qmSkipTraining = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      otherClient.emit('room:quick_match', { nickname: 'Arayan', format: '1v1' }, resolve);
+    });
+    expect(qmSkipTraining.ok).toBe(false);
+    if (!qmSkipTraining.ok) expect(qmSkipTraining.error.code).toBe('NO_AVAILABLE_ROOM');
+
+    // Stream snapshots, score a goal in solo training, verify no kickoff lock, then finish & solo rematch
+    const soloSnapshots: MatchSnapshot[] = [];
+    soloClient.on('match:snapshot', (s) => soloSnapshots.push(s));
+
+    server.roomManager.stepRoomSimulation(
+      trainCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    const engine = server.roomManager.getRoomEngine(trainCode)!;
+    const debug = engine.getDebugState();
+    debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 120;
+    debug.ball.vy = 0;
+    debug.ball.lastTouchedBy = soloClient.id!;
+    debug.ball.lastTouchedTeam = 'A';
+    server.roomManager.stepRoomSimulation(trainCode, 1, 20_000);
+    server.roomManager.stepRoomSimulation(
+      trainCode,
+      Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 2,
+      21_000
+    );
+    server.roomManager.stepRoomSimulation(
+      trainCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      25_000
+    );
+    await new Promise((r) => setTimeout(r, 50));
+
+    const postGoalSnap = soloSnapshots[soloSnapshots.length - 1];
+    expect(postGoalSnap.phase).toBe('playing');
+    expect(postGoalSnap.kickoffTeam).toBeNull();
+    expect(postGoalSnap.kickoffLockRemaining).toBe(0);
+
+    // Finish solo training and test 1-player rematch over Socket.IO
+    const rematchStartedPromise = new Promise<{ snapshot: MatchSnapshot }>((resolve) => {
+      soloClient.once('match:started', resolve);
+    });
+    server.roomManager.stepRoomSimulation(trainCode, 300 * TICK_RATE + 5, 30_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const rematchAck = await new Promise<AckResponse<{ rematch: RematchVoteState }>>((resolve) => {
+      soloClient.emit('match:vote_rematch', resolve);
+    });
+    expect(rematchAck.ok).toBe(true);
+    if (rematchAck.ok) {
+      expect(rematchAck.data.rematch.starting).toBe(true);
+    }
+    const restarted = await rematchStartedPromise;
+    expect(restarted.snapshot.score).toEqual({ A: 0, B: 0 });
+
+    // 2. Waiting lobby solo training via match:start_training while normal match:start stays blocked
+    const createLobbyRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        lobbyHost.emit(
+          'room:create',
+          { nickname: 'LobiTek', name: 'Lobi Antrenman', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createLobbyRes.ok).toBe(true);
+    if (!createLobbyRes.ok) return;
+    expect(createLobbyRes.data.room.isTraining).toBe(false);
+
+    const normalStartFail = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      lobbyHost.emit('match:start', resolve);
+    });
+    expect(normalStartFail.ok).toBe(false);
+    if (!normalStartFail.ok) expect(normalStartFail.error.code).toBe('TEAMS_NOT_READY');
+
+    const lobbyStartedPromise = new Promise<{ snapshot: MatchSnapshot }>((resolve) => {
+      lobbyHost.once('match:started', resolve);
+    });
+    const trainingStatePromise = new Promise<RoomState>((resolve) => {
+      lobbyHost.on('room:state', (st) => {
+        if (st.status === 'playing') resolve(st);
+      });
+    });
+
+    const lobbyTrainStart = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      lobbyHost.emit('match:start_training', resolve);
+    });
+    expect(lobbyTrainStart.ok).toBe(true);
+
+    const [lobbyMatchStarted, lobbyPlayingState] = await Promise.all([
+      lobbyStartedPromise,
+      trainingStatePromise,
+    ]);
+    expect(lobbyMatchStarted.snapshot.players).toHaveLength(1);
+    expect(lobbyPlayingState.isTraining).toBe(true);
+
+    const returnRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      lobbyHost.emit('match:return_to_lobby', resolve);
+    });
+    expect(returnRes.ok).toBe(true);
+    expect(server.roomManager.getRoomState(createLobbyRes.data.room.code)?.isTraining).toBe(false);
   });
 });

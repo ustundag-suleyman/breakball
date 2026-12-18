@@ -30,6 +30,7 @@ import type {
   RoomSummary,
   RoomTeams,
   ServerToClientEvents,
+  StartTrainingPayload,
   TeamId,
   UpdateSettingsPayload,
   UpdateTeamPayload,
@@ -84,6 +85,16 @@ interface SocketContextValue {
   quickMatch: (
     payload: QuickMatchPayload
   ) => Promise<AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>>;
+  startTraining: (
+    payload: StartTrainingPayload
+  ) => Promise<
+    AckResponse<{
+      room: RoomState;
+      playerId: string;
+      field: FieldConfig;
+      snapshot: MatchSnapshot;
+    }>
+  >;
   leaveRoom: () => Promise<void>;
   switchRole: (role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   updateSettings: (payload: UpdateSettingsPayload) => Promise<AckResponse<{ ok: true }>>;
@@ -91,6 +102,7 @@ interface SocketContextValue {
   assignRole: (targetPlayerId: string, role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   kickPlayer: (targetPlayerId: string) => Promise<AckResponse<{ ok: true }>>;
   startMatch: () => Promise<AckResponse<{ ok: true }>>;
+  startLobbyTraining: () => Promise<AckResponse<{ ok: true }>>;
   returnToLobby: () => Promise<AckResponse<{ ok: true }>>;
   voteRematch: () => Promise<AckResponse<{ rematch: RematchVoteState }>>;
   sendInput: (input: PlayerInput) => void;
@@ -506,6 +518,30 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [applyRoomState, emitWithAck]
   );
 
+  const startTraining = useCallback(
+    async (payload: StartTrainingPayload) => {
+      const res = await emitWithAck<{
+        room: RoomState;
+        playerId: string;
+        field: FieldConfig;
+        snapshot: MatchSnapshot;
+      }>((socket, done) => {
+        socket.emit('room:start_training', payload, done);
+      });
+      if (res.ok) {
+        playerIdRef.current = res.data.playerId;
+        setPlayerId(res.data.playerId);
+        applyRoomState(res.data.room, true);
+        setMatchField(res.data.field);
+        setMatchEndSummary(null);
+        setRematchState(null);
+        applySnapshot(res.data.snapshot, true);
+      }
+      return res;
+    },
+    [applyRoomState, applySnapshot, emitWithAck]
+  );
+
   const leaveRoom = useCallback(async () => {
     const socket = socketRef.current;
     clearRoomClientState();
@@ -561,6 +597,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     () =>
       emitWithAck<{ ok: true }>((socket, done) => {
         socket.emit('match:start', done);
+      }),
+    [emitWithAck]
+  );
+
+  const startLobbyTraining = useCallback(
+    () =>
+      emitWithAck<{ ok: true }>((socket, done) => {
+        socket.emit('match:start_training', done);
       }),
     [emitWithAck]
   );
@@ -631,6 +675,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       createRoom,
       joinRoom,
       quickMatch,
+      startTraining,
       leaveRoom,
       switchRole,
       updateSettings,
@@ -638,6 +683,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       assignRole,
       kickPlayer,
       startMatch,
+      startLobbyTraining,
       returnToLobby,
       voteRematch,
       sendInput,
@@ -666,6 +712,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       createRoom,
       joinRoom,
       quickMatch,
+      startTraining,
       leaveRoom,
       switchRole,
       updateSettings,
@@ -673,6 +720,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       assignRole,
       kickPlayer,
       startMatch,
+      startLobbyTraining,
       returnToLobby,
       voteRematch,
       sendInput,

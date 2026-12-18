@@ -795,7 +795,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('ice');
   });
 
-  it('matches players atomically via quickMatch (creates when empty, skips ineligible rooms, picks fullest then oldest, blocks ALREADY_IN_ROOM)', () => {
+  it('matches players atomically via quickMatch (returns NO_AVAILABLE_ROOM when empty, skips ineligible/training rooms, picks fullest then oldest, blocks ALREADY_IN_ROOM)', () => {
     const manager = new RoomManager({ enableGameLoop: false });
 
     // Validation errors
@@ -807,21 +807,20 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(badFormat.ok).toBe(false);
     if (!badFormat.ok) expect(badFormat.error.code).toBe('INVALID_SETTINGS');
 
-    // (a) No open rooms -> creates a new passwordless open room with defaults (matchedExisting: false)
-    const firstQuick = manager.quickMatch('q1', 'HizliOyuncu', { format: '1v1' });
-    expect(firstQuick.ok).toBe(true);
-    if (!firstQuick.ok) return;
-    expect(firstQuick.data.matchedExisting).toBe(false);
-    expect(firstQuick.data.room.name).toBe('Hızlı 1v1');
-    expect(firstQuick.data.room.hasPassword).toBe(false);
-    expect(firstQuick.data.room.hostId).toBe('q1');
-    expect(firstQuick.data.room.players[0].role).toBe('A');
-    expect(firstQuick.data.room.settings).toEqual({
+    // (a) No open rooms -> returns NO_AVAILABLE_ROOM and NEVER creates a room
+    const noRoom = manager.quickMatch('q1', 'HizliOyuncu', { format: '1v1' });
+    expect(noRoom.ok).toBe(false);
+    if (!noRoom.ok) expect(noRoom.error.code).toBe('NO_AVAILABLE_ROOM');
+    expect(manager.getRoomCount()).toBe(0);
+    expect(manager.getPlayerRoomCode('q1')).toBeNull();
+
+    // Create a temporary 1v1 room to verify ALREADY_IN_ROOM guard
+    const existing1v1 = manager.createRoom('q1', 'HizliOyuncu', {
+      name: 'Acik 1v1',
       format: '1v1',
-      durationSeconds: 180,
-      scoreLimit: 3,
-      fieldType: 'classic',
     });
+    expect(existing1v1.ok).toBe(true);
+    if (!existing1v1.ok) return;
 
     // (c) Player already in a room -> ALREADY_IN_ROOM
     const alreadyIn = manager.quickMatch('q1', 'HizliOyuncu', { format: '2v2' });
@@ -861,6 +860,18 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     manager.joinRoom('f3', 'Dolu3', { code: fullRoom.data.room.code });
     manager.joinRoom('f4', 'Dolu4', { code: fullRoom.data.room.code });
 
+    // Ineligible 5: private training room (even after returning to waiting lobby)
+    const trainingRes = manager.startTraining('tr1', 'Antrenor', { format: '2v2' });
+    expect(trainingRes.ok).toBe(true);
+    expect(manager.returnToLobby('tr1').ok).toBe(true);
+
+    // With only ineligible rooms present, quickMatch returns NO_AVAILABLE_ROOM without creating a room
+    const roomCountBeforeFail = manager.getRoomCount();
+    const stillNone = manager.quickMatch('qm0', 'Arayan0', { format: '2v2' });
+    expect(stillNone.ok).toBe(false);
+    if (!stillNone.ok) expect(stillNone.error.code).toBe('NO_AVAILABLE_ROOM');
+    expect(manager.getRoomCount()).toBe(roomCountBeforeFail);
+
     // Eligible A: 2v2 waiting, 1 player (created earlier)
     const sparseRoom = manager.createRoom('s1', 'AzOyuncu', { name: 'BosSayilir', format: '2v2' });
     if (!sparseRoom.ok) throw new Error('failed');
@@ -897,6 +908,171 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!match3.ok) return;
     expect(match3.data.matchedExisting).toBe(true);
     expect(match3.data.room.code).toBe(newerFullest.data.room.code);
+  });
+
+  it('supports solo training (startTraining & startTrainingMatch) without public listing, kickoff lock, spectator forfeit, or two-team rematch block', () => {
+    const onMatchEnded = vi.fn();
+    const rematchUpdates: RematchVoteState[] = [];
+    const matchStarts: number[] = [];
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: {
+        onMatchEnded,
+        onRematchUpdated: (_code, state) => rematchUpdates.push(state),
+        onMatchStarted: () => matchStarts.push(Date.now()),
+      },
+    });
+
+    // Validation errors on startTraining
+    const badNick = manager.startTraining('u0', 'x', {});
+    expect(badNick.ok).toBe(false);
+    if (!badNick.ok) expect(badNick.error.code).toBe('INVALID_NICKNAME');
+
+    const badFormat = manager.startTraining('u0', 'Antrenor', { format: '4v4' as MatchFormat });
+    expect(badFormat.ok).toBe(false);
+    if (!badFormat.ok) expect(badFormat.error.code).toBe('INVALID_SETTINGS');
+
+    const badField = manager.startTraining('u0', 'Antrenor', { fieldType: 'lava' as FieldType });
+    expect(badField.ok).toBe(false);
+    if (!badField.ok) expect(badField.error.code).toBe('INVALID_SETTINGS');
+
+    // 1. Direct solo training from home screen
+    const solo = manager.startTraining('solo1', 'TekBasina', {
+      format: '2v2',
+      fieldType: 'futsal',
+    });
+    expect(solo.ok).toBe(true);
+    if (!solo.ok) return;
+
+    const code = solo.data.room.code;
+    expect(solo.data.room.name).toBe('Antrenman');
+    expect(solo.data.room.isTraining).toBe(true);
+    expect(solo.data.room.status).toBe('playing');
+    expect(solo.data.room.settings).toEqual({
+      format: '2v2',
+      durationSeconds: 300,
+      scoreLimit: 0,
+      fieldType: 'futsal',
+    });
+    expect(solo.data.room.players).toHaveLength(1);
+    expect(solo.data.room.players[0]).toMatchObject({ id: 'solo1', role: 'A', isHost: true });
+    expect(solo.data.field.format).toBe('2v2');
+    expect(solo.data.snapshot.players).toHaveLength(1);
+    expect(solo.data.snapshot.kickoffTeam).toBeNull();
+    expect(matchStarts).toHaveLength(1);
+
+    // Hidden from public room list & skipped by quickMatch
+    expect(manager.listRooms()).toHaveLength(0);
+    const qmBlocked = manager.quickMatch('other', 'Rakip', { format: '2v2' });
+    expect(qmBlocked.ok).toBe(false);
+    if (!qmBlocked.ok) expect(qmBlocked.error.code).toBe('NO_AVAILABLE_ROOM');
+
+    // Spectator joining & leaving during solo training does NOT trigger forfeit
+    const specJoin = manager.joinRoom('spec1', 'Izleyici', { code });
+    expect(specJoin.ok).toBe(true);
+    manager.leaveRoom('spec1');
+    expect(onMatchEnded).not.toHaveBeenCalled();
+
+    // Advance past countdown, score a goal into right net -> after celebration, NO kickoff lock on empty Team B
+    const engine = manager.getRoomEngine(code)!;
+    manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, 10_000);
+    expect(engine.getSnapshot().phase).toBe('playing');
+
+    const debug = engine.getDebugState();
+    debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+    debug.ball.y = engine.field.height / 2;
+    debug.ball.vx = 120;
+    debug.ball.vy = 0;
+    debug.ball.lastTouchedBy = 'solo1';
+    debug.ball.lastTouchedTeam = 'A';
+    manager.stepRoomSimulation(code, 1, 20_000);
+    expect(engine.getSnapshot().phase).toBe('goal_scored');
+    expect(engine.getSnapshot().score).toEqual({ A: 1, B: 0 });
+
+    manager.stepRoomSimulation(
+      code,
+      Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 2,
+      21_000
+    );
+    expect(engine.getSnapshot().phase).toBe('countdown');
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
+    expect(engine.getSnapshot().kickoffLockRemaining).toBe(0);
+
+    manager.stepRoomSimulation(
+      code,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      25_000
+    );
+    expect(engine.getSnapshot().phase).toBe('playing');
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
+    expect(engine.getSnapshot().kickoffLockRemaining).toBe(0);
+
+    // Finish solo training by stepping remaining regulation time -> solo rematch works!
+    manager.stepRoomSimulation(code, 300 * TICK_RATE + 5, 30_000);
+    expect(engine.isFinished()).toBe(true);
+    const afterEndRematch = rematchUpdates[rematchUpdates.length - 1];
+    expect(afterEndRematch).toEqual({
+      votedPlayerIds: [],
+      eligiblePlayerIds: ['solo1'],
+      canRematch: true,
+      starting: false,
+    });
+
+    const soloRematch = manager.voteRematch('solo1');
+    expect(soloRematch.ok).toBe(true);
+    if (soloRematch.ok) {
+      expect(soloRematch.data.rematch.starting).toBe(true);
+    }
+    expect(matchStarts).toHaveLength(2);
+    expect(manager.getRoomState(code)?.isTraining).toBe(true);
+
+    // Returning a private training room to lobby keeps isTraining: true and keeps it hidden from public listing
+    expect(manager.returnToLobby('solo1').ok).toBe(true);
+    expect(manager.getRoomState(code)?.isTraining).toBe(true);
+    expect(manager.listRooms()).toHaveLength(0);
+
+    // 2. Waiting lobby solo training via startTrainingMatch (normal startMatch still requires both teams)
+    const normalRoom = manager.createRoom('host2', 'LobiHost', {
+      name: 'Normal Oda',
+      format: '1v1',
+    });
+    expect(normalRoom.ok).toBe(true);
+    if (!normalRoom.ok) return;
+    const normalCode = normalRoom.data.room.code;
+    expect(normalRoom.data.room.isTraining).toBe(false);
+
+    // Normal match:start still requires both Team A and Team B
+    const normalStartFail = manager.startMatch('host2');
+    expect(normalStartFail.ok).toBe(false);
+    if (!normalStartFail.ok) expect(normalStartFail.error.code).toBe('TEAMS_NOT_READY');
+
+    // If host moves to spectator (0 active players), startTrainingMatch returns TEAMS_NOT_READY
+    expect(manager.switchRole('host2', 'spectator').ok).toBe(true);
+    const noActivePlayerFail = manager.startTrainingMatch('host2');
+    expect(noActivePlayerFail.ok).toBe(false);
+    if (!noActivePlayerFail.ok) expect(noActivePlayerFail.error.code).toBe('TEAMS_NOT_READY');
+
+    // Move back to Team B (solo on B) -> startTrainingMatch succeeds
+    expect(manager.switchRole('host2', 'B').ok).toBe(true);
+    const lobbyTraining = manager.startTrainingMatch('host2');
+    expect(lobbyTraining.ok).toBe(true);
+    expect(manager.getRoomState(normalCode)?.status).toBe('playing');
+    expect(manager.getRoomState(normalCode)?.isTraining).toBe(true);
+
+    // Non-host / in-progress guards
+    const inProgressFail = manager.startTrainingMatch('host2');
+    expect(inProgressFail.ok).toBe(false);
+    if (!inProgressFail.ok) expect(inProgressFail.error.code).toBe('MATCH_IN_PROGRESS');
+
+    // Returning regular room from training match resets isTraining back to false and restores quickMatch eligibility
+    expect(manager.returnToLobby('host2').ok).toBe(true);
+    expect(manager.getRoomState(normalCode)?.isTraining).toBe(false);
+    const qmJoinNormal = manager.quickMatch('joiner', 'Katilan', { format: '1v1' });
+    expect(qmJoinNormal.ok).toBe(true);
+    if (qmJoinNormal.ok) {
+      expect(qmJoinNormal.data.room.code).toBe(normalCode);
+      expect(qmJoinNormal.data.matchedExisting).toBe(true);
+    }
   });
 
   it('handles in-match emotes with role/payload guards, rate limiting, and immediate reliable broadcasts', () => {

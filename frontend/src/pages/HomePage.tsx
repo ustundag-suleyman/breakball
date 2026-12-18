@@ -25,6 +25,7 @@ import {
   PitchEmptyIcon,
   PlusIcon,
   RefreshIcon,
+  TargetIcon,
   VolumeOffIcon,
   VolumeOnIcon,
   ZapIcon,
@@ -54,6 +55,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     createRoom,
     joinRoom,
     quickMatch,
+    startTraining,
   } = useSocket();
   const { muted, toggleMute } = useSound();
   const { pushToast } = useToast();
@@ -63,6 +65,8 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     DEFAULT_MATCH_SETTINGS.format
   );
   const [quickMatching, setQuickMatching] = useState(false);
+  const [quickMatchNotice, setQuickMatchNotice] = useState<string | null>(null);
+  const [startingTraining, setStartingTraining] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
   const [joiningCode, setJoiningCode] = useState<string | null>(null);
@@ -103,8 +107,10 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     return check.value;
   };
 
+  const isBusyAction = quickMatching || startingTraining || joiningCode !== null;
+
   const handleQuickMatch = async () => {
-    if (quickMatching || joiningCode !== null) return;
+    if (isBusyAction) return;
     const validNick = ensureValidNickname();
     if (!validNick) return;
     if (connectionStatus !== 'connected') {
@@ -112,6 +118,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
       return;
     }
 
+    setQuickMatchNotice(null);
     setQuickMatching(true);
     const res = await quickMatch({
       nickname: validNick,
@@ -120,12 +127,39 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     setQuickMatching(false);
 
     if (res.ok) {
-      pushToast(
-        res.data.matchedExisting
-          ? 'Uygun lobiye bağlandın!'
-          : `Uygun açık oda bulunamadı, yeni ${quickMatchFormat} lobisi açıldı.`,
-        'info'
-      );
+      pushToast('Uygun odaya katıldın!', 'success');
+      onNavigateRoom(res.data.room.code);
+      return;
+    }
+
+    if (res.error.code === 'NO_AVAILABLE_ROOM') {
+      const msg = res.error.message || `${quickMatchFormat} için uygun oda bulunamadı.`;
+      setQuickMatchNotice(msg);
+      pushToast(msg, 'warning');
+      return;
+    }
+
+    pushToast(res.error.message, 'danger');
+  };
+
+  const handleStartTraining = async () => {
+    if (isBusyAction) return;
+    const validNick = ensureValidNickname();
+    if (!validNick) return;
+    if (connectionStatus !== 'connected') {
+      pushToast('Sunucuya bağlanılamadı. Bağlantı kurulduğunda tekrar dene.', 'danger');
+      return;
+    }
+
+    setQuickMatchNotice(null);
+    setStartingTraining(true);
+    const res = await startTraining({
+      nickname: validNick,
+      format: quickMatchFormat,
+    });
+    setStartingTraining(false);
+
+    if (res.ok) {
       onNavigateRoom(res.data.room.code);
       return;
     }
@@ -134,7 +168,8 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
   };
 
   const handleOpenCreateModal = () => {
-    if (quickMatching) return;
+    if (isBusyAction) return;
+    setQuickMatchNotice(null);
     if (!ensureValidNickname()) return;
     if (connectionStatus !== 'connected') {
       pushToast('Sunucuya bağlanılamadı. Bağlantı kurulduğunda tekrar dene.', 'danger');
@@ -173,6 +208,8 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
   };
 
   const attemptJoinRoom = async (code: string, knownSummary?: RoomSummary | null) => {
+    if (isBusyAction) return;
+    setQuickMatchNotice(null);
     const validNick = ensureValidNickname();
     if (!validNick) return;
 
@@ -370,20 +407,23 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
           <div className="quick-match-box">
             <div className="quick-match-head">
               <span className="section-eyebrow">Hızlı Maç</span>
-              <span className="quick-match-hint">Otomatik eşleş</span>
+              <span className="quick-match-hint">Uygun açık odaya gir</span>
             </div>
             <SegmentedControl
               ariaLabel="Hızlı Maç Formatı"
               compact
               options={QUICK_MATCH_FORMAT_OPTIONS}
               value={quickMatchFormat}
-              onChange={setQuickMatchFormat}
-              disabled={quickMatching || joiningCode !== null}
+              onChange={(nextFormat) => {
+                setQuickMatchFormat(nextFormat);
+                if (quickMatchNotice) setQuickMatchNotice(null);
+              }}
+              disabled={isBusyAction}
             />
             <button
               type="button"
               className="btn btn-primary btn-lg btn-full"
-              disabled={quickMatching || joiningCode !== null}
+              disabled={isBusyAction}
               onClick={() => void handleQuickMatch()}
             >
               {quickMatching ? (
@@ -398,17 +438,44 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                 </>
               )}
             </button>
+            {quickMatchNotice && (
+              <div className="quick-match-notice" role="status" aria-live="polite">
+                <AlertIcon size={14} />
+                <span>{quickMatchNotice}</span>
+              </div>
+            )}
           </div>
 
-          <button
-            type="button"
-            className="btn btn-secondary btn-full"
-            disabled={quickMatching || joiningCode !== null}
-            onClick={handleOpenCreateModal}
-          >
-            <PlusIcon size={16} />
-            Lobi Oluştur
-          </button>
+          <div className="home-secondary-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-full"
+              disabled={isBusyAction}
+              onClick={handleOpenCreateModal}
+            >
+              <PlusIcon size={16} />
+              Lobi Oluştur
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-training btn-full"
+              disabled={isBusyAction}
+              onClick={() => void handleStartTraining()}
+            >
+              {startingTraining ? (
+                <>
+                  <span className="spinner" aria-hidden="true" />
+                  Antrenman açılıyor...
+                </>
+              ) : (
+                <>
+                  <TargetIcon size={16} />
+                  Tek Kişilik Antrenman
+                </>
+              )}
+            </button>
+          </div>
 
           <div className="divider-label">veya</div>
 
@@ -441,7 +508,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
               <button
                 type="submit"
                 className="btn btn-secondary"
-                disabled={quickMatching || joiningCode !== null}
+                disabled={isBusyAction}
               >
                 {joiningCode && joiningCode === codeInput ? (
                   <span className="spinner" aria-hidden="true" />
@@ -601,7 +668,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                       <button
                         type="button"
                         className={`btn btn-sm ${isSpectate ? 'btn-secondary' : 'btn-primary'}`}
-                        disabled={quickMatching || joiningCode !== null}
+                        disabled={isBusyAction}
                         onClick={() => void attemptJoinRoom(room.code, room)}
                       >
                         {isBusy && <span className="spinner" aria-hidden="true" />}

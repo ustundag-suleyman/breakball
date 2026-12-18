@@ -38,6 +38,7 @@ import {
   LockIcon,
   PlayIcon,
   SendIcon,
+  TargetIcon,
   VolumeOffIcon,
   VolumeOnIcon,
 } from './Icons.tsx';
@@ -83,6 +84,7 @@ export function WaitingLobbyView({
     assignRole,
     kickPlayer,
     startMatch,
+    startLobbyTraining,
     sendChat,
   } = useSocket();
   const { muted, toggleMute } = useSound();
@@ -91,7 +93,7 @@ export function WaitingLobbyView({
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [kickConfirmId, setKickConfirmId] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [startingMode, setStartingMode] = useState<'match' | 'training' | null>(null);
   const [chatText, setChatText] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
 
@@ -121,6 +123,7 @@ export function WaitingLobbyView({
   const canEditTeamB = room.status === 'waiting' && (isHost || myPlayer?.role === 'B');
 
   const canStart = teamA.length >= 1 && teamB.length >= 1;
+  const canStartTraining = teamA.length + teamB.length >= 1;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -200,10 +203,20 @@ export function WaitingLobbyView({
   };
 
   const handleStartMatch = async () => {
-    if (!canStart || starting) return;
-    setStarting(true);
+    if (!canStart || startingMode !== null) return;
+    setStartingMode('match');
     const res = await startMatch();
-    setStarting(false);
+    setStartingMode(null);
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
+    }
+  };
+
+  const handleStartTraining = async () => {
+    if (!canStartTraining || startingMode !== null) return;
+    setStartingMode('training');
+    const res = await startLobbyTraining();
+    setStartingMode(null);
     if (!res.ok) {
       pushToast(res.error.message, 'warning');
     }
@@ -417,6 +430,7 @@ export function WaitingLobbyView({
           </h1>
 
           <span className="badge badge-format">{room.settings.format}</span>
+          {room.isTraining && <span className="badge badge-training">Antrenman</span>}
         </div>
 
         <div className="lobby-header-right">
@@ -724,22 +738,40 @@ export function WaitingLobbyView({
             <>
               {!canStart && (
                 <span className="lobby-start-hint">
-                  Her iki takımda en az 1 oyuncu gerekli
+                  {canStartTraining
+                    ? 'Maç için iki takımda da oyuncu gerekir veya tek başına Antrenman başlatabilirsin'
+                    : 'Maç için iki takımda da oyuncu, antrenman için en az 1 aktif oyuncu gerekli'}
                 </span>
+              )}
+              {canStartTraining && (
+                <button
+                  type="button"
+                  className="btn btn-training btn-lg"
+                  disabled={startingMode !== null}
+                  onClick={() => void handleStartTraining()}
+                  title="Mevcut oyuncularla antrenman başlat"
+                >
+                  {startingMode === 'training' ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <TargetIcon size={15} />
+                  )}
+                  {startingMode === 'training' ? 'Başlatılıyor...' : 'Antrenman Başlat'}
+                </button>
               )}
               <button
                 type="button"
                 className="btn btn-primary btn-lg"
-                disabled={!canStart || starting}
+                disabled={!canStart || startingMode !== null}
                 onClick={() => void handleStartMatch()}
                 title={!canStart ? 'Her iki takımda en az 1 oyuncu gerekli' : 'Maçı başlat'}
               >
-                {starting ? (
+                {startingMode === 'match' ? (
                   <span className="spinner" aria-hidden="true" />
                 ) : (
                   <PlayIcon size={15} />
                 )}
-                {starting ? 'Başlatılıyor...' : 'Maçı Başlat'}
+                {startingMode === 'match' ? 'Başlatılıyor...' : 'Maçı Başlat'}
               </button>
             </>
           ) : (

@@ -267,6 +267,7 @@ export interface RoomState {
   code: string;
   name: string;
   hasPassword: boolean;
+  isTraining: boolean;
   status: RoomStatus;
   hostId: string;
   settings: MatchSettings;
@@ -327,6 +328,7 @@ export type ErrorCode =
   | 'INVALID_SETTINGS'
   | 'INVALID_MESSAGE'
   | 'ROOM_NOT_FOUND'
+  | 'NO_AVAILABLE_ROOM'
   | 'ROOM_FULL'
   | 'TEAM_FULL'
   | 'ALREADY_IN_ROOM'

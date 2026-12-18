@@ -274,7 +274,7 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.8.1):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
@@ -4202,7 +4202,7 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.8.1):
+   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9):
    * - Soft, understated behind-the-goal ambient glow (zero spotlight beams / rays onto the pitch).
    * - 46-particle pre-allocated confetti ribbon & twinkling sparkle burst strictly behind the scored goal (zero GC).
    * - High contrast across classic / futsal / ice and all 15 team presets (including GS/FB/BJK & White).
