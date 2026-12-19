@@ -3,6 +3,7 @@ import {
   DEFAULT_TEAM_COLOR_IDS,
   getTeamColorPreset,
   validateNickname,
+  type CosmeticId,
   type ErrorCode,
   type RoomSummary,
 } from '@breakball/shared';
@@ -18,7 +19,9 @@ import { AlertIcon, ArrowLeftIcon } from '../components/Icons.tsx';
 interface RoomPageProps {
   code: string;
   nickname: string;
+  cosmetic: CosmeticId;
   onNicknameChange: (next: string) => void;
+  onCosmeticChange: (next: CosmeticId) => void;
   onNavigateHome: () => void;
 }
 
@@ -33,7 +36,9 @@ type InviteFlowState =
 export function RoomPage({
   code,
   nickname,
+  cosmetic,
   onNicknameChange,
+  onCosmeticChange,
   onNavigateHome,
 }: RoomPageProps) {
   const {
@@ -117,6 +122,7 @@ export function RoomPage({
       setFlow({ kind: 'joining' });
       const res = await joinRoom({
         nickname: validNick,
+        cosmetic,
         code,
         password,
       });
@@ -154,7 +160,7 @@ export function RoomPage({
       setFlow({ kind: 'error', message: res.error.message });
       return { ok: false as const, errorCode: res.error.code, message: res.error.message };
     },
-    [code, joinRoom]
+    [code, cosmetic, joinRoom]
   );
 
   // Direct /room/:code invite entry flow
@@ -231,6 +237,7 @@ export function RoomPage({
     }
     const res = await joinRoom({
       nickname: nickCheck.value,
+      cosmetic,
       code,
       password,
     });
@@ -265,8 +272,10 @@ export function RoomPage({
           <WaitingLobbyView
             room={currentRoom}
             playerId={playerId}
+            cosmetic={cosmetic}
             chatMessages={chatMessages}
             onNicknameChange={onNicknameChange}
+            onCosmeticChange={onCosmeticChange}
             onLeave={() => void handleLeave()}
           />
         )}

@@ -3,6 +3,7 @@ import {
   MATCH_FORMATS,
   VALIDATION,
   validateNickname,
+  type CosmeticId,
   type ErrorCode,
   type FieldType,
   type MatchDurationOption,
@@ -38,11 +39,12 @@ const QUICK_MATCH_FORMAT_OPTIONS = MATCH_FORMATS.map((f) => ({ value: f, label: 
 
 interface HomePageProps {
   nickname: string;
+  cosmetic: CosmeticId;
   onNicknameChange: (next: string) => void;
   onNavigateRoom: (code: string) => void;
 }
 
-export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePageProps) {
+export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom }: HomePageProps) {
   const {
     connectionStatus,
     pingMs,
@@ -119,6 +121,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     setQuickMatching(true);
     const res = await quickMatch({
       nickname: validNick,
+      cosmetic,
       format: quickMatchFormat,
     });
     setQuickMatching(false);
@@ -152,6 +155,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     setStartingTraining(true);
     const res = await startTraining({
       nickname: validNick,
+      cosmetic,
       format: quickMatchFormat,
     });
     setStartingTraining(false);
@@ -181,6 +185,8 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
+    powerShotEnabled: boolean;
+    superKeeperEnabled: boolean;
     password?: string;
   }) => {
     const validNick = ensureValidNickname();
@@ -189,11 +195,14 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
     }
     const res = await createRoom({
       nickname: validNick,
+      cosmetic,
       name: payload.name,
       format: payload.format,
       fieldType: payload.fieldType,
       durationSeconds: payload.durationSeconds,
       scoreLimit: payload.scoreLimit,
+      powerShotEnabled: payload.powerShotEnabled,
+      superKeeperEnabled: payload.superKeeperEnabled,
       password: payload.password,
     });
     if (res.ok) {
@@ -241,6 +250,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
 
     const res = await joinRoom({
       nickname: validNick,
+      cosmetic,
       code: summary.code,
     });
     setJoiningCode(null);
@@ -282,6 +292,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
 
     const res = await joinRoom({
       nickname: validNick,
+      cosmetic,
       code: passwordTarget.code,
       password,
     });
@@ -605,6 +616,16 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                   room.status === 'playing' || room.playerCount >= room.maxPlayers;
                 const isBusy = joiningCode === room.code;
                 const fieldTheme = getFieldTheme(room.settings?.fieldType);
+                const powerShotOn = room.settings?.powerShotEnabled ?? true;
+                const superKeeperOn = room.settings?.superKeeperEnabled ?? true;
+                const powerupOffLabel =
+                  !powerShotOn && !superKeeperOn
+                    ? 'Süper Güç Yok'
+                    : !powerShotOn
+                      ? 'Süper Şut Yok'
+                      : !superKeeperOn
+                        ? 'Süper Kalkan Yok'
+                        : null;
                 return (
                   <div key={room.code} className="room-row">
                     <div className="room-row-info">
@@ -630,6 +651,18 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
                     </div>
 
                     <div className="room-row-meta">
+                      {powerupOffLabel && (
+                        <span
+                          className="badge badge-muted badge-powerup-off"
+                          title={
+                            !powerShotOn && !superKeeperOn
+                              ? 'Süper Şut ve Süper Kalkan pasif'
+                              : `${powerupOffLabel} (pasif)`
+                          }
+                        >
+                          {powerupOffLabel}
+                        </span>
+                      )}
                       <span
                         className="badge badge-field"
                         title={`Saha: ${fieldTheme.label}`}

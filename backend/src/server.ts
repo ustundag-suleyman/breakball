@@ -5,7 +5,9 @@ import helmet from 'helmet';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
 import {
   APP_VERSION,
+  DEFAULT_COSMETIC_ID,
   DEFAULT_SERVER_PORT,
+  isValidCosmeticId,
   validateNickname,
   type ClientToServerEvents,
   type InterServerEvents,
@@ -151,6 +153,7 @@ export function createBreakballServer(
     (socket: Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>) => {
       socket.data.playerId = socket.id;
       socket.data.nickname = null;
+      socket.data.cosmetic = DEFAULT_COSMETIC_ID;
       socket.data.roomCode = null;
       socket.join(LOBBY_BROADCAST_ROOM);
 
@@ -169,6 +172,30 @@ export function createBreakballServer(
         const result = roomManager.updatePlayerNickname(socket.id, payload?.nickname ?? '');
         if (result.ok) {
           socket.data.nickname = result.data.nickname;
+        }
+        ack?.(result);
+      });
+
+      socket.on('player:set_cosmetic', (payload, ack) => {
+        if (!rateLimiter.allowAction(socket.id)) {
+          ack?.({
+            ok: false,
+            error: { code: 'RATE_LIMITED', message: 'Çok fazla istek gönderdiniz. Lütfen bekleyin.' },
+          });
+          return;
+        }
+
+        if (!isValidCosmeticId(payload?.cosmetic)) {
+          ack?.({
+            ok: false,
+            error: { code: 'INVALID_COSMETIC', message: 'Geçersiz kozmetik seçimi.' },
+          });
+          return;
+        }
+
+        const result = roomManager.updatePlayerCosmetic(socket.id, payload.cosmetic);
+        if (result.ok) {
+          socket.data.cosmetic = result.data.cosmetic;
         }
         ack?.(result);
       });
@@ -199,8 +226,12 @@ export function createBreakballServer(
         }
 
         const nicknameToUse = payload?.nickname ?? socket.data.nickname ?? '';
+        const cosmeticToUse = payload?.cosmetic ?? socket.data.cosmetic;
         const prevRoomCode = socket.data.roomCode;
-        const result = roomManager.createRoom(socket.id, nicknameToUse, payload);
+        const result = roomManager.createRoom(socket.id, nicknameToUse, {
+          ...payload,
+          cosmetic: cosmeticToUse,
+        });
 
         if (!result.ok) {
           ack?.(result);
@@ -213,6 +244,7 @@ export function createBreakballServer(
 
         const nickCheck = validateNickname(nicknameToUse);
         if (nickCheck.valid) socket.data.nickname = nickCheck.value;
+        if (isValidCosmeticId(cosmeticToUse)) socket.data.cosmetic = cosmeticToUse;
 
         socket.leave(LOBBY_BROADCAST_ROOM);
         socket.join(socketRoomKey(result.data.room.code));
@@ -231,8 +263,12 @@ export function createBreakballServer(
         }
 
         const nicknameToUse = payload?.nickname ?? socket.data.nickname ?? '';
+        const cosmeticToUse = payload?.cosmetic ?? socket.data.cosmetic;
         const prevRoomCode = socket.data.roomCode;
-        const result = roomManager.joinRoom(socket.id, nicknameToUse, payload);
+        const result = roomManager.joinRoom(socket.id, nicknameToUse, {
+          ...payload,
+          cosmetic: cosmeticToUse,
+        });
 
         if (!result.ok) {
           ack?.(result);
@@ -245,6 +281,7 @@ export function createBreakballServer(
 
         const nickCheck = validateNickname(nicknameToUse);
         if (nickCheck.valid) socket.data.nickname = nickCheck.value;
+        if (isValidCosmeticId(cosmeticToUse)) socket.data.cosmetic = cosmeticToUse;
 
         socket.leave(LOBBY_BROADCAST_ROOM);
         socket.join(socketRoomKey(result.data.room.code));
@@ -263,7 +300,11 @@ export function createBreakballServer(
         }
 
         const nicknameToUse = payload?.nickname ?? socket.data.nickname ?? '';
-        const result = roomManager.quickMatch(socket.id, nicknameToUse, payload);
+        const cosmeticToUse = payload?.cosmetic ?? socket.data.cosmetic;
+        const result = roomManager.quickMatch(socket.id, nicknameToUse, {
+          ...payload,
+          cosmetic: cosmeticToUse,
+        });
 
         if (!result.ok) {
           ack?.(result);
@@ -272,6 +313,7 @@ export function createBreakballServer(
 
         const nickCheck = validateNickname(nicknameToUse);
         if (nickCheck.valid) socket.data.nickname = nickCheck.value;
+        if (isValidCosmeticId(cosmeticToUse)) socket.data.cosmetic = cosmeticToUse;
 
         socket.leave(LOBBY_BROADCAST_ROOM);
         socket.join(socketRoomKey(result.data.room.code));
@@ -291,8 +333,12 @@ export function createBreakballServer(
         }
 
         const nicknameToUse = payload?.nickname ?? socket.data.nickname ?? '';
+        const cosmeticToUse = payload?.cosmetic ?? socket.data.cosmetic;
         const prevRoomCode = socket.data.roomCode;
-        const result = roomManager.startTraining(socket.id, nicknameToUse, payload ?? {});
+        const result = roomManager.startTraining(socket.id, nicknameToUse, {
+          ...(payload ?? {}),
+          cosmetic: cosmeticToUse,
+        });
 
         if (!result.ok) {
           ack?.(result);
@@ -305,6 +351,7 @@ export function createBreakballServer(
 
         const nickCheck = validateNickname(nicknameToUse);
         if (nickCheck.valid) socket.data.nickname = nickCheck.value;
+        if (isValidCosmeticId(cosmeticToUse)) socket.data.cosmetic = cosmeticToUse;
 
         socket.leave(LOBBY_BROADCAST_ROOM);
         socket.join(socketRoomKey(result.data.room.code));

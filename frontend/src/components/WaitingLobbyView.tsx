@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_COSMETIC_ID,
   DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
@@ -9,7 +10,9 @@ import {
   MATCH_FORMATS,
   SCORE_LIMIT_OPTIONS,
   VALIDATION,
+  getTeamColorPreset,
   type ChatMessage,
+  type CosmeticId,
   type FieldType,
   type MatchDurationOption,
   type MatchFormat,
@@ -28,6 +31,8 @@ import { BrandMark } from './BrandMark.tsx';
 import { TeamColorPicker } from './TeamColorPicker.tsx';
 import { InlineTeamNameEditor } from './InlineTeamNameEditor.tsx';
 import { InlineNicknameEditor } from './InlineNicknameEditor.tsx';
+import { CharacterAvatar } from './CharacterAvatar.tsx';
+import { CosmeticPickerBar } from './CosmeticPickerBar.tsx';
 import { FIELD_THEMES, getFieldTheme } from '../game/arenaPalette.ts';
 import {
   AlertIcon,
@@ -39,9 +44,11 @@ import {
   LockIcon,
   PlayIcon,
   SendIcon,
+  ShieldIcon,
   TargetIcon,
   VolumeOffIcon,
   VolumeOnIcon,
+  ZapIcon,
 } from './Icons.tsx';
 import {
   buildInviteUrl,
@@ -53,8 +60,10 @@ import {
 interface WaitingLobbyViewProps {
   room: RoomState;
   playerId: string;
+  cosmetic: CosmeticId;
   chatMessages: ChatMessage[];
   onNicknameChange: (next: string) => void;
+  onCosmeticChange: (next: CosmeticId) => void;
   onLeave: () => void;
 }
 
@@ -72,16 +81,23 @@ const FIELD_SEG_OPTIONS = FIELD_TYPES.map((ft) => ({
   label: FIELD_THEMES[ft].shortLabel,
   title: FIELD_THEMES[ft].label,
 }));
+const POWERUP_SEG_OPTIONS = [
+  { value: true, label: 'Aktif' },
+  { value: false, label: 'Pasif' },
+] as const;
 
 export function WaitingLobbyView({
   room,
   playerId,
+  cosmetic,
   chatMessages,
   onNicknameChange,
+  onCosmeticChange,
   onLeave,
 }: WaitingLobbyViewProps) {
   const {
     setServerNickname,
+    setServerCosmetic,
     switchRole,
     updateSettings,
     updateTeam,
@@ -98,6 +114,7 @@ export function WaitingLobbyView({
   const [copiedCode, setCopiedCode] = useState(false);
   const [kickConfirmId, setKickConfirmId] = useState<string | null>(null);
   const [startingMode, setStartingMode] = useState<'match' | 'training' | null>(null);
+  const [savingCosmetic, setSavingCosmetic] = useState(false);
   const [chatText, setChatText] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
 
@@ -122,6 +139,16 @@ export function WaitingLobbyView({
   const teamBName = room.teams?.B?.name ?? DEFAULT_TEAM_NAMES.B;
   const teamAColorId = room.teams?.A?.colorId ?? DEFAULT_TEAM_COLOR_IDS.A;
   const teamBColorId = room.teams?.B?.colorId ?? DEFAULT_TEAM_COLOR_IDS.B;
+  const teamAColorPreset = useMemo(() => getTeamColorPreset(teamAColorId), [teamAColorId]);
+  const teamBColorPreset = useMemo(() => getTeamColorPreset(teamBColorId), [teamBColorId]);
+
+  const myCosmetic = myPlayer?.cosmetic ?? cosmetic;
+  const myColorPreset =
+    myPlayer?.role === 'A'
+      ? teamAColorPreset
+      : myPlayer?.role === 'B'
+        ? teamBColorPreset
+        : null;
 
   const canEditTeamA = room.status === 'waiting' && (isHost || myPlayer?.role === 'A');
   const canEditTeamB = room.status === 'waiting' && (isHost || myPlayer?.role === 'B');
@@ -180,11 +207,26 @@ export function WaitingLobbyView({
     durationSeconds?: MatchDurationOption;
     scoreLimit?: ScoreLimitOption;
     fieldType?: FieldType;
+    powerShotEnabled?: boolean;
+    superKeeperEnabled?: boolean;
   }) => {
     const res = await updateSettings(partial);
     if (!res.ok) {
       pushToast(res.error.message, 'warning');
     }
+  };
+
+  const handleSelectCosmetic = async (nextCosmetic: CosmeticId) => {
+    if (room.status !== 'waiting' || savingCosmetic) return;
+    if (nextCosmetic === myCosmetic) return;
+    setSavingCosmetic(true);
+    const res = await setServerCosmetic(nextCosmetic);
+    setSavingCosmetic(false);
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
+      return;
+    }
+    onCosmeticChange(res.data.cosmetic);
   };
 
   const handleUpdateTeamColor = async (team: TeamId, colorId: TeamColorId) => {
@@ -265,6 +307,20 @@ export function WaitingLobbyView({
         : player.role === 'B'
           ? 'team-dot-b'
           : 'team-dot-s';
+    const rowColorPreset =
+      player.role === 'A'
+        ? teamAColorPreset
+        : player.role === 'B'
+          ? teamBColorPreset
+          : null;
+    const playerAvatar = (
+      <CharacterAvatar
+        cosmetic={player.cosmetic ?? DEFAULT_COSMETIC_ID}
+        colorPreset={rowColorPreset}
+        size={28}
+        className="player-mini-avatar"
+      />
+    );
     const confirmingKick = kickConfirmId === player.id;
 
     return (
@@ -273,6 +329,7 @@ export function WaitingLobbyView({
           <InlineNicknameEditor
             nickname={player.nickname}
             dotClass={dotClass}
+            avatar={playerAvatar}
             isHost={player.isHost}
             ping={player.ping}
             canEdit={room.status === 'waiting'}
@@ -281,7 +338,7 @@ export function WaitingLobbyView({
         ) : (
           <div className="player-row-top">
             <div className="player-ident">
-              <span className={`team-dot ${dotClass}`} aria-hidden="true" />
+              {playerAvatar}
               <span className="player-nick">{player.nickname}</span>
               {player.isHost && (
                 <span className="host-badge" title="Oda Yöneticisi">
@@ -497,7 +554,15 @@ export function WaitingLobbyView({
       </header>
 
       <main className="lobby-content">
-        <section className="teams-grid" aria-label="Takımlar ve izleyiciler">
+        <div className="lobby-main-col">
+          <CosmeticPickerBar
+            value={myCosmetic}
+            colorPreset={myColorPreset}
+            disabled={room.status !== 'waiting' || savingCosmetic}
+            onSelect={(next) => void handleSelectCosmetic(next)}
+          />
+
+          <section className="teams-grid" aria-label="Takımlar ve izleyiciler">
           {/* Team A */}
           <div className="team-col">
             <div className="team-col-bar team-a" />
@@ -621,6 +686,7 @@ export function WaitingLobbyView({
             </div>
           </div>
         </section>
+        </div>
 
         {/* Lobby Chat Sidebar */}
         <aside className="lobby-chat" aria-label="Lobi sohbeti">
@@ -735,6 +801,38 @@ export function WaitingLobbyView({
                   onChange={(fieldType) => void handleSettingChange({ fieldType })}
                 />
               </div>
+
+              <div className="lobby-setting-item lobby-setting-item-powerup">
+                <span className="lobby-setting-label lobby-setting-label-icon">
+                  <ZapIcon size={12} />
+                  Süper Şut
+                </span>
+                <SegmentedControl
+                  ariaLabel="Süper Şut"
+                  compact
+                  options={POWERUP_SEG_OPTIONS}
+                  value={room.settings.powerShotEnabled ?? true}
+                  onChange={(powerShotEnabled) =>
+                    void handleSettingChange({ powerShotEnabled })
+                  }
+                />
+              </div>
+
+              <div className="lobby-setting-item lobby-setting-item-powerup">
+                <span className="lobby-setting-label lobby-setting-label-icon">
+                  <ShieldIcon size={12} />
+                  Süper Kalkan
+                </span>
+                <SegmentedControl
+                  ariaLabel="Süper Kalkan"
+                  compact
+                  options={POWERUP_SEG_OPTIONS}
+                  value={room.settings.superKeeperEnabled ?? true}
+                  onChange={(superKeeperEnabled) =>
+                    void handleSettingChange({ superKeeperEnabled })
+                  }
+                />
+              </div>
             </>
           ) : (
             <>
@@ -755,6 +853,22 @@ export function WaitingLobbyView({
                   aria-hidden="true"
                 />
                 Saha: {currentFieldTheme.label}
+              </span>
+              <span
+                className={`badge ${
+                  (room.settings.powerShotEnabled ?? true) ? 'badge-warning' : 'badge-muted'
+                }`}
+              >
+                <ZapIcon size={11} />
+                Süper Şut: {(room.settings.powerShotEnabled ?? true) ? 'Aktif' : 'Pasif'}
+              </span>
+              <span
+                className={`badge ${
+                  (room.settings.superKeeperEnabled ?? true) ? 'badge-success' : 'badge-muted'
+                }`}
+              >
+                <ShieldIcon size={11} />
+                Süper Kalkan: {(room.settings.superKeeperEnabled ?? true) ? 'Aktif' : 'Pasif'}
               </span>
             </>
           )}

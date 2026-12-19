@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { VALIDATION, validateNickname } from '@breakball/shared';
 import { CheckIcon, CloseIcon, CrownIcon, EditIcon } from './Icons.tsx';
 
 interface InlineNicknameEditorProps {
   nickname: string;
   dotClass: string;
+  avatar?: ReactNode;
   isHost: boolean;
   ping: number;
   canEdit: boolean;
@@ -14,6 +15,7 @@ interface InlineNicknameEditorProps {
 export function InlineNicknameEditor({
   nickname,
   dotClass,
+  avatar,
   isHost,
   ping,
   canEdit,
@@ -105,7 +107,7 @@ export function InlineNicknameEditor({
     return (
       <div className="player-row-top">
         <div className="player-ident">
-          <span className={`team-dot ${dotClass}`} aria-hidden="true" />
+          {avatar ?? <span className={`team-dot ${dotClass}`} aria-hidden="true" />}
           <div className="player-nick-editor">
             <div className="player-nick-editor-row">
               <input
@@ -157,7 +159,7 @@ export function InlineNicknameEditor({
   return (
     <div className="player-row-top">
       <div className="player-ident">
-        <span className={`team-dot ${dotClass}`} aria-hidden="true" />
+        {avatar ?? <span className={`team-dot ${dotClass}`} aria-hidden="true" />}
         <span
           className={`player-nick${canEdit ? ' editable' : ''}`}
           title={canEdit ? `${nickname} — Düzenlemek için tıkla` : nickname}

@@ -14,6 +14,7 @@ import type {
   AckResponse,
   ChatMessage,
   ClientToServerEvents,
+  CosmeticId,
   CreateRoomPayload,
   EmoteType,
   FieldConfig,
@@ -76,6 +77,7 @@ interface SocketContextValue {
   subscribeSnapshot: (listener: SnapshotListener) => () => void;
   reconnectNow: () => void;
   setServerNickname: (nickname: string) => Promise<AckResponse<{ nickname: string }>>;
+  setServerCosmetic: (cosmetic: CosmeticId) => Promise<AckResponse<{ cosmetic: CosmeticId }>>;
   refreshRooms: () => Promise<AckResponse<{ rooms: RoomSummary[] }>>;
   checkRoom: (code: string) => Promise<AckResponse<{ room: RoomSummary }>>;
   createRoom: (payload: CreateRoomPayload) => Promise<AckResponse<{ room: RoomState; playerId: string }>>;
@@ -443,6 +445,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [emitWithAck]
   );
 
+  const setServerCosmetic = useCallback(
+    (cosmetic: CosmeticId) =>
+      emitWithAck<{ cosmetic: CosmeticId }>((socket, done) => {
+        socket.emit('player:set_cosmetic', { cosmetic }, done);
+      }),
+    [emitWithAck]
+  );
+
   const refreshRooms = useCallback(async () => {
     const res = await emitWithAck<{ rooms: RoomSummary[] }>((socket, done) => {
       socket.emit('rooms:list', done);
@@ -670,6 +680,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       subscribeSnapshot,
       reconnectNow,
       setServerNickname,
+      setServerCosmetic,
       refreshRooms,
       checkRoom,
       createRoom,
@@ -707,6 +718,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       subscribeSnapshot,
       reconnectNow,
       setServerNickname,
+      setServerCosmetic,
       refreshRooms,
       checkRoom,
       createRoom,

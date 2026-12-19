@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DEFAULT_COSMETIC_ID,
   DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   DEFAULT_TEAM_NAMES,
@@ -12,6 +13,7 @@ import {
   TEAM_COLOR_PRESETS,
   TICK_RATE,
   getTeamColorPreset,
+  type CosmeticId,
   type FieldType,
   type MatchFormat,
   type MatchSnapshot,
@@ -370,6 +372,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
           id: 'pA',
           nickname: 'Kaptan',
           team: 'A',
+          cosmetic: 'crown',
           x: 215.67,
           y: 330.14,
           vx: -145.56,
@@ -405,6 +408,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
     expect(compacted.ball.vx).toBe(312.7);
     expect(compacted.ball.vy).toBe(-98.8);
+    expect(compacted.players[0].cosmetic).toBe('crown');
     expect(compacted.players[0].x).toBe(215.7);
     expect(compacted.players[0].y).toBe(330.1);
     expect(compacted.players[0].vx).toBe(-145.6);
@@ -726,6 +730,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       durationSeconds: 120,
       scoreLimit: 3,
       fieldType: DEFAULT_FIELD_TYPE,
+      powerShotEnabled: true,
+      superKeeperEnabled: true,
     });
 
     // Edge case 2: Finish second match via forfeit (b1 leaves -> Team B empty) -> canRematch becomes false
@@ -1134,6 +1140,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       durationSeconds: 300,
       scoreLimit: 0,
       fieldType: 'futsal',
+      powerShotEnabled: true,
+      superKeeperEnabled: true,
     });
     expect(solo.data.room.players).toHaveLength(1);
     expect(solo.data.room.players[0]).toMatchObject({ id: 'solo1', role: 'A', isHost: true });
@@ -1531,5 +1539,150 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       expectRightGoal: false,
       baseTime: 50_000,
     });
+  });
+
+  it('supports powerShotEnabled/superKeeperEnabled settings with system chat messages and synchronizes player cosmetics across lobby, match, and rematch', () => {
+    const onRoomStateChanged = vi.fn();
+    const onChatMessage = vi.fn();
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: { onRoomStateChanged, onChatMessage },
+    });
+
+    // 1. Outside room cosmetic validation
+    const invalidOutside = manager.updatePlayerCosmetic('free1', 'wizard_hat');
+    expect(invalidOutside.ok).toBe(false);
+    if (!invalidOutside.ok) expect(invalidOutside.error.code).toBe('INVALID_COSMETIC');
+
+    const validOutside = manager.updatePlayerCosmetic('free1', 'glasses');
+    expect(validOutside.ok).toBe(true);
+    if (validOutside.ok) expect(validOutside.data.cosmetic).toBe('glasses');
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
+
+    // 2. Create room with disabled powers and custom cosmetic
+    const created = manager.createRoom('host', 'Kaptan', {
+      name: 'Kozmetik Arena',
+      format: '1v1',
+      scoreLimit: 3,
+      powerShotEnabled: false,
+      superKeeperEnabled: false,
+      cosmetic: 'crown',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const code = created.data.room.code;
+    expect(created.data.room.settings.powerShotEnabled).toBe(false);
+    expect(created.data.room.settings.superKeeperEnabled).toBe(false);
+    expect(created.data.room.players[0].cosmetic).toBe('crown');
+
+    // Invalid boolean on createRoom rejected
+    const badCreatePower = manager.createRoom('other', 'Diger', {
+      name: 'Hatali',
+      format: '1v1',
+      powerShotEnabled: 'no' as unknown as boolean,
+    });
+    expect(badCreatePower.ok).toBe(false);
+    if (!badCreatePower.ok) expect(badCreatePower.error.code).toBe('INVALID_SETTINGS');
+
+    // Guest joins via quickMatch with cosmetic 'bandana'
+    const qmJoin = manager.quickMatch('guest', 'Rakip', { format: '1v1', cosmetic: 'bandana' });
+    expect(qmJoin.ok).toBe(true);
+    if (!qmJoin.ok) return;
+    expect(qmJoin.data.room.code).toBe(code);
+    expect(qmJoin.data.room.players.find((p) => p.id === 'guest')?.cosmetic).toBe('bandana');
+
+    // Spectator joins with invalid cosmetic -> safely falls back to DEFAULT_COSMETIC_ID ('none')
+    const specJoin = manager.joinRoom('spec', 'Izleyici', {
+      code,
+      cosmetic: 'invalid' as CosmeticId,
+    });
+    expect(specJoin.ok).toBe(true);
+    if (specJoin.ok) {
+      expect(specJoin.data.room.players.find((p) => p.id === 'spec')?.cosmetic).toBe(
+        DEFAULT_COSMETIC_ID
+      );
+    }
+
+    // 3. Host updates power toggles in lobby -> emits system messages
+    onChatMessage.mockClear();
+    const enableBoth = manager.updateSettings('host', {
+      powerShotEnabled: true,
+      superKeeperEnabled: true,
+    });
+    expect(enableBoth.ok).toBe(true);
+    const messagesAfterEnable = onChatMessage.mock.calls.map((c) => c[1].text);
+    expect(messagesAfterEnable).toContain('Süper Şut: Aktif');
+    expect(messagesAfterEnable).toContain('Süper Kalkan: Aktif');
+
+    onChatMessage.mockClear();
+    const disableOne = manager.updateSettings('host', { powerShotEnabled: false });
+    expect(disableOne.ok).toBe(true);
+    const messagesAfterDisable = onChatMessage.mock.calls.map((c) => c[1].text);
+    expect(messagesAfterDisable).toContain('Süper Şut: Pasif');
+    expect(messagesAfterDisable).not.toContain('Süper Kalkan: Pasif');
+    expect(manager.getRoomState(code)?.settings).toMatchObject({
+      powerShotEnabled: false,
+      superKeeperEnabled: true,
+    });
+
+    // Invalid boolean on updateSettings rejected
+    const badUpdatePower = manager.updateSettings('host', {
+      superKeeperEnabled: 0 as unknown as boolean,
+    });
+    expect(badUpdatePower.ok).toBe(false);
+    if (!badUpdatePower.ok) expect(badUpdatePower.error.code).toBe('INVALID_SETTINGS');
+
+    // 4. Waiting lobby cosmetic change broadcasts room:state; unchanged is no-op
+    onRoomStateChanged.mockClear();
+    const noopCosmetic = manager.updatePlayerCosmetic('guest', 'bandana');
+    expect(noopCosmetic.ok).toBe(true);
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
+
+    const guestUpdate = manager.updatePlayerCosmetic('guest', 'headphones');
+    expect(guestUpdate.ok).toBe(true);
+    expect(onRoomStateChanged).toHaveBeenCalledTimes(1);
+    expect(manager.getRoomState(code)?.players.find((p) => p.id === 'guest')?.cosmetic).toBe(
+      'headphones'
+    );
+
+    // 5. Start match -> cosmetics carried into MatchSnapshot, cosmetic edit blocked during match
+    expect(manager.startMatch('host').ok).toBe(true);
+    const engine = manager.getRoomEngine(code)!;
+    const matchSnap = engine.getSnapshot();
+    expect(matchSnap.players.find((p) => p.id === 'host')?.cosmetic).toBe('crown');
+    expect(matchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('headphones');
+
+    const inMatchCosmetic = manager.updatePlayerCosmetic('host', 'cap');
+    expect(inMatchCosmetic.ok).toBe(false);
+    if (!inMatchCosmetic.ok) expect(inMatchCosmetic.error.code).toBe('MATCH_IN_PROGRESS');
+
+    // 6. Finish match and vote rematch -> cosmetics & power settings preserved in rematch snapshot
+    engine.forceFinish('A', 'host_ended');
+    expect(manager.voteRematch('host').ok).toBe(true);
+    const rematchRes = manager.voteRematch('guest');
+    expect(rematchRes.ok).toBe(true);
+    if (rematchRes.ok) expect(rematchRes.data.rematch.starting).toBe(true);
+
+    const rematchEngine = manager.getRoomEngine(code)!;
+    expect(rematchEngine.settings.powerShotEnabled).toBe(false);
+    expect(rematchEngine.settings.superKeeperEnabled).toBe(true);
+    const rematchSnap = rematchEngine.getSnapshot();
+    expect(rematchSnap.players.find((p) => p.id === 'host')?.cosmetic).toBe('crown');
+    expect(rematchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('headphones');
+
+    // 7. Solo training supports power toggles and cosmetic
+    const trainRes = manager.startTraining('solo', 'Antrenor', {
+      format: '1v1',
+      powerShotEnabled: false,
+      superKeeperEnabled: false,
+      cosmetic: 'cap',
+    });
+    expect(trainRes.ok).toBe(true);
+    if (trainRes.ok) {
+      expect(trainRes.data.room.settings.powerShotEnabled).toBe(false);
+      expect(trainRes.data.room.settings.superKeeperEnabled).toBe(false);
+      expect(trainRes.data.room.players[0].cosmetic).toBe('cap');
+      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('cap');
+    }
   });
 });

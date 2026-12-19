@@ -1,4 +1,5 @@
 import {
+  DEFAULT_COSMETIC_ID,
   EMOTE_DURATION_MS,
   FIXED_DT,
   GOAL_CELEBRATION_SECONDS,
@@ -8,6 +9,7 @@ import {
   TICK_RATE,
   getFieldConfig,
   type BallState,
+  type CosmeticId,
   type EmoteType,
   type FieldConfig,
   type GameSoundEvent,
@@ -29,12 +31,14 @@ export interface MatchParticipant {
   id: string;
   nickname: string;
   team: TeamId;
+  cosmetic?: CosmeticId;
 }
 
 interface InternalPlayer {
   id: string;
   nickname: string;
   team: TeamId;
+  cosmetic: CosmeticId;
   x: number;
   y: number;
   vx: number;
@@ -152,6 +156,7 @@ export class PhysicsEngine {
         id: participant.id,
         nickname: participant.nickname,
         team: participant.team,
+        cosmetic: participant.cosmetic ?? DEFAULT_COSMETIC_ID,
         x: this.field.width / 2,
         y: this.field.height / 2,
         vx: 0,
@@ -762,7 +767,7 @@ export class PhysicsEngine {
         if (dist <= PHYSICS.kickRange) {
           const nx = dist > 1e-6 ? dx / dist : player.facingX;
           const ny = dist > 1e-6 ? dy / dist : player.facingY;
-          const isPowerShot = player.powerShotRemainingMs > 0;
+          const isPowerShot = this.settings.powerShotEnabled && player.powerShotRemainingMs > 0;
           const kickMult = isPowerShot ? PHYSICS.powerShotKickMultiplier : 1;
 
           this.ball.vx =
@@ -861,7 +866,12 @@ export class PhysicsEngine {
     }
 
     // 5. PowerShot pickup collection during open play
-    if (allowActions && this.kickoffTeam === null && this.powerShotPickup !== null) {
+    if (
+      this.settings.powerShotEnabled &&
+      allowActions &&
+      this.kickoffTeam === null &&
+      this.powerShotPickup !== null
+    ) {
       const collectRadius = PHYSICS.playerRadius + PHYSICS.powerShotRadius;
       const collectRadiusSq = collectRadius * collectRadius;
       let closestPlayer: InternalPlayer | null = null;
@@ -897,7 +907,12 @@ export class PhysicsEngine {
     }
 
     // 6. SuperKeeper pickup collection during open play
-    if (allowActions && this.kickoffTeam === null && this.superKeeperPickup !== null) {
+    if (
+      this.settings.superKeeperEnabled &&
+      allowActions &&
+      this.kickoffTeam === null &&
+      this.superKeeperPickup !== null
+    ) {
       const collectRadius = PHYSICS.playerRadius + PHYSICS.superKeeperRadius;
       const collectRadiusSq = collectRadius * collectRadius;
       let closestPlayer: InternalPlayer | null = null;
@@ -940,6 +955,12 @@ export class PhysicsEngine {
   }
 
   private tickActivePowerShotDurations(dtMs: number): void {
+    if (!this.settings.powerShotEnabled) {
+      for (const player of this.players.values()) {
+        player.powerShotRemainingMs = 0;
+      }
+      return;
+    }
     for (const player of this.players.values()) {
       if (player.powerShotRemainingMs > 0) {
         const next = player.powerShotRemainingMs - dtMs;
@@ -949,6 +970,10 @@ export class PhysicsEngine {
   }
 
   private tickPowerShotSpawn(dtMs: number): void {
+    if (!this.settings.powerShotEnabled) {
+      this.powerShotPickup = null;
+      return;
+    }
     if (this.powerShotPickup !== null) return;
     this.powerShotSpawnTimerMs -= dtMs;
     if (this.powerShotSpawnTimerMs <= TIMER_EPSILON_MS) {
@@ -958,6 +983,10 @@ export class PhysicsEngine {
   }
 
   private spawnPowerShotPickup(): void {
+    if (!this.settings.powerShotEnabled) {
+      this.powerShotPickup = null;
+      return;
+    }
     const minX = this.field.penaltyAreaWidth * 0.85;
     const maxX = this.field.width - minX;
     const minY = 70;
@@ -1028,6 +1057,11 @@ export class PhysicsEngine {
   }
 
   private tickActiveSuperKeeperDurations(dtMs: number): void {
+    if (!this.settings.superKeeperEnabled) {
+      this.superKeeperRemainingMs.A = 0;
+      this.superKeeperRemainingMs.B = 0;
+      return;
+    }
     for (const team of ['A', 'B'] as const) {
       if (this.superKeeperRemainingMs[team] > 0) {
         const next = this.superKeeperRemainingMs[team] - dtMs;
@@ -1037,6 +1071,10 @@ export class PhysicsEngine {
   }
 
   private tickSuperKeeperSpawn(dtMs: number): void {
+    if (!this.settings.superKeeperEnabled) {
+      this.superKeeperPickup = null;
+      return;
+    }
     if (this.superKeeperPickup !== null) return;
     this.superKeeperSpawnTimerMs -= dtMs;
     if (this.superKeeperSpawnTimerMs <= TIMER_EPSILON_MS) {
@@ -1046,6 +1084,10 @@ export class PhysicsEngine {
   }
 
   private spawnSuperKeeperPickup(): void {
+    if (!this.settings.superKeeperEnabled) {
+      this.superKeeperPickup = null;
+      return;
+    }
     const minX = this.field.penaltyAreaWidth * 0.85;
     const maxX = this.field.width - minX;
     const minY = 70;
@@ -1232,6 +1274,7 @@ export class PhysicsEngine {
 
     // 0. SuperKeeper goal shield (before goal pocket branch so fast shots cannot tunnel past the goal line)
     if (
+      this.settings.superKeeperEnabled &&
       isBall &&
       (this.phase === 'playing' || this.phase === 'overtime') &&
       body.y >= goalTop &&
@@ -1524,8 +1567,9 @@ export class PhysicsEngine {
 
     if (!scoringTeam) return;
     if (
-      (scoringTeam === 'B' && this.superKeeperRemainingMs.A > 0) ||
-      (scoringTeam === 'A' && this.superKeeperRemainingMs.B > 0)
+      this.settings.superKeeperEnabled &&
+      ((scoringTeam === 'B' && this.superKeeperRemainingMs.A > 0) ||
+        (scoringTeam === 'A' && this.superKeeperRemainingMs.B > 0))
     ) {
       return;
     }
@@ -1623,6 +1667,7 @@ export class PhysicsEngine {
         id: p.id,
         nickname: p.nickname,
         team: p.team,
+        cosmetic: p.cosmetic,
         x: Math.round(p.x * 100) / 100,
         y: Math.round(p.y * 100) / 100,
         vx: Math.round(p.vx * 100) / 100,
@@ -1635,7 +1680,9 @@ export class PhysicsEngine {
         dashRechargeProgress: Math.round(rechargeProgress * 1000) / 1000,
         isDashing: p.dashTimerMs > 0,
         dashTriggered: p.dashTriggered,
-        powerShotRemaining: Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2))),
+        powerShotRemaining: this.settings.powerShotEnabled
+          ? Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2)))
+          : 0,
         activeEmote: p.activeEmote,
         emoteRemaining: Math.max(0, Number((p.emoteRemainingMs / 1000).toFixed(2))),
       });
@@ -1650,12 +1697,20 @@ export class PhysicsEngine {
       countdownRemaining: Math.round(this.countdownRemaining * 100) / 100,
       kickoffTeam: this.kickoffTeam,
       kickoffLockRemaining: Math.max(0, Math.round(this.kickoffLockRemaining * 100) / 100),
-      powerShotPickup: this.powerShotPickup ? { ...this.powerShotPickup } : null,
-      superKeeperPickup: this.superKeeperPickup ? { ...this.superKeeperPickup } : null,
-      superKeeperRemaining: {
-        A: Math.max(0, Number((this.superKeeperRemainingMs.A / 1000).toFixed(2))),
-        B: Math.max(0, Number((this.superKeeperRemainingMs.B / 1000).toFixed(2))),
-      },
+      powerShotPickup:
+        this.settings.powerShotEnabled && this.powerShotPickup
+          ? { ...this.powerShotPickup }
+          : null,
+      superKeeperPickup:
+        this.settings.superKeeperEnabled && this.superKeeperPickup
+          ? { ...this.superKeeperPickup }
+          : null,
+      superKeeperRemaining: this.settings.superKeeperEnabled
+        ? {
+            A: Math.max(0, Number((this.superKeeperRemainingMs.A / 1000).toFixed(2))),
+            B: Math.max(0, Number((this.superKeeperRemainingMs.B / 1000).toFixed(2))),
+          }
+        : { A: 0, B: 0 },
       score: { ...this.score },
       lastGoal: this.lastGoal ? { ...this.lastGoal } : null,
       winner: this.winner,

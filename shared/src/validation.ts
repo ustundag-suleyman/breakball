@@ -1,4 +1,5 @@
 import {
+  COSMETIC_IDS,
   DURATION_OPTIONS,
   EMOTE_TYPES,
   FIELD_TYPES,
@@ -8,6 +9,7 @@ import {
   VALIDATION,
 } from './constants.js';
 import type {
+  CosmeticId,
   EmoteType,
   FieldType,
   MatchDurationOption,
@@ -212,6 +214,10 @@ export function isValidEmoteType(value: unknown): value is EmoteType {
   return typeof value === 'string' && (EMOTE_TYPES as readonly string[]).includes(value);
 }
 
+export function isValidCosmeticId(value: unknown): value is CosmeticId {
+  return typeof value === 'string' && (COSMETIC_IDS as readonly string[]).includes(value);
+}
+
 export function validateMatchSettings(
   partial: Partial<MatchSettings>,
   fallback: MatchSettings
@@ -224,6 +230,12 @@ export function validateMatchSettings(
   const scoreLimit =
     partial.scoreLimit !== undefined ? partial.scoreLimit : fallback.scoreLimit;
   const fieldType = partial.fieldType !== undefined ? partial.fieldType : fallback.fieldType;
+  const powerShotEnabled =
+    partial.powerShotEnabled !== undefined ? partial.powerShotEnabled : fallback.powerShotEnabled;
+  const superKeeperEnabled =
+    partial.superKeeperEnabled !== undefined
+      ? partial.superKeeperEnabled
+      : fallback.superKeeperEnabled;
 
   if (!isValidMatchFormat(format)) {
     return { valid: false, value: fallback, error: 'Geçersiz maç formatı.' };
@@ -237,6 +249,9 @@ export function validateMatchSettings(
   if (!isValidFieldType(fieldType)) {
     return { valid: false, value: fallback, error: 'Geçersiz saha tipi.' };
   }
+  if (typeof powerShotEnabled !== 'boolean' || typeof superKeeperEnabled !== 'boolean') {
+    return { valid: false, value: fallback, error: 'Geçersiz süper güç ayarı.' };
+  }
 
   return {
     valid: true,
@@ -245,6 +260,8 @@ export function validateMatchSettings(
       durationSeconds,
       scoreLimit,
       fieldType,
+      powerShotEnabled,
+      superKeeperEnabled,
     },
   };
 }

@@ -1,4 +1,5 @@
 import type {
+  CosmeticId,
   EmoteType,
   FieldConfig,
   FieldType,
@@ -11,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.2';
+export const APP_VERSION = 'v0.9.3';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -59,7 +60,19 @@ export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
   durationSeconds: 180,
   scoreLimit: 3,
   fieldType: DEFAULT_FIELD_TYPE,
+  powerShotEnabled: true,
+  superKeeperEnabled: true,
 };
+
+export const DEFAULT_COSMETIC_ID: CosmeticId = 'none';
+export const COSMETIC_IDS: readonly CosmeticId[] = [
+  'none',
+  'bandana',
+  'cap',
+  'glasses',
+  'crown',
+  'headphones',
+] as const;
 
 /** Duration of post-goal celebration before resetting for kickoff (seconds) */
 export const GOAL_CELEBRATION_SECONDS = 1.5;

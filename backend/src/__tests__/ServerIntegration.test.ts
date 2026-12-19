@@ -10,6 +10,7 @@ import {
   TICK_RATE,
   type AckResponse,
   type ClientToServerEvents,
+  type CosmeticId,
   type EmoteType,
   type FieldConfig,
   type MatchEndSummary,
@@ -63,7 +64,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9.2');
+    expect(healthJson.version).toBe('v0.9.3');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -946,6 +947,8 @@ describe('Breakball Express + Socket.IO integration', () => {
       durationSeconds: 300,
       scoreLimit: 0,
       fieldType: 'ice',
+      powerShotEnabled: true,
+      superKeeperEnabled: true,
     });
     expect(trainRes.data.field.format).toBe('1v1');
     expect(trainRes.data.snapshot.players).toHaveLength(1);
@@ -1301,6 +1304,154 @@ describe('Breakball Express + Socket.IO integration', () => {
     if (trainRes.ok) {
       expect(trainRes.data.room.isTraining).toBe(true);
       expect(trainRes.data.room.settings.fieldType).toBe('light_grass');
+    }
+  });
+
+  it('supports v0.9.3 powerShotEnabled/superKeeperEnabled toggles and player:set_cosmetic synchronization over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    const trainClient = await connectClient(port);
+    clients.push(hostClient, guestClient, trainClient);
+
+    // 1. Set cosmetic outside room (reject invalid, accept valid)
+    const badCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
+      hostClient.emit('player:set_cosmetic', { cosmetic: 'helmet' as CosmeticId }, resolve);
+    });
+    expect(badCosmetic.ok).toBe(false);
+    if (!badCosmetic.ok) expect(badCosmetic.error.code).toBe('INVALID_COSMETIC');
+
+    const hostCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
+      hostClient.emit('player:set_cosmetic', { cosmetic: 'crown' }, resolve);
+    });
+    expect(hostCosmetic.ok).toBe(true);
+    if (hostCosmetic.ok) expect(hostCosmetic.data.cosmetic).toBe('crown');
+
+    // 2. Create room without payload.cosmetic -> inherits socket.data.cosmetic ('crown')
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          {
+            nickname: 'KralHost',
+            name: 'V93 Arena',
+            format: '1v1',
+            powerShotEnabled: false,
+            superKeeperEnabled: true,
+          },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+    expect(createRes.data.room.players[0].cosmetic).toBe('crown');
+    expect(createRes.data.room.settings.powerShotEnabled).toBe(false);
+    expect(createRes.data.room.settings.superKeeperEnabled).toBe(true);
+
+    // 3. Guest joins via room:quick_match with explicit cosmetic 'bandana'
+    const qmRes = await new Promise<
+      AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>
+    >((resolve) => {
+      guestClient.emit(
+        'room:quick_match',
+        { nickname: 'BandanaMisafir', format: '1v1', cosmetic: 'bandana' },
+        resolve
+      );
+    });
+    expect(qmRes.ok).toBe(true);
+    if (!qmRes.ok) return;
+    expect(qmRes.data.room.players.find((p) => p.id === guestClient.id)?.cosmetic).toBe('bandana');
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 4. Guest updates cosmetic in lobby via player:set_cosmetic -> host receives updated room:state
+    const hostSeesCosmetic = new Promise<RoomState>((resolve) => {
+      hostClient.once('room:state', resolve);
+    });
+    const guestCosmeticUpdate = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>(
+      (resolve) => {
+        guestClient.emit('player:set_cosmetic', { cosmetic: 'glasses' }, resolve);
+      }
+    );
+    expect(guestCosmeticUpdate.ok).toBe(true);
+    const updatedLobby = await hostSeesCosmetic;
+    expect(updatedLobby.players.find((p) => p.id === guestClient.id)?.cosmetic).toBe('glasses');
+
+    // 5. Host toggles superKeeperEnabled off in lobby -> system chat message broadcast
+    const chatMessages: Array<{ senderRole: string; text: string }> = [];
+    guestClient.on('chat:message', (m) => chatMessages.push(m));
+    const toggleRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('room:update_settings', { superKeeperEnabled: false }, resolve);
+    });
+    expect(toggleRes.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(
+      chatMessages.some((m) => m.senderRole === 'system' && m.text === 'Süper Kalkan: Pasif')
+    ).toBe(true);
+
+    // 6. Start match -> snapshot carries cosmetics, cosmetic change blocked mid-match, disabled powers never spawn
+    const startedPromise = new Promise<{ snapshot: MatchSnapshot }>((resolve) => {
+      guestClient.once('match:started', resolve);
+    });
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    const started = await startedPromise;
+    expect(started.snapshot.players.find((p) => p.id === hostClient.id)?.cosmetic).toBe('crown');
+    expect(started.snapshot.players.find((p) => p.id === guestClient.id)?.cosmetic).toBe('glasses');
+
+    const midMatchCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
+      hostClient.emit('player:set_cosmetic', { cosmetic: 'cap' }, resolve);
+    });
+    expect(midMatchCosmetic.ok).toBe(false);
+    if (!midMatchCosmetic.ok) expect(midMatchCosmetic.error.code).toBe('MATCH_IN_PROGRESS');
+
+    const snapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (s) => snapshots.push(s));
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE),
+      10_000
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(snapshots.length).toBeGreaterThan(0);
+    expect(snapshots.every((s) => s.powerShotPickup === null && s.superKeeperPickup === null)).toBe(
+      true
+    );
+
+    // 7. Solo training carries cosmetic and power toggles
+    const trainRes = await new Promise<
+      AckResponse<{
+        room: RoomState;
+        playerId: string;
+        field: FieldConfig;
+        snapshot: MatchSnapshot;
+      }>
+    >((resolve) => {
+      trainClient.emit(
+        'room:start_training',
+        {
+          nickname: 'KulaklikTek',
+          format: '1v1',
+          cosmetic: 'headphones',
+          powerShotEnabled: false,
+          superKeeperEnabled: false,
+        },
+        resolve
+      );
+    });
+    expect(trainRes.ok).toBe(true);
+    if (trainRes.ok) {
+      expect(trainRes.data.room.settings.powerShotEnabled).toBe(false);
+      expect(trainRes.data.room.settings.superKeeperEnabled).toBe(false);
+      expect(trainRes.data.room.players[0].cosmetic).toBe('headphones');
+      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('headphones');
     }
   });
 });

@@ -25,20 +25,16 @@ export interface FieldTheme {
   adBoardBorder: string;
   /** Yalnızca 'futsal': parke tahta derz çizgisi */
   plankSeam?: string;
-  /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
-  iceSheen?: string;
+  /** Yalnızca 'ice': kale önü hafif buz tonu */
   iceCreaseTint?: string;
   /** Açık/sıcak zeminler ('light_grass', 'desert', 'parquet') için ek kontrast & doku alanları */
   isLightSurface?: boolean;
   lineBacking?: string;
-  grassSunSheen?: string;
-  grassMowSheen?: string;
   desertRipple?: string;
   desertRippleHighlight?: string;
+  parquetPlanks?: readonly string[];
+  parquetGrain?: string;
   parquetSeam?: string;
-  parquetSheen?: string;
-  parquetToneA?: string;
-  parquetToneB?: string;
 }
 
 export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
@@ -89,8 +85,6 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     adBoardBg: 'rgba(248, 252, 248, 0.96)',
     adBoardBorder: 'rgba(18, 44, 20, 0.84)',
     isLightSurface: true,
-    grassSunSheen: 'rgba(255, 253, 226, 0.085)',
-    grassMowSheen: 'rgba(232, 255, 214, 0.05)',
   },
   futsal: {
     id: 'futsal',
@@ -138,7 +132,6 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     ballStroke: '#0b1624',
     adBoardBg: 'rgba(244, 248, 253, 0.95)',
     adBoardBorder: 'rgba(11, 22, 36, 0.74)',
-    iceSheen: 'rgba(186, 230, 253, 0.05)',
     iceCreaseTint: 'rgba(56, 189, 248, 0.09)',
   },
   desert: {
@@ -192,10 +185,9 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     adBoardBg: 'rgba(250, 248, 245, 0.96)',
     adBoardBorder: 'rgba(46, 30, 15, 0.84)',
     isLightSurface: true,
-    parquetSeam: 'rgba(84, 52, 22, 0.28)',
-    parquetSheen: 'rgba(255, 248, 232, 0.11)',
-    parquetToneA: 'rgba(255, 238, 202, 0.10)',
-    parquetToneB: 'rgba(116, 72, 28, 0.10)',
+    parquetPlanks: ['#d6aa6b', '#ce9f5e', '#c69553', '#ddb375', '#c18f4d', '#d2a463'],
+    parquetGrain: 'rgba(92, 54, 20, 0.075)',
+    parquetSeam: 'rgba(78, 47, 19, 0.30)',
   },
 };
 

@@ -1,10 +1,12 @@
 import {
+  DEFAULT_COSMETIC_ID,
   DEFAULT_FIELD_TYPE,
   DEFAULT_TEAM_COLOR_IDS,
   EMOTE_DURATION_MS,
   PHYSICS,
   SNAPSHOT_RATE,
   getTeamColorPreset,
+  type CosmeticId,
   type EmoteType,
   type FieldConfig,
   type FieldType,
@@ -17,6 +19,7 @@ import {
 } from '@breakball/shared';
 import { ARENA_AD_BOARDS } from './adBoards.ts';
 import { ARENA_PALETTE, getFieldTheme, type FieldTheme } from './arenaPalette.ts';
+import { drawPlayerCosmetic, getCosmeticTopClearance } from './cosmetics.ts';
 
 interface LayoutMetrics {
   viewportW: number;
@@ -114,6 +117,7 @@ interface RenderPlayer {
   id: string;
   nickname: string;
   team: TeamId;
+  cosmetic: CosmeticId;
   x: number;
   y: number;
   vx: number;
@@ -274,14 +278,14 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9.2):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9.3):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
  * - Cached offscreen static pitch for 6 themes: classic / light_grass / futsal / ice / desert / parquet + image LED ad boards (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
- * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
+ * - Prominent 3-layer Space kick ring (Z8), front-facing expressive characters (centered eyes, tiny mouth, head cosmetics) (Z9), and emotes (Z12)
  * - Behind-goal celebration glow & pooled confetti/sparkles (Z12.5)
  * - Reusable buffers for sub-frame interpolation & effect compaction
  */
@@ -1095,12 +1099,14 @@ export class ArenaRenderer {
     vx: number,
     vy: number
   ): void {
+    const cosmetic = p.cosmetic ?? DEFAULT_COSMETIC_ID;
     let target = this.renderPlayers[index];
     if (!target) {
       target = {
         id: p.id,
         nickname: p.nickname,
         team: p.team,
+        cosmetic,
         x,
         y,
         vx,
@@ -1120,6 +1126,7 @@ export class ArenaRenderer {
       target.id = p.id;
       target.nickname = p.nickname;
       target.team = p.team;
+      target.cosmetic = cosmetic;
       target.x = x;
       target.y = y;
       target.vx = vx;
@@ -1369,46 +1376,22 @@ export class ArenaRenderer {
     ctx.strokeStyle = theme.wallBorder;
     ctx.stroke();
 
-    // Z2: Playing surface + 10 alternating vertical stripes clipped by rounded pitch corners
+    // Z2: Playing surface clipped by rounded pitch corners
     ctx.save();
     drawRoundedRectPath(ctx, px, py, pw, ph, f.cornerRadius * s);
     ctx.clip();
 
     const stripes = 10;
     const stripeW = pw / stripes;
-    for (let i = 0; i < stripes; i++) {
-      ctx.fillStyle = i % 2 === 0 ? theme.surfaceA : theme.surfaceB;
-      ctx.fillRect(px + i * stripeW, py, stripeW + 0.5, ph);
+    if (this.fieldType !== 'parquet') {
+      for (let i = 0; i < stripes; i++) {
+        ctx.fillStyle = i % 2 === 0 ? theme.surfaceA : theme.surfaceB;
+        ctx.fillRect(px + i * stripeW, py, stripeW + 0.5, ph);
+      }
     }
 
     // Theme-specific static surface textures (zero hot-loop runtime cost)
-    if (this.fieldType === 'light_grass') {
-      // Subtle daytime stadium checkered-mow sheen & diagonal afternoon sunlight bands (cached statically)
-      if (theme.grassMowSheen) {
-        const horizBands = 6;
-        const bandH = ph / horizBands;
-        ctx.fillStyle = theme.grassMowSheen;
-        for (let r = 0; r < horizBands; r += 2) {
-          ctx.fillRect(px, py + r * bandH, pw, bandH);
-        }
-      }
-      if (theme.grassSunSheen) {
-        ctx.fillStyle = theme.grassSunSheen;
-        const skew = ph * 0.34;
-        const bandW = pw * 0.16;
-        const starts = [0.06, 0.44, 0.80];
-        for (let i = 0; i < starts.length; i++) {
-          const bx0 = px + pw * starts[i];
-          ctx.beginPath();
-          ctx.moveTo(bx0, py);
-          ctx.lineTo(bx0 + bandW, py);
-          ctx.lineTo(bx0 + bandW - skew, py + ph);
-          ctx.lineTo(bx0 - skew, py + ph);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-    } else if (this.fieldType === 'futsal' && theme.plankSeam) {
+    if (this.fieldType === 'futsal' && theme.plankSeam) {
       const plankH = Math.max(24, 55 * s);
       ctx.strokeStyle = theme.plankSeam;
       ctx.lineWidth = 1;
@@ -1424,22 +1407,6 @@ export class ArenaRenderer {
       }
       ctx.stroke();
     } else if (this.fieldType === 'ice') {
-      if (theme.iceSheen) {
-        ctx.fillStyle = theme.iceSheen;
-        const skew = ph * 0.44;
-        const bandW = pw * 0.13;
-        const starts = [0.1, 0.44, 0.76];
-        for (let i = 0; i < starts.length; i++) {
-          const bx0 = px + pw * starts[i];
-          ctx.beginPath();
-          ctx.moveTo(bx0, py);
-          ctx.lineTo(bx0 + bandW, py);
-          ctx.lineTo(bx0 + bandW - skew, py + ph);
-          ctx.lineTo(bx0 - skew, py + ph);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
       if (theme.iceCreaseTint) {
         const penW = f.penaltyAreaWidth * s;
         const penH = f.penaltyAreaHeight * s;
@@ -1493,65 +1460,70 @@ export class ArenaRenderer {
         ctx.stroke();
       }
     } else if (this.fieldType === 'parquet') {
-      // Staggered light hardwood gymnasium parquet floorboards + satin court varnish sheen
-      const boardCols = stripes * 2;
-      const boardW = pw / boardCols;
-      const plankH = Math.max(24, 52 * s);
+      // Authentic indoor gymnasium staggered horizontal hardwood floorboards (cached statically)
+      const plankPalette = theme.parquetPlanks ?? [theme.surfaceA, theme.surfaceB];
+      const plankH = Math.max(11, 18.5 * s);
+      const plankLen = Math.max(54, 112 * s);
+      const rowCount = Math.ceil(ph / plankH) + 1;
 
-      for (let c = 0; c < boardCols; c++) {
-        const bx = px + c * boardW;
-        const yStagger = ((c * 3) % 4) * (plankH * 0.25);
-        let rowIdx = 0;
-        for (let y = py - yStagger; y < py + ph; y += plankH) {
-          const toneHash = (c * 7 + rowIdx * 13) % 5;
-          if (toneHash === 0 && theme.parquetToneA) {
-            ctx.fillStyle = theme.parquetToneA;
-            ctx.fillRect(bx, y, boardW, plankH);
-          } else if (toneHash === 2 && theme.parquetToneB) {
-            ctx.fillStyle = theme.parquetToneB;
-            ctx.fillRect(bx, y, boardW, plankH);
-          }
-          rowIdx++;
+      // Base warm oak fill
+      ctx.fillStyle = theme.surfaceA;
+      ctx.fillRect(px, py, pw, ph);
+
+      // Fill individual staggered horizontal hardwood boards
+      for (let r = 0; r < rowCount; r++) {
+        const y0 = py + r * plankH;
+        const staggerFrac = ((r * 37 + (r % 3) * 19) % 100) / 100;
+        const startX = px - staggerFrac * plankLen;
+        let col = 0;
+        for (let x = startX; x < px + pw; x += plankLen) {
+          const hash = (r * 17 + col * 31 + (r % 2) * 7) % plankPalette.length;
+          ctx.fillStyle = plankPalette[hash];
+          ctx.fillRect(x, y0, plankLen + 0.6, plankH + 0.6);
+          col++;
         }
       }
 
-      if (theme.parquetSeam) {
-        ctx.strokeStyle = theme.parquetSeam;
-        ctx.lineWidth = Math.max(0.85, 1.05 * s);
+      // Fine horizontal wood-grain hairlines along floorboards
+      if (theme.parquetGrain) {
+        ctx.strokeStyle = theme.parquetGrain;
+        ctx.lineWidth = Math.max(0.65, 0.85 * s);
         ctx.beginPath();
-        // Vertical board seams
-        for (let c = 1; c < boardCols; c++) {
-          const bx = px + c * boardW;
-          ctx.moveTo(bx, py);
-          ctx.lineTo(bx, py + ph);
-        }
-        // Staggered horizontal plank end-joints
-        for (let c = 0; c < boardCols; c++) {
-          const bx = px + c * boardW;
-          const yStagger = ((c * 3) % 4) * (plankH * 0.25);
-          for (let y = py + (plankH - yStagger); y < py + ph; y += plankH) {
-            ctx.moveTo(bx, y);
-            ctx.lineTo(bx + boardW, y);
-          }
+        for (let r = 0; r < rowCount; r++) {
+          const y0 = py + r * plankH;
+          const g1 = y0 + plankH * (0.30 + ((r * 13) % 10) * 0.014);
+          const g2 = y0 + plankH * (0.68 + ((r * 7) % 10) * 0.012);
+          ctx.moveTo(px, g1);
+          ctx.lineTo(px + pw, g1);
+          ctx.moveTo(px, g2);
+          ctx.lineTo(px + pw, g2);
         }
         ctx.stroke();
       }
 
-      if (theme.parquetSheen) {
-        ctx.fillStyle = theme.parquetSheen;
-        const skew = ph * 0.36;
-        const bandW = pw * 0.14;
-        const starts = [0.12, 0.48, 0.80];
-        for (let i = 0; i < starts.length; i++) {
-          const bx0 = px + pw * starts[i];
-          ctx.beginPath();
-          ctx.moveTo(bx0, py);
-          ctx.lineTo(bx0 + bandW, py);
-          ctx.lineTo(bx0 + bandW - skew, py + ph);
-          ctx.lineTo(bx0 - skew, py + ph);
-          ctx.closePath();
-          ctx.fill();
+      // Clean horizontal board seams and staggered vertical end-joints
+      if (theme.parquetSeam) {
+        ctx.strokeStyle = theme.parquetSeam;
+        ctx.lineWidth = Math.max(0.85, 1.0 * s);
+        ctx.beginPath();
+        for (let r = 1; r < rowCount; r++) {
+          const y = py + r * plankH;
+          ctx.moveTo(px, y);
+          ctx.lineTo(px + pw, y);
         }
+        for (let r = 0; r < rowCount; r++) {
+          const y0 = py + r * plankH;
+          const y1 = y0 + plankH;
+          const staggerFrac = ((r * 37 + (r % 3) * 19) % 100) / 100;
+          const startX = px - staggerFrac * plankLen;
+          for (let x = startX + plankLen; x < px + pw; x += plankLen) {
+            if (x > px) {
+              ctx.moveTo(x, y0);
+              ctx.lineTo(x, y1);
+            }
+          }
+        }
+        ctx.stroke();
       }
     }
 
@@ -3295,18 +3267,25 @@ export class ArenaRenderer {
     const localRingBackingW = localRingW + Math.max(2.0, 2.4 * s);
     const localRingR = r + (isLight ? 2.8 : 2.5) * s;
 
-    const eyeForward = r * 0.34;
-    const eyeSpread = r * 0.29;
-    const scleraR = Math.max(2.6, r * 0.205);
+    // Front-facing cute round head geometry (centered symmetric eyes + tiny mouth)
+    const eyeSpread = r * 0.27;
+    const eyeBaseOffsetY = -r * 0.05;
+    const mouthBaseOffsetY = r * 0.31;
+    const scleraR = Math.max(2.6, r * 0.215);
     const eyeStrokeW = Math.max(0.9, 1.15 * s);
-    const lidStrokeW = Math.max(1.2, 1.45 * s);
-    const lidHalf = scleraR * 0.92;
-    const leanPx = r * 0.065;
+    const lidStrokeW = Math.max(1.25, 1.5 * s);
+    const lidHalf = scleraR * 0.90;
+    const mouthStrokeW = Math.max(1.3, 1.65 * s);
+    const mouthBackingW = mouthStrokeW + Math.max(1.3, 1.6 * s);
+    const mouthRadius = Math.max(2.2, r * 0.165);
+    const leanPx = r * 0.11;
     const showGlint = s >= 0.75;
     const reduced = this.reducedMotion;
-    const leanSmooth = 1 - Math.exp(-14 * dt);
+    const leanSmooth = 1 - Math.exp(-13 * dt);
     const tSec = nowMs * 0.001;
-    let touchedLineCap = false;
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -3348,12 +3327,10 @@ export class ArenaRenderer {
         ctx.stroke();
       }
 
-      // Z9: 2 expressive animated eyes (sclera follows facing, pupils track ball + natural blink)
+      // Z9: Front-facing expressive face (centered symmetric eyes tracking ball + cute tiny mouth)
       const fLen = Math.hypot(p.facingX, p.facingY) || 1;
       const fx = p.facingX / fLen;
       const fy = p.facingY / fLen;
-      const perpX = -fy;
-      const perpY = fx;
 
       const isFocused = p.kickActive || p.isDashing;
 
@@ -3364,7 +3341,7 @@ export class ArenaRenderer {
       const tbx = bDist > 1e-3 ? bdx / bDist : fx;
       const tby = bDist > 1e-3 ? bdy / bDist : fy;
 
-      const ballWeight = isFocused ? 0.94 : 0.8;
+      const ballWeight = isFocused ? 0.94 : 0.82;
       const facingWeight = 1 - ballWeight;
       const rawGx = tbx * ballWeight + fx * facingWeight;
       const rawGy = tby * ballWeight + fy * facingWeight;
@@ -3379,7 +3356,7 @@ export class ArenaRenderer {
       eyeState.gazeX += (targetGx - eyeState.gazeX) * gazeSmooth;
       eyeState.gazeY += (targetGy - eyeState.gazeY) * gazeSmooth;
 
-      // Subtle velocity-driven forward lean + gentle idle micro-aliveness (disabled when reducedMotion)
+      // Subtle natural face shift in movement/look direction (capped around r*0.11, never flips upside down)
       let leanOffX = 0;
       let leanOffY = 0;
       let gx = eyeState.gazeX;
@@ -3387,9 +3364,11 @@ export class ArenaRenderer {
 
       if (!reduced) {
         const speed = Math.hypot(p.vx, p.vy);
-        const speedNorm = clamp(speed / PHYSICS.playerMaxSpeed, 0, 1.3);
-        const targetLeanX = speed > 1 ? (p.vx / speed) * speedNorm : 0;
-        const targetLeanY = speed > 1 ? (p.vy / speed) * speedNorm : 0;
+        const speedNorm = clamp(speed / PHYSICS.playerMaxSpeed, 0, 1.0);
+        const moveLeanX = speed > 4 ? (p.vx / speed) * speedNorm : 0;
+        const moveLeanY = speed > 4 ? (p.vy / speed) * speedNorm : 0;
+        const targetLeanX = clamp(moveLeanX * 0.78 + fx * 0.22, -1, 1);
+        const targetLeanY = clamp(moveLeanY * 0.78 + fy * 0.22, -1, 1);
         eyeState.leanX += (targetLeanX - eyeState.leanX) * leanSmooth;
         eyeState.leanY += (targetLeanY - eyeState.leanY) * leanSmooth;
         leanOffX = eyeState.leanX * leanPx;
@@ -3427,41 +3406,35 @@ export class ArenaRenderer {
         }
       }
 
-      const pupilR = Math.max(1.3, scleraR * (isFocused ? 0.54 : 0.49));
+      const eyeY = sy + eyeBaseOffsetY + leanOffY;
+      const pupilR = Math.max(1.35, scleraR * (isFocused ? 0.54 : 0.49));
       const maxSafeOff = Math.max(0, scleraR - pupilR - eyeStrokeW * 0.45);
-      const pupilOff = Math.min(scleraR * (isFocused ? 0.36 : 0.3), maxSafeOff);
+      const pupilOff = Math.min(scleraR * (isFocused ? 0.36 : 0.30), maxSafeOff);
       const glintR = Math.max(0.7, pupilR * 0.34);
 
       if (openness < 0.16) {
-        // Nearly closed: crisp dark eyelid stroke along eye-spread axis
-        touchedLineCap = true;
-        ctx.lineCap = 'round';
+        // Nearly closed: crisp horizontal eyelid strokes
         ctx.lineWidth = lidStrokeW;
         ctx.strokeStyle = ARENA_PALETTE.eyePupil;
         for (let side = -1; side <= 1; side += 2) {
-          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
-          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+          const ex = sx + eyeSpread * side + leanOffX;
           ctx.beginPath();
-          ctx.moveTo(ex - perpX * lidHalf, ey - perpY * lidHalf);
-          ctx.lineTo(ex + perpX * lidHalf, ey + perpY * lidHalf);
+          ctx.moveTo(ex - lidHalf, eyeY);
+          ctx.lineTo(ex + lidHalf, eyeY);
           ctx.stroke();
         }
       } else if (openness < 0.995) {
-        // Mid-blink: vertical squeeze along facing axis using ctx.ellipse (pupil stays strictly inside)
-        const facingAngle = Math.atan2(fy, fx);
-        const scleraRx = scleraR * openness;
-        const pupilRx = Math.max(0.6, pupilR * openness);
-        const gazeFwd = gx * fx + gy * fy;
-        const gazePerp = gx * perpX + gy * perpY;
-        const pOffX = fx * (gazeFwd * pupilOff * openness) + perpX * (gazePerp * pupilOff);
-        const pOffY = fy * (gazeFwd * pupilOff * openness) + perpY * (gazePerp * pupilOff);
+        // Mid-blink: vertical eyelid squeeze (horizontal orientation, pupil stays strictly inside)
+        const scleraRy = scleraR * openness;
+        const pupilRy = Math.max(0.6, pupilR * openness);
+        const pOffX = gx * pupilOff;
+        const pOffY = gy * pupilOff * openness;
 
         for (let side = -1; side <= 1; side += 2) {
-          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
-          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+          const ex = sx + eyeSpread * side + leanOffX;
 
           ctx.beginPath();
-          ctx.ellipse(ex, ey, scleraRx, scleraR, facingAngle, 0, Math.PI * 2);
+          ctx.ellipse(ex, eyeY, scleraR, scleraRy, 0, 0, Math.PI * 2);
           ctx.fillStyle = ARENA_PALETTE.eyeSclera;
           ctx.fill();
           ctx.lineWidth = eyeStrokeW;
@@ -3469,17 +3442,17 @@ export class ArenaRenderer {
           ctx.stroke();
 
           const pxEye = ex + pOffX;
-          const pyEye = ey + pOffY;
+          const pyEye = eyeY + pOffY;
           ctx.beginPath();
-          ctx.ellipse(pxEye, pyEye, pupilRx, pupilR, facingAngle, 0, Math.PI * 2);
+          ctx.ellipse(pxEye, pyEye, pupilR, pupilRy, 0, 0, Math.PI * 2);
           ctx.fillStyle = ARENA_PALETTE.eyePupil;
           ctx.fill();
 
           if (showGlint && openness > 0.45) {
             ctx.beginPath();
             ctx.arc(
-              pxEye - pupilRx * 0.3,
-              pyEye - pupilR * 0.3,
+              pxEye - pupilR * 0.3,
+              pyEye - pupilRy * 0.3,
               glintR * Math.min(1, openness),
               0,
               Math.PI * 2
@@ -3494,12 +3467,11 @@ export class ArenaRenderer {
         const pOffY = gy * pupilOff;
 
         for (let side = -1; side <= 1; side += 2) {
-          const ex = sx + fx * eyeForward + perpX * eyeSpread * side + leanOffX;
-          const ey = sy + fy * eyeForward + perpY * eyeSpread * side + leanOffY;
+          const ex = sx + eyeSpread * side + leanOffX;
 
           // 1) White sclera + thin dark outline
           ctx.beginPath();
-          ctx.arc(ex, ey, scleraR, 0, Math.PI * 2);
+          ctx.arc(ex, eyeY, scleraR, 0, Math.PI * 2);
           ctx.fillStyle = ARENA_PALETTE.eyeSclera;
           ctx.fill();
           ctx.lineWidth = eyeStrokeW;
@@ -3508,7 +3480,7 @@ export class ArenaRenderer {
 
           // 2) Dark pupil tracking ball smoothly inside sclera bounds
           const pxEye = ex + pOffX;
-          const pyEye = ey + pOffY;
+          const pyEye = eyeY + pOffY;
           ctx.beginPath();
           ctx.arc(pxEye, pyEye, pupilR, 0, Math.PI * 2);
           ctx.fillStyle = ARENA_PALETTE.eyePupil;
@@ -3523,11 +3495,52 @@ export class ArenaRenderer {
           }
         }
       }
+
+      // Cute tiny mouth centered below the eyes (high contrast across all 15 team colors)
+      const mx = sx + leanOffX;
+      const my = sy + mouthBaseOffsetY + leanOffY;
+
+      if (isFocused) {
+        // Determined / excited tiny open mouth during kick or dash
+        const openRx = Math.max(1.8, r * 0.135);
+        const openRy = Math.max(1.5, r * 0.115);
+        ctx.beginPath();
+        ctx.ellipse(mx, my + openRy * 0.15, openRx, openRy, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#0b130e';
+        ctx.fill();
+        ctx.lineWidth = Math.max(0.85, 1.05 * s);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
+        ctx.stroke();
+
+        // Tiny inner warm tongue dot
+        ctx.beginPath();
+        ctx.ellipse(mx, my + openRy * 0.45, openRx * 0.52, openRy * 0.36, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#fb7185';
+        ctx.fill();
+      } else {
+        // Gentle tiny smile arc with subtle light contrast halo + crisp dark core
+        const arcCy = my - mouthRadius * 0.42;
+        ctx.beginPath();
+        ctx.arc(mx, arcCy, mouthRadius, Math.PI * 0.20, Math.PI * 0.80);
+        ctx.lineWidth = mouthBackingW;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(mx, arcCy, mouthRadius, Math.PI * 0.20, Math.PI * 0.80);
+        ctx.lineWidth = mouthStrokeW;
+        ctx.strokeStyle = '#09120d';
+        ctx.stroke();
+      }
+
+      // Z9.2: Head cosmetic accessory (bandana / cap / glasses / crown / headphones)
+      if (p.cosmetic !== 'none') {
+        drawPlayerCosmetic(ctx, p.cosmetic, sx, sy, r, leanOffX, leanOffY, s);
+      }
     }
 
-    if (touchedLineCap) {
-      ctx.lineCap = 'butt';
-    }
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
   }
 
   private stepRocketSparks(ball: RenderBall, ballSpeed: number, nowMs: number, dt: number): void {
@@ -4216,9 +4229,11 @@ export class ArenaRenderer {
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
 
-      // Nickname above disc (extra clearance when golden PowerShot arc is active)
+      // Nickname above disc (extra clearance when PowerShot arc or tall head cosmetic is active)
       const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.4, playerR * 0.16) : 0;
-      const nameY = sy - playerR - Math.max(7.5, playerR * 0.41) - auraClearance;
+      const cosmeticClearance = getCosmeticTopClearance(p.cosmetic, playerR);
+      const nameY =
+        sy - playerR - Math.max(7.5, playerR * 0.41) - Math.max(auraClearance, cosmeticClearance);
       ctx.lineWidth = nameOutlineW;
       ctx.lineJoin = 'round';
       ctx.strokeStyle = nameStrokeColor;
@@ -4426,7 +4441,7 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9.2):
+   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9.3):
    * - Soft, understated behind-the-goal ambient glow (zero spotlight beams / rays onto the pitch).
    * - 46-particle pre-allocated confetti ribbon & twinkling sparkle burst strictly behind the scored goal (zero GC).
    * - High contrast across all 6 field themes (classic / light_grass / futsal / ice / desert / parquet) and all 15 team presets (including GS/FB/BJK & White).

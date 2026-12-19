@@ -44,6 +44,8 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     durationSeconds: 180,
     scoreLimit: 3,
     fieldType: 'classic',
+    powerShotEnabled: true,
+    superKeeperEnabled: true,
   };
 
   const twoPlayers: MatchParticipant[] = [
@@ -275,7 +277,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('detects goals, runs celebration and post-goal countdown, and finishes at score limit', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 2 as unknown as 3, fieldType: 'classic' },
+      {
+        ...defaultSettings,
+        format: '1v1',
+        durationSeconds: 180,
+        scoreLimit: 2 as unknown as 3,
+        fieldType: 'classic',
+      },
       twoPlayers
     );
     advancePastCountdown(engine);
@@ -330,7 +338,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('enters Golden Goal overtime on tie at regulation end and finishes on next goal', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 120, scoreLimit: 3, fieldType: 'classic' },
+      { ...defaultSettings, format: '1v1', durationSeconds: 120, scoreLimit: 3, fieldType: 'classic' },
       twoPlayers
     );
     advancePastCountdown(engine);
@@ -471,7 +479,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       { id: 'b2', nickname: 'ForvetB', team: 'B' },
     ];
     const engine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      { ...defaultSettings, format: '2v2', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       fourPlayers
     );
     advancePastCountdown(engine);
@@ -594,7 +602,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
     // Case 1: 0-0 match -> mvpPlayerId is null
     const zeroEngine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
+      { ...defaultSettings, format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
       fourPlayers
     );
     const zeroSummary = zeroEngine.forceFinish(null, 'host_ended');
@@ -603,7 +611,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
     // Case 2: Equal points (3 pts each) -> winning team tie-breaker picks winner's player
     const tieWinnerEngine = new PhysicsEngine(
-      { format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
+      { ...defaultSettings, format: '2v2', durationSeconds: 180, scoreLimit: 3, fieldType: 'classic' },
       fourPlayers
     );
     advancePastCountdown(tieWinnerEngine);
@@ -650,7 +658,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('enforces post-goal kickoff rules: conceding team owns kickoff, barriers hold under dash, scoring team cannot touch/kick ball, clock pauses until touch', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      { ...defaultSettings, format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       twoPlayers
     );
     const midX = engine.field.width / 2;
@@ -843,7 +851,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
 
   it('auto-unlocks post-goal kickoff after 10s timeout (frozen during countdown, resumes clock & PowerShot, clears on early touch)', () => {
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      { ...defaultSettings, format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       twoPlayers,
       () => 0
     );
@@ -1037,7 +1045,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       return 0;
     };
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      { ...defaultSettings, format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       twoPlayers,
       deterministicRng
     );
@@ -1258,7 +1266,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     };
 
     const engine = new PhysicsEngine(
-      { format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      { ...defaultSettings, format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
       twoPlayers,
       seqRng
     );
@@ -1515,5 +1523,57 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const finishedSnap = engine.getSnapshot();
     expect(finishedSnap.superKeeperPickup).toBeNull();
     expect(finishedSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+  });
+
+  it('respects powerShotEnabled and superKeeperEnabled toggles independently and carries player cosmetics in snapshots', () => {
+    const cosmeticPlayers: MatchParticipant[] = [
+      { id: 'pA', nickname: 'OyuncuA', team: 'A', cosmetic: 'crown' },
+      { id: 'pB', nickname: 'OyuncuB', team: 'B' },
+    ];
+
+    // 1. Both disabled -> neither spawns over 35s of open play, buffs stay 0, cosmetics present
+    const bothOff = new PhysicsEngine(
+      { ...defaultSettings, powerShotEnabled: false, superKeeperEnabled: false },
+      cosmeticPlayers,
+      () => 0
+    );
+    const initialSnap = bothOff.getSnapshot();
+    expect(initialSnap.players.find((p) => p.id === 'pA')?.cosmetic).toBe('crown');
+    expect(initialSnap.players.find((p) => p.id === 'pB')?.cosmetic).toBe('none');
+
+    advancePastCountdown(bothOff);
+    for (let i = 0; i < 35 * TICK_RATE; i++) {
+      const snap = bothOff.step(FIXED_DT, 10_000 + i * 16);
+      expect(snap.powerShotPickup).toBeNull();
+      expect(snap.superKeeperPickup).toBeNull();
+      expect(snap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+      expect(snap.players.every((p) => p.powerShotRemaining === 0)).toBe(true);
+    }
+
+    // 2. Only PowerShot enabled, SuperKeeper disabled
+    const onlyPowerShot = new PhysicsEngine(
+      { ...defaultSettings, powerShotEnabled: true, superKeeperEnabled: false },
+      cosmeticPlayers,
+      () => 0
+    );
+    advancePastCountdown(onlyPowerShot);
+    advanceTicks(onlyPowerShot, 25 * TICK_RATE);
+    const psOnlySnap = onlyPowerShot.getSnapshot();
+    expect(psOnlySnap.powerShotPickup).not.toBeNull();
+    expect(psOnlySnap.superKeeperPickup).toBeNull();
+    expect(psOnlySnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+
+    // 3. Only SuperKeeper enabled, PowerShot disabled
+    const onlySuperKeeper = new PhysicsEngine(
+      { ...defaultSettings, powerShotEnabled: false, superKeeperEnabled: true },
+      cosmeticPlayers,
+      () => 0
+    );
+    advancePastCountdown(onlySuperKeeper);
+    advanceTicks(onlySuperKeeper, 25 * TICK_RATE);
+    const skOnlySnap = onlySuperKeeper.getSnapshot();
+    expect(skOnlySnap.powerShotPickup).toBeNull();
+    expect(skOnlySnap.superKeeperPickup).not.toBeNull();
+    expect(skOnlySnap.players.every((p) => p.powerShotRemaining === 0)).toBe(true);
   });
 });

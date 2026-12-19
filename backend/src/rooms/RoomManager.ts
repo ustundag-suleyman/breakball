@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  DEFAULT_COSMETIC_ID,
   DEFAULT_FIELD_TYPE,
   DEFAULT_MATCH_SETTINGS,
   DEFAULT_TEAM_COLOR_IDS,
@@ -13,8 +14,8 @@ import {
   VALIDATION,
   getFieldConfig,
   getTeamColorPreset,
+  isValidCosmeticId,
   isValidEmoteType,
-  isValidFieldType,
   isValidMatchFormat,
   isValidTeamColorId,
   normalizeRoomCode,
@@ -26,6 +27,7 @@ import {
   validateTeamName,
   type AckResponse,
   type ChatMessage,
+  type CosmeticId,
   type CreateRoomPayload,
   type ErrorCode,
   type FieldConfig,
@@ -142,6 +144,7 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
       id: p.id,
       nickname: p.nickname,
       team: p.team,
+      cosmetic: p.cosmetic,
       x: round1(p.x),
       y: round1(p.y),
       vx: round1(p.vx),
@@ -295,6 +298,8 @@ export class RoomManager {
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
         fieldType: payload.fieldType,
+        powerShotEnabled: payload.powerShotEnabled,
+        superKeeperEnabled: payload.superKeeperEnabled,
       },
       DEFAULT_MATCH_SETTINGS
     );
@@ -313,6 +318,7 @@ export class RoomManager {
       id: playerId,
       nickname: nickCheck.value,
       role: 'A',
+      cosmetic: this.resolveCosmetic(payload.cosmetic),
       isHost: true,
       ping: 0,
       joinedAt: ++this.joinSequence,
@@ -407,6 +413,7 @@ export class RoomManager {
       id: playerId,
       nickname: nickCheck.value,
       role: assignedRole,
+      cosmetic: this.resolveCosmetic(payload.cosmetic),
       isHost: false,
       ping: 0,
       joinedAt: ++this.joinSequence,
@@ -475,7 +482,10 @@ export class RoomManager {
     });
 
     const targetRoom = candidates[0].room;
-    const joined = this.joinRoom(playerId, nickCheck.value, { code: targetRoom.code });
+    const joined = this.joinRoom(playerId, nickCheck.value, {
+      code: targetRoom.code,
+      cosmetic: payload?.cosmetic,
+    });
     if (!joined.ok) {
       return joined;
     }
@@ -502,14 +512,25 @@ export class RoomManager {
       return fail('INVALID_NICKNAME', nickCheck.error ?? 'Geçersiz kullanıcı adı.');
     }
 
-    const format = payload?.format ?? '1v1';
-    if (!isValidMatchFormat(format)) {
-      return fail('INVALID_SETTINGS', 'Geçersiz maç formatı.');
-    }
-
-    const fieldType = payload?.fieldType ?? DEFAULT_FIELD_TYPE;
-    if (!isValidFieldType(fieldType)) {
-      return fail('INVALID_SETTINGS', 'Geçersiz saha tipi.');
+    const trainingFallback: MatchSettings = {
+      format: '1v1',
+      durationSeconds: 300,
+      scoreLimit: 0,
+      fieldType: DEFAULT_FIELD_TYPE,
+      powerShotEnabled: DEFAULT_MATCH_SETTINGS.powerShotEnabled,
+      superKeeperEnabled: DEFAULT_MATCH_SETTINGS.superKeeperEnabled,
+    };
+    const settingsCheck = validateMatchSettings(
+      {
+        format: payload?.format,
+        fieldType: payload?.fieldType,
+        powerShotEnabled: payload?.powerShotEnabled,
+        superKeeperEnabled: payload?.superKeeperEnabled,
+      },
+      trainingFallback
+    );
+    if (!settingsCheck.valid) {
+      return fail('INVALID_SETTINGS', settingsCheck.error ?? 'Geçersiz maç ayarları.');
     }
 
     // Leave any previous room cleanly before starting solo training
@@ -523,6 +544,7 @@ export class RoomManager {
       id: playerId,
       nickname: nickCheck.value,
       role: 'A',
+      cosmetic: this.resolveCosmetic(payload?.cosmetic),
       isHost: true,
       ping: 0,
       joinedAt: ++this.joinSequence,
@@ -536,12 +558,7 @@ export class RoomManager {
       activeMatchIsTraining: true,
       status: 'waiting',
       hostId: playerId,
-      settings: {
-        format,
-        durationSeconds: 300,
-        scoreLimit: 0,
-        fieldType,
-      },
+      settings: settingsCheck.value,
       teams: this.createDefaultTeams(),
       players: new Map([[playerId, hostPlayer]]),
       chatHistory: [],
@@ -707,12 +724,16 @@ export class RoomManager {
     }
 
     const prevFieldType = room.settings.fieldType;
+    const prevPowerShotEnabled = room.settings.powerShotEnabled;
+    const prevSuperKeeperEnabled = room.settings.superKeeperEnabled;
     const settingsCheck = validateMatchSettings(
       {
         format: payload.format,
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
         fieldType: payload.fieldType,
+        powerShotEnabled: payload.powerShotEnabled,
+        superKeeperEnabled: payload.superKeeperEnabled,
       },
       room.settings
     );
@@ -730,6 +751,18 @@ export class RoomManager {
       this.pushSystemMessage(
         room,
         `Saha tipi ${FIELD_TYPE_LABELS[room.settings.fieldType]} olarak değiştirildi.`
+      );
+    }
+    if (room.settings.powerShotEnabled !== prevPowerShotEnabled) {
+      this.pushSystemMessage(
+        room,
+        `Süper Şut: ${room.settings.powerShotEnabled ? 'Aktif' : 'Pasif'}`
+      );
+    }
+    if (room.settings.superKeeperEnabled !== prevSuperKeeperEnabled) {
+      this.pushSystemMessage(
+        room,
+        `Süper Kalkan: ${room.settings.superKeeperEnabled ? 'Aktif' : 'Pasif'}`
       );
     }
 
@@ -1104,6 +1137,38 @@ export class RoomManager {
     return ok({ nickname: check.value });
   }
 
+  public updatePlayerCosmetic(
+    playerId: string,
+    rawCosmetic: unknown
+  ): AckResponse<{ cosmetic: CosmeticId }> {
+    if (!isValidCosmeticId(rawCosmetic)) {
+      return fail('INVALID_COSMETIC', 'Geçersiz kozmetik seçimi.');
+    }
+
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return ok({ cosmetic: rawCosmetic });
+    }
+
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken kozmetik değiştirilemez.');
+    }
+
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+
+    if (player.cosmetic === rawCosmetic) {
+      return ok({ cosmetic: rawCosmetic });
+    }
+
+    player.cosmetic = rawCosmetic;
+    this.emitRoomStateChanged(room);
+
+    return ok({ cosmetic: rawCosmetic });
+  }
+
   public updatePlayerPing(playerId: string, pingMs: number): void {
     const room = this.getPlayerRoom(playerId);
     if (!room) return;
@@ -1264,8 +1329,18 @@ export class RoomManager {
     const teamB = this.getPlayersByRole(room, 'B').sort((a, b) => a.joinedAt - b.joinedAt);
 
     const participants: MatchParticipant[] = [
-      ...teamA.map((p) => ({ id: p.id, nickname: p.nickname, team: 'A' as const })),
-      ...teamB.map((p) => ({ id: p.id, nickname: p.nickname, team: 'B' as const })),
+      ...teamA.map((p) => ({
+        id: p.id,
+        nickname: p.nickname,
+        team: 'A' as const,
+        cosmetic: p.cosmetic,
+      })),
+      ...teamB.map((p) => ({
+        id: p.id,
+        nickname: p.nickname,
+        team: 'B' as const,
+        cosmetic: p.cosmetic,
+      })),
     ];
 
     this.stopMatchLoop(room);
@@ -1615,6 +1690,10 @@ export class RoomManager {
       chatHistory: room.chatHistory.map((m) => ({ ...m })),
       createdAt: room.createdAt,
     };
+  }
+
+  private resolveCosmetic(rawCosmetic: unknown): CosmeticId {
+    return isValidCosmeticId(rawCosmetic) ? rawCosmetic : DEFAULT_COSMETIC_ID;
   }
 
   private emitRoomStateChanged(room: InternalRoom): void {

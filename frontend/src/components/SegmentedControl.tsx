@@ -1,12 +1,12 @@
 import type { KeyboardEvent } from 'react';
 
-export interface SegmentedOption<T extends string | number> {
+export interface SegmentedOption<T extends string | number | boolean> {
   value: T;
   label: string;
   title?: string;
 }
 
-interface SegmentedControlProps<T extends string | number> {
+interface SegmentedControlProps<T extends string | number | boolean> {
   ariaLabel: string;
   options: readonly SegmentedOption<T>[];
   value: T;
@@ -15,7 +15,7 @@ interface SegmentedControlProps<T extends string | number> {
   disabled?: boolean;
 }
 
-export function SegmentedControl<T extends string | number>({
+export function SegmentedControl<T extends string | number | boolean>({
   ariaLabel,
   options,
   value,

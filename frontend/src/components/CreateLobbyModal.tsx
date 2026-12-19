@@ -15,7 +15,7 @@ import {
 } from '@breakball/shared';
 import { Modal } from './Modal.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
-import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon } from './Icons.tsx';
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon, ShieldIcon, ZapIcon } from './Icons.tsx';
 import { FIELD_THEMES } from '../game/arenaPalette.ts';
 import {
   formatDurationLabel,
@@ -33,6 +33,8 @@ interface CreateLobbyModalProps {
     fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
+    powerShotEnabled: boolean;
+    superKeeperEnabled: boolean;
     password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
 }
@@ -47,6 +49,38 @@ const SCORE_SEG_OPTIONS = SCORE_LIMIT_OPTIONS.map((s) => ({
   label: s === 0 ? '∞' : `${s}`,
   title: formatScoreLimitLabel(s),
 }));
+const POWERUP_TOGGLE_OPTIONS = [
+  { value: true, label: 'Aktif' },
+  { value: false, label: 'Pasif' },
+] as const;
+
+const PARQUET_PREVIEW_ROWS: readonly (readonly { w: number; color: string }[])[] = [
+  [
+    { w: 34, color: '#d6aa6b' },
+    { w: 38, color: '#c69553' },
+    { w: 28, color: '#ddb375' },
+  ],
+  [
+    { w: 22, color: '#ce9f5e' },
+    { w: 42, color: '#d2a463' },
+    { w: 36, color: '#c18f4d' },
+  ],
+  [
+    { w: 40, color: '#c69553' },
+    { w: 30, color: '#ddb375' },
+    { w: 30, color: '#ce9f5e' },
+  ],
+  [
+    { w: 26, color: '#d2a463' },
+    { w: 40, color: '#c18f4d' },
+    { w: 34, color: '#d6aa6b' },
+  ],
+  [
+    { w: 36, color: '#ddb375' },
+    { w: 34, color: '#ce9f5e' },
+    { w: 30, color: '#c69553' },
+  ],
+];
 
 export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLobbyModalProps) {
   const [name, setName] = useState('');
@@ -57,6 +91,12 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
   );
   const [scoreLimit, setScoreLimit] = useState<ScoreLimitOption>(
     DEFAULT_MATCH_SETTINGS.scoreLimit
+  );
+  const [powerShotEnabled, setPowerShotEnabled] = useState<boolean>(
+    DEFAULT_MATCH_SETTINGS.powerShotEnabled
+  );
+  const [superKeeperEnabled, setSuperKeeperEnabled] = useState<boolean>(
+    DEFAULT_MATCH_SETTINGS.superKeeperEnabled
   );
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -72,6 +112,8 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
       setFieldType(DEFAULT_MATCH_SETTINGS.fieldType);
       setDurationSeconds(DEFAULT_MATCH_SETTINGS.durationSeconds);
       setScoreLimit(DEFAULT_MATCH_SETTINGS.scoreLimit);
+      setPowerShotEnabled(DEFAULT_MATCH_SETTINGS.powerShotEnabled);
+      setSuperKeeperEnabled(DEFAULT_MATCH_SETTINGS.superKeeperEnabled);
       setPassword('');
       setShowPassword(false);
       setNameError(null);
@@ -119,6 +161,8 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
       fieldType,
       durationSeconds,
       scoreLimit,
+      powerShotEnabled,
+      superKeeperEnabled,
       password: passCheck.value ?? undefined,
     });
 
@@ -227,16 +271,35 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
                   onKeyDown={(e) => handleFieldTypeKeyDown(e, idx)}
                 >
                   <div className="field-type-preview" data-field={ft} aria-hidden="true">
-                    {[0, 1, 2, 3, 4].map((stripeIdx) => (
-                      <span
-                        key={stripeIdx}
-                        className="field-type-preview-stripe"
-                        style={{
-                          backgroundColor:
-                            stripeIdx % 2 === 0 ? theme.surfaceA : theme.surfaceB,
-                        }}
-                      />
-                    ))}
+                    {ft === 'parquet' ? (
+                      <div className="field-type-preview-parquet">
+                        {PARQUET_PREVIEW_ROWS.map((row, rowIdx) => (
+                          <div key={rowIdx} className="field-type-preview-parquet-row">
+                            {row.map((plank, pIdx) => (
+                              <span
+                                key={pIdx}
+                                className="field-type-preview-parquet-plank"
+                                style={{
+                                  width: `${plank.w}%`,
+                                  backgroundColor: plank.color,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      [0, 1, 2, 3, 4].map((stripeIdx) => (
+                        <span
+                          key={stripeIdx}
+                          className="field-type-preview-stripe"
+                          style={{
+                            backgroundColor:
+                              stripeIdx % 2 === 0 ? theme.surfaceA : theme.surfaceB,
+                          }}
+                        />
+                      ))
+                    )}
                     <span
                       className="field-type-preview-midline"
                       style={{ backgroundColor: theme.line }}
@@ -285,6 +348,41 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
               onChange={setScoreLimit}
               disabled={submitting}
             />
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Süper Güçler</span>
+          <div className="modal-two-col">
+            <div className="powerup-toggle-card">
+              <span className="powerup-toggle-title is-powershot">
+                <ZapIcon size={13} />
+                Süper Şut
+              </span>
+              <SegmentedControl
+                ariaLabel="Süper Şut"
+                compact
+                options={POWERUP_TOGGLE_OPTIONS}
+                value={powerShotEnabled}
+                onChange={setPowerShotEnabled}
+                disabled={submitting}
+              />
+            </div>
+
+            <div className="powerup-toggle-card">
+              <span className="powerup-toggle-title is-superkeeper">
+                <ShieldIcon size={13} />
+                Süper Kalkan
+              </span>
+              <SegmentedControl
+                ariaLabel="Süper Kalkan"
+                compact
+                options={POWERUP_TOGGLE_OPTIONS}
+                value={superKeeperEnabled}
+                onChange={setSuperKeeperEnabled}
+                disabled={submitting}
+              />
+            </div>
           </div>
         </div>
 

@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   APP_VERSION,
+  COSMETIC_IDS,
+  DEFAULT_COSMETIC_ID,
+  DEFAULT_MATCH_SETTINGS,
   EMOTE_TYPES,
   FIELD_TYPES,
   RATE_LIMITS,
   TEAM_COLOR_PRESETS,
+  isValidCosmeticId,
   isValidEmoteType,
   isValidFieldType,
   isValidTeamColorId,
   sanitizePlainText,
+  validateMatchSettings,
   validateNickname,
   validateRoomName,
   validateTeamName,
@@ -42,7 +47,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.9.2');
+    expect(APP_VERSION).toBe('v0.9.3');
     expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);
@@ -76,6 +81,39 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(isValidEmoteType('cry')).toBe(false);
     expect(isValidEmoteType(null)).toBe(false);
     expect(isValidEmoteType(123)).toBe(false);
+
+    expect(DEFAULT_COSMETIC_ID).toBe('none');
+    expect(COSMETIC_IDS).toEqual(['none', 'bandana', 'cap', 'glasses', 'crown', 'headphones']);
+    for (const cosmetic of COSMETIC_IDS) {
+      expect(isValidCosmeticId(cosmetic)).toBe(true);
+    }
+    expect(isValidCosmeticId('hat')).toBe(false);
+    expect(isValidCosmeticId(null)).toBe(false);
+    expect(isValidCosmeticId(42)).toBe(false);
+
+    expect(DEFAULT_MATCH_SETTINGS.powerShotEnabled).toBe(true);
+    expect(DEFAULT_MATCH_SETTINGS.superKeeperEnabled).toBe(true);
+    const validPowers = validateMatchSettings(
+      { powerShotEnabled: false, superKeeperEnabled: true },
+      DEFAULT_MATCH_SETTINGS
+    );
+    expect(validPowers.valid).toBe(true);
+    expect(validPowers.value.powerShotEnabled).toBe(false);
+    expect(validPowers.value.superKeeperEnabled).toBe(true);
+
+    const invalidPowerShot = validateMatchSettings(
+      { powerShotEnabled: 'yes' as unknown as boolean },
+      DEFAULT_MATCH_SETTINGS
+    );
+    expect(invalidPowerShot.valid).toBe(false);
+    expect(invalidPowerShot.error).toBe('Geçersiz süper güç ayarı.');
+
+    const invalidSuperKeeper = validateMatchSettings(
+      { superKeeperEnabled: 1 as unknown as boolean },
+      DEFAULT_MATCH_SETTINGS
+    );
+    expect(invalidSuperKeeper.valid).toBe(false);
+    expect(invalidSuperKeeper.error).toBe('Geçersiz süper güç ayarı.');
   });
 
   it('enforces chat spam interval and sliding window limits', () => {

@@ -37,6 +37,7 @@ export interface TeamConfig {
 export type RoomTeams = Record<TeamId, TeamConfig>;
 
 export type PlayerRole = TeamId | 'spectator';
+export type CosmeticId = 'none' | 'bandana' | 'cap' | 'glasses' | 'crown' | 'headphones';
 export type EmoteType = 'laugh' | 'angry' | 'surprised';
 export type MatchFormat = '1v1' | '2v2' | '3v3';
 export type FieldType = 'classic' | 'light_grass' | 'futsal' | 'ice' | 'desert' | 'parquet';
@@ -84,6 +85,8 @@ export interface MatchSettings {
   /** 0 means unlimited (Limitsiz) */
   scoreLimit: ScoreLimitOption;
   fieldType: FieldType;
+  powerShotEnabled: boolean;
+  superKeeperEnabled: boolean;
 }
 
 export interface PlayerInput {
@@ -105,6 +108,7 @@ export interface PlayerLobbyState {
   id: string;
   nickname: string;
   role: PlayerRole;
+  cosmetic: CosmeticId;
   isHost: boolean;
   ping: number;
   joinedAt: number;
@@ -114,6 +118,7 @@ export interface PlayerPhysicsState {
   id: string;
   nickname: string;
   team: TeamId;
+  cosmetic: CosmeticId;
   x: number;
   y: number;
   vx: number;
@@ -318,6 +323,7 @@ export interface MatchEndSummary {
 
 export type ErrorCode =
   | 'INVALID_NICKNAME'
+  | 'INVALID_COSMETIC'
   | 'INVALID_ROOM_NAME'
   | 'INVALID_TEAM_NAME'
   | 'INVALID_TEAM_COLOR'

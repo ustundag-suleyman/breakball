@@ -1,6 +1,7 @@
 import type {
   AckCallback,
   ChatMessage,
+  CosmeticId,
   EmoteType,
   ErrorCode,
   FieldConfig,
@@ -23,29 +24,37 @@ import type {
 
 export interface CreateRoomPayload {
   nickname?: string;
+  cosmetic?: CosmeticId;
   name: string;
   format: MatchFormat;
   password?: string;
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
   fieldType?: FieldType;
+  powerShotEnabled?: boolean;
+  superKeeperEnabled?: boolean;
 }
 
 export interface JoinRoomPayload {
   nickname?: string;
+  cosmetic?: CosmeticId;
   code: string;
   password?: string;
 }
 
 export interface QuickMatchPayload {
   nickname?: string;
+  cosmetic?: CosmeticId;
   format: MatchFormat;
 }
 
 export interface StartTrainingPayload {
   nickname: string;
+  cosmetic?: CosmeticId;
   format?: MatchFormat;
   fieldType?: FieldType;
+  powerShotEnabled?: boolean;
+  superKeeperEnabled?: boolean;
 }
 
 export interface UpdateSettingsPayload {
@@ -54,6 +63,8 @@ export interface UpdateSettingsPayload {
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
   fieldType?: FieldType;
+  powerShotEnabled?: boolean;
+  superKeeperEnabled?: boolean;
 }
 
 export interface UpdateTeamPayload {
@@ -67,6 +78,12 @@ export interface ClientToServerEvents {
   'player:set_nickname': (
     payload: { nickname: string },
     ack?: AckCallback<{ nickname: string }>
+  ) => void;
+
+  /** Set or update the client's validated head cosmetic */
+  'player:set_cosmetic': (
+    payload: { cosmetic: CosmeticId },
+    ack?: AckCallback<{ cosmetic: CosmeticId }>
   ) => void;
 
   /** Fetch current list of active rooms */
@@ -214,5 +231,6 @@ export interface InterServerEvents {
 export interface SocketData {
   playerId: string;
   nickname: string | null;
+  cosmetic: CosmeticId;
   roomCode: string | null;
 }
