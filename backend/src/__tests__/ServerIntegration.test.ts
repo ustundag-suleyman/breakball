@@ -63,7 +63,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9.1');
+    expect(healthJson.version).toBe('v0.9.2');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -1228,5 +1228,79 @@ describe('Breakball Express + Socket.IO integration', () => {
     });
     expect(inMatchRename.ok).toBe(false);
     if (!inMatchRename.ok) expect(inMatchRename.error.code).toBe('MATCH_IN_PROGRESS');
+  });
+
+  it('supports v0.9.2 light_grass (Açık Çim) field type on room create, lobby update, and solo training over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const updaterClient = await connectClient(port);
+    const trainClient = await connectClient(port);
+    clients.push(hostClient, updaterClient, trainClient);
+
+    // 1. Create room directly with 'light_grass'
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'AcikCimHost', name: 'Açık Çim Kupası', format: '1v1', fieldType: 'light_grass' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    expect(createRes.data.room.settings.fieldType).toBe('light_grass');
+
+    // 2. Create classic room, then switch to 'light_grass' in lobby -> emits system message 'Açık Çim'
+    const classicRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        updaterClient.emit(
+          'room:create',
+          { nickname: 'SahaSecen', name: 'Saha Testi', format: '1v1', fieldType: 'classic' },
+          resolve
+        );
+      }
+    );
+    expect(classicRes.ok).toBe(true);
+    if (!classicRes.ok) return;
+
+    const systemChatPromise = new Promise<{ senderRole: string; text: string }>((resolve) => {
+      updaterClient.once('chat:message', resolve);
+    });
+
+    const updateRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      updaterClient.emit('room:update_settings', { fieldType: 'light_grass' }, resolve);
+    });
+    expect(updateRes.ok).toBe(true);
+
+    const systemMsg = await systemChatPromise;
+    expect(systemMsg.senderRole).toBe('system');
+    expect(systemMsg.text).toBe('Saha tipi Açık Çim olarak değiştirildi.');
+    expect(server.roomManager.getRoomState(classicRes.data.room.code)?.settings.fieldType).toBe(
+      'light_grass'
+    );
+
+    // 3. Start solo training with 'light_grass'
+    const trainRes = await new Promise<
+      AckResponse<{
+        room: RoomState;
+        playerId: string;
+        field: FieldConfig;
+        snapshot: MatchSnapshot;
+      }>
+    >((resolve) => {
+      trainClient.emit(
+        'room:start_training',
+        { nickname: 'AcikCimTek', format: '1v1', fieldType: 'light_grass' },
+        resolve
+      );
+    });
+    expect(trainRes.ok).toBe(true);
+    if (trainRes.ok) {
+      expect(trainRes.data.room.isTraining).toBe(true);
+      expect(trainRes.data.room.settings.fieldType).toBe('light_grass');
+    }
   });
 });

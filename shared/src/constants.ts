@@ -11,7 +11,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.1';
+export const APP_VERSION = 'v0.9.2';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -47,6 +47,7 @@ export const SCORE_LIMIT_OPTIONS: readonly ScoreLimitOption[] = [3, 5, 0] as con
 export const DEFAULT_FIELD_TYPE: FieldType = 'classic';
 export const FIELD_TYPES: readonly FieldType[] = [
   'classic',
+  'light_grass',
   'futsal',
   'ice',
   'desert',

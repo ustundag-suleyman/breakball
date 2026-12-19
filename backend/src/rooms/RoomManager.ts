@@ -177,6 +177,7 @@ export interface RoomManagerOptions {
 
 const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   classic: 'Klasik Çim',
+  light_grass: 'Açık Çim',
   futsal: 'Salon Futsal',
   ice: 'Buz Arenası',
   desert: 'Çöl Arenası',

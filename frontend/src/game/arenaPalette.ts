@@ -28,9 +28,11 @@ export interface FieldTheme {
   /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
   iceSheen?: string;
   iceCreaseTint?: string;
-  /** Açık/sıcak zeminler ('desert', 'parquet') için ek kontrast & doku alanları */
+  /** Açık/sıcak zeminler ('light_grass', 'desert', 'parquet') için ek kontrast & doku alanları */
   isLightSurface?: boolean;
   lineBacking?: string;
+  grassSunSheen?: string;
+  grassMowSheen?: string;
   desertRipple?: string;
   desertRippleHighlight?: string;
   parquetSeam?: string;
@@ -62,6 +64,33 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     ballStroke: '#102016',
     adBoardBg: 'rgba(246, 248, 252, 0.95)',
     adBoardBorder: 'rgba(12, 26, 18, 0.72)',
+  },
+  light_grass: {
+    id: 'light_grass',
+    label: 'Açık Çim',
+    shortLabel: 'Açık Çim',
+    tagline: 'Gündüz Çimi',
+    badgeDot: '#5cc852',
+    voidBg: '#112113',
+    vignetteCenter: 'rgba(72, 148, 68, 0.24)',
+    vignetteEdge: 'rgba(9, 20, 11, 0.64)',
+    wallBg: '#274c28',
+    wallBorder: '#4c8649',
+    surfaceA: '#4d9f48',
+    surfaceB: '#44913f',
+    line: 'rgba(255, 255, 255, 0.84)',
+    lineStrong: 'rgba(255, 255, 255, 0.96)',
+    lineBacking: 'rgba(16, 44, 18, 0.32)',
+    floodlightCenter: 'rgba(255, 252, 224, 0.14)',
+    floodlightEdge: 'rgba(255, 252, 224, 0)',
+    post: '#ffffff',
+    postStroke: '#102412',
+    ballStroke: '#0e2010',
+    adBoardBg: 'rgba(248, 252, 248, 0.96)',
+    adBoardBorder: 'rgba(18, 44, 20, 0.84)',
+    isLightSurface: true,
+    grassSunSheen: 'rgba(255, 253, 226, 0.085)',
+    grassMowSheen: 'rgba(232, 255, 214, 0.05)',
   },
   futsal: {
     id: 'futsal',
@@ -176,17 +205,24 @@ export function getFieldTheme(fieldType?: FieldType): FieldTheme {
 
 export const ARENA_PALETTE = {
   localRing: '#34e073',
+  localRingLightSurface: '#9bffbe',
+  localRingLightBacking: 'rgba(9, 24, 12, 0.88)',
   localRingStroke: '#00B444',
 
   // Daha Belirgin Sıkı Space Vuruş Halkası (shadowBlur YOK)
   kickHaloLocal: 'rgba(52, 224, 115, 0.36)',
+  kickHaloLocalLight: 'rgba(10, 28, 14, 0.44)',
   kickRingLocal: 'rgba(110, 252, 160, 0.94)',
+  kickRingLocalLight: 'rgba(155, 255, 190, 0.98)',
   kickInnerEdgeLocal: 'rgba(255, 255, 255, 0.72)',
+  kickInnerEdgeLocalLight: 'rgba(255, 255, 255, 0.92)',
   kickHaloOther: 'rgba(238, 247, 241, 0.28)',
   kickHaloOtherLight: 'rgba(24, 15, 8, 0.34)',
   kickRingOther: 'rgba(248, 250, 252, 0.84)',
   kickRingOtherLight: 'rgba(255, 255, 255, 0.96)',
   kickShockwave: '#34e073',
+  kickShockwaveLight: '#d8ffe6',
+  kickShockwaveLightBacking: 'rgba(10, 28, 14, 0.48)',
 
   // PowerShot (Güçlü Şut) Altın-Kehribar Efekt Renkleri (shadowBlur YOK)
   powerShotPrimary: '#f59e0b',
@@ -211,7 +247,7 @@ export const ARENA_PALETTE = {
   superKeeperBadgeBorder: 'rgba(45, 212, 191, 0.78)',
   superKeeperBadgeText: '#d1fae5',
 
-  // Santra Bariyeri Renkleri (3 saha temasında yüksek kontrast, shadowBlur YOK)
+  // Santra Bariyeri Renkleri (6 saha temasında yüksek kontrast, shadowBlur YOK)
   kickoffBarrierBacking: 'rgba(5, 10, 14, 0.44)',
   kickoffLockedFill: 'rgba(6, 12, 18, 0.28)',
   kickoffLockedStroke: 'rgba(248, 250, 252, 0.76)',
@@ -223,12 +259,14 @@ export const ARENA_PALETTE = {
   eyeGlint: 'rgba(255, 255, 255, 0.90)',
 
   dashFullLocal: '#34e073',
+  dashFullLocalLight: '#82ffae',
   dashFullOther: '#eef7f1',
   dashRecharging: 'rgba(52, 224, 115, 0.48)',
+  dashRechargingLight: 'rgba(130, 255, 174, 0.78)',
   dashEmpty: 'rgba(230, 248, 237, 0.18)',
-  dashEmptyLight: 'rgba(24, 15, 8, 0.38)',
+  dashEmptyLight: 'rgba(14, 24, 16, 0.50)',
   dashTrackStroke: 'rgba(5, 12, 8, 0.80)',
-  dashTrackStrokeLight: 'rgba(16, 10, 4, 0.92)',
+  dashTrackStrokeLight: 'rgba(10, 20, 12, 0.95)',
 
   ballFill: '#f8fafc',
   ballHighlight: 'rgba(255, 255, 255, 0.88)',

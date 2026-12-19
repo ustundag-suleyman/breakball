@@ -737,7 +737,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!blockedVote.ok) expect(blockedVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
   });
 
-  it('supports 5 field types (classic, futsal, ice, desert, parquet) on create, host update, and training, rejecting invalid fieldType', () => {
+  it('supports 6 field types (classic, light_grass, futsal, ice, desert, parquet) on create, host update, and training, rejecting invalid fieldType', () => {
     const onRoomStateChanged = vi.fn();
     const onRoomsChanged = vi.fn();
     const manager = new RoomManager({
@@ -752,7 +752,19 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(defaultRoom.data.room.settings.fieldType).toBe('classic');
     expect(manager.getRoomSummary(defaultRoom.data.room.code)?.settings.fieldType).toBe('classic');
 
-    // 2. Explicit 'futsal', 'desert', and 'parquet' field types on create
+    // 2. Explicit 'light_grass', 'futsal', 'desert', and 'parquet' field types on create
+    const lightGrassRoom = manager.createRoom('u6', 'Kaptan6', {
+      name: 'Açık Çim Arenası',
+      format: '1v1',
+      fieldType: 'light_grass',
+    });
+    expect(lightGrassRoom.ok).toBe(true);
+    if (!lightGrassRoom.ok) return;
+    expect(lightGrassRoom.data.room.settings.fieldType).toBe('light_grass');
+    expect(manager.getRoomSummary(lightGrassRoom.data.room.code)?.settings.fieldType).toBe(
+      'light_grass'
+    );
+
     const futsalRoom = manager.createRoom('u2', 'Kaptan2', {
       name: 'Futsal Salonu',
       format: '2v2',
@@ -826,13 +838,31 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
         ?.chatHistory.some((m) => m.senderRole === 'system' && m.text.includes('Parke Saha'))
     ).toBe(true);
 
+    const updateLightGrass = manager.updateSettings('u2', { fieldType: 'light_grass' });
+    expect(updateLightGrass.ok).toBe(true);
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('light_grass');
+    expect(
+      manager
+        .getRoomState(futsalRoom.data.room.code)
+        ?.chatHistory.some((m) => m.senderRole === 'system' && m.text.includes('Açık Çim'))
+    ).toBe(true);
+
     // 5. Invalid fieldType rejected on updateSettings
     const invalidUpdate = manager.updateSettings('u2', { fieldType: 'mud' as FieldType });
     expect(invalidUpdate.ok).toBe(false);
     if (!invalidUpdate.ok) expect(invalidUpdate.error.code).toBe('INVALID_SETTINGS');
-    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('parquet');
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('light_grass');
 
-    // 6. Solo training supports 'desert' and 'parquet'
+    // 6. Solo training supports 'light_grass', 'desert', and 'parquet'
+    const lightGrassTraining = manager.startTraining('tr_light_grass', 'AcikCimAntrenor', {
+      format: '1v1',
+      fieldType: 'light_grass',
+    });
+    expect(lightGrassTraining.ok).toBe(true);
+    if (lightGrassTraining.ok) {
+      expect(lightGrassTraining.data.room.settings.fieldType).toBe('light_grass');
+    }
+
     const desertTraining = manager.startTraining('tr_desert', 'ColAntrenor', {
       format: '1v1',
       fieldType: 'desert',

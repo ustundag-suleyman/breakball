@@ -274,11 +274,11 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9.1):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9.2):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
- * - Cached offscreen static pitch for 5 themes: classic / futsal / ice / desert / parquet + image LED ad boards (Z0-Z4)
+ * - Cached offscreen static pitch for 6 themes: classic / light_grass / futsal / ice / desert / parquet + image LED ad boards (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
@@ -1382,7 +1382,33 @@ export class ArenaRenderer {
     }
 
     // Theme-specific static surface textures (zero hot-loop runtime cost)
-    if (this.fieldType === 'futsal' && theme.plankSeam) {
+    if (this.fieldType === 'light_grass') {
+      // Subtle daytime stadium checkered-mow sheen & diagonal afternoon sunlight bands (cached statically)
+      if (theme.grassMowSheen) {
+        const horizBands = 6;
+        const bandH = ph / horizBands;
+        ctx.fillStyle = theme.grassMowSheen;
+        for (let r = 0; r < horizBands; r += 2) {
+          ctx.fillRect(px, py + r * bandH, pw, bandH);
+        }
+      }
+      if (theme.grassSunSheen) {
+        ctx.fillStyle = theme.grassSunSheen;
+        const skew = ph * 0.34;
+        const bandW = pw * 0.16;
+        const starts = [0.06, 0.44, 0.80];
+        for (let i = 0; i < starts.length; i++) {
+          const bx0 = px + pw * starts[i];
+          ctx.beginPath();
+          ctx.moveTo(bx0, py);
+          ctx.lineTo(bx0 + bandW, py);
+          ctx.lineTo(bx0 + bandW - skew, py + ph);
+          ctx.lineTo(bx0 - skew, py + ph);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else if (this.fieldType === 'futsal' && theme.plankSeam) {
       const plankH = Math.max(24, 55 * s);
       ctx.strokeStyle = theme.plankSeam;
       ctx.lineWidth = 1;
@@ -2632,7 +2658,7 @@ export class ArenaRenderer {
     ctx.fillStyle = ARENA_PALETTE.kickoffLockedFill;
     ctx.fill();
 
-    // Backing stroke for readability across classic / futsal / ice themes
+    // Backing stroke for readability across all 6 field themes
     ctx.beginPath();
     ctx.arc(cx, cy, ccr, lockedStart, lockedEnd);
     ctx.strokeStyle = ARENA_PALETTE.kickoffBarrierBacking;
@@ -2768,6 +2794,7 @@ export class ArenaRenderer {
     }
 
     // Z6 Crisp Kick Shockwaves (165ms, ease-out, playerRadius+3.5 -> playerRadius+19, NO shadowBlur)
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
     for (let i = 0; i < this.kickShockwaves.length; i++) {
       const wave = this.kickShockwaves[i];
       const progress = clamp((nowMs - wave.createdAt) / 165, 0, 1);
@@ -2777,10 +2804,23 @@ export class ArenaRenderer {
       if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(wave.x, m);
       const sy = this.worldToScreenY(wave.y, m);
+      const ringW = Math.max(1.0, lerp(wave.isPowerShot ? 3.8 : 3.0, 1.0, progress) * s);
       ctx.save();
+      if (isLight) {
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = ARENA_PALETTE.kickShockwaveLightBacking;
+        ctx.lineWidth = ringW + Math.max(1.8, 2.2 * s);
+        ctx.beginPath();
+        ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = wave.isPowerShot ? ARENA_PALETTE.powerShotBright : ARENA_PALETTE.kickShockwave;
-      ctx.lineWidth = Math.max(1.0, lerp(wave.isPowerShot ? 3.8 : 3.0, 1.0, progress) * s);
+      ctx.strokeStyle = wave.isPowerShot
+        ? ARENA_PALETTE.powerShotBright
+        : isLight
+          ? ARENA_PALETTE.kickShockwaveLight
+          : ARENA_PALETTE.kickShockwave;
+      ctx.lineWidth = ringW;
       ctx.beginPath();
       ctx.arc(sx, sy, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -2948,7 +2988,8 @@ export class ArenaRenderer {
     const orbY = sy + bobY;
 
     // Soft ground shadow
-    ctx.fillStyle = ARENA_PALETTE.shadow;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    ctx.fillStyle = isLight ? ARENA_PALETTE.shadowLightSurface : ARENA_PALETTE.shadow;
     ctx.beginPath();
     ctx.ellipse(sx, sy + 3.0 * s, r * (0.94 - pulse * 0.08), r * 0.68, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -3017,7 +3058,8 @@ export class ArenaRenderer {
     const orbY = sy + bobY;
 
     // Soft ground shadow
-    ctx.fillStyle = ARENA_PALETTE.shadow;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    ctx.fillStyle = isLight ? ARENA_PALETTE.shadowLightSurface : ARENA_PALETTE.shadow;
     ctx.beginPath();
     ctx.ellipse(sx, sy + 3.0 * s, r * (0.94 - pulse * 0.08), r * 0.68, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -3143,7 +3185,7 @@ export class ArenaRenderer {
 
   /**
    * Z8 Prominent Tight 3-Layer Space Kick Ring (playerRadius + 1.8..4.5px).
-   * Strictly NO shadowBlur and NO fill to preserve 60-240 Hz fluidity across all 3 field themes.
+   * Strictly NO shadowBlur and NO fill to preserve 60-240 Hz fluidity across all 6 field themes.
    */
   private drawKickRings(
     ctx: CanvasRenderingContext2D,
@@ -3169,12 +3211,14 @@ export class ArenaRenderer {
       const isLocal = p.id === this.localPlayerId;
       const hasPowerShot = p.powerShotRemaining > 0;
 
-      // Layer 1: Prominent soft outer halo
+      // Layer 1: Prominent soft outer halo (dark contrast halo on light surfaces for daytime grass clarity)
       ctx.lineWidth = outerWidth;
       ctx.strokeStyle = hasPowerShot
         ? ARENA_PALETTE.powerShotKickHalo
         : isLocal
-          ? ARENA_PALETTE.kickHaloLocal
+          ? isLight
+            ? ARENA_PALETTE.kickHaloLocalLight
+            : ARENA_PALETTE.kickHaloLocal
           : isLight
             ? ARENA_PALETTE.kickHaloOtherLight
             : ARENA_PALETTE.kickHaloOther;
@@ -3187,7 +3231,9 @@ export class ArenaRenderer {
       ctx.strokeStyle = hasPowerShot
         ? ARENA_PALETTE.powerShotKickRing
         : isLocal
-          ? ARENA_PALETTE.kickRingLocal
+          ? isLight
+            ? ARENA_PALETTE.kickRingLocalLight
+            : ARENA_PALETTE.kickRingLocal
           : isLight
             ? ARENA_PALETTE.kickRingOtherLight
             : ARENA_PALETTE.kickRingOther;
@@ -3198,7 +3244,9 @@ export class ArenaRenderer {
       // Layer 3 (local player only): Crisp white inner spark edge
       if (isLocal) {
         ctx.lineWidth = innerWidth;
-        ctx.strokeStyle = ARENA_PALETTE.kickInnerEdgeLocal;
+        ctx.strokeStyle = isLight
+          ? ARENA_PALETTE.kickInnerEdgeLocalLight
+          : ARENA_PALETTE.kickInnerEdgeLocal;
         ctx.beginPath();
         ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
         ctx.stroke();
@@ -3242,8 +3290,10 @@ export class ArenaRenderer {
   ): void {
     const s = m.scale;
     const r = PHYSICS.playerRadius * s;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
     const localRingW = Math.max(1.5, 1.8 * s);
-    const localRingR = r + 2.5 * s;
+    const localRingBackingW = localRingW + Math.max(2.0, 2.4 * s);
+    const localRingR = r + (isLight ? 2.8 : 2.5) * s;
 
     const eyeForward = r * 0.34;
     const eyeSpread = r * 0.29;
@@ -3282,9 +3332,17 @@ export class ArenaRenderer {
       }
 
       // Subtle local player identity ring only when kick ring is not already wrapping the edge
+      // On bright surfaces (light_grass / desert / parquet), pair with a dark backing ring for crisp contrast
       if (isLocal && !p.kickActive) {
+        if (isLight) {
+          ctx.lineWidth = localRingBackingW;
+          ctx.strokeStyle = ARENA_PALETTE.localRingLightBacking;
+          ctx.beginPath();
+          ctx.arc(sx, sy, localRingR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.lineWidth = localRingW;
-        ctx.strokeStyle = ARENA_PALETTE.localRing;
+        ctx.strokeStyle = isLight ? ARENA_PALETTE.localRingLightSurface : ARENA_PALETTE.localRing;
         ctx.beginPath();
         ctx.arc(sx, sy, localRingR, 0, Math.PI * 2);
         ctx.stroke();
@@ -4101,6 +4159,7 @@ export class ArenaRenderer {
     drawPost(f.width, goalBottom);
 
     // Bounce post glow ring
+    const isLight = Boolean(theme.isLightSurface);
     for (let i = 0; i < this.postFlashes.length; i++) {
       const flash = this.postFlashes[i];
       const progress = clamp((nowMs - flash.createdAt) / 220, 0, 1);
@@ -4108,12 +4167,21 @@ export class ArenaRenderer {
       if (alpha <= 0.01) continue;
       const sx = this.worldToScreenX(flash.x, m);
       const sy = this.worldToScreenY(flash.y, m);
+      const ringR = postR + (4 + progress * 10) * s;
       ctx.save();
+      if (isLight) {
+        ctx.globalAlpha = alpha * 0.82;
+        ctx.strokeStyle = ARENA_PALETTE.localRingLightBacking;
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = ARENA_PALETTE.localRing;
+      ctx.strokeStyle = isLight ? ARENA_PALETTE.localRingLightSurface : ARENA_PALETTE.localRing;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(sx, sy, postR + (4 + progress * 10) * s, 0, Math.PI * 2);
+      ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -4132,8 +4200,11 @@ export class ArenaRenderer {
     const nameOutlineW = isLight ? 3.8 : 3;
     const nameStrokeColor = isLight ? ARENA_PALETTE.nameShadowLightSurface : ARENA_PALETTE.nameShadow;
     const nameFillColor = isLight ? ARENA_PALETTE.nameTextLightSurface : ARENA_PALETTE.nameText;
+    const dashFullLocalColor = isLight ? ARENA_PALETTE.dashFullLocalLight : ARENA_PALETTE.dashFullLocal;
+    const dashRechargingColor = isLight ? ARENA_PALETTE.dashRechargingLight : ARENA_PALETTE.dashRecharging;
     const dashEmptyColor = isLight ? ARENA_PALETTE.dashEmptyLight : ARENA_PALETTE.dashEmpty;
     const dashStrokeColor = isLight ? ARENA_PALETTE.dashTrackStrokeLight : ARENA_PALETTE.dashTrackStroke;
+    const dashStrokeW = isLight ? 1.7 : 1.2;
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
@@ -4163,9 +4234,9 @@ export class ArenaRenderer {
         if (i < p.dashCharges) {
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
-          ctx.fillStyle = isLocal ? ARENA_PALETTE.dashFullLocal : ARENA_PALETTE.dashFullOther;
+          ctx.fillStyle = isLocal ? dashFullLocalColor : ARENA_PALETTE.dashFullOther;
           ctx.fill();
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = dashStrokeW;
           ctx.strokeStyle = dashStrokeColor;
           ctx.stroke();
         } else if (i === p.dashCharges && p.dashCharges < PHYSICS.dashMaxCharges) {
@@ -4188,11 +4259,11 @@ export class ArenaRenderer {
               -Math.PI / 2 + prog * Math.PI * 2
             );
             ctx.closePath();
-            ctx.fillStyle = ARENA_PALETTE.dashRecharging;
+            ctx.fillStyle = dashRechargingColor;
             ctx.fill();
           }
 
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = dashStrokeW;
           ctx.strokeStyle = dashStrokeColor;
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
@@ -4202,7 +4273,7 @@ export class ArenaRenderer {
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
           ctx.fillStyle = dashEmptyColor;
           ctx.fill();
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = dashStrokeW;
           ctx.strokeStyle = dashStrokeColor;
           ctx.stroke();
         }
@@ -4355,10 +4426,10 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9.1):
+   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9.2):
    * - Soft, understated behind-the-goal ambient glow (zero spotlight beams / rays onto the pitch).
    * - 46-particle pre-allocated confetti ribbon & twinkling sparkle burst strictly behind the scored goal (zero GC).
-   * - High contrast across all 5 field themes (classic / futsal / ice / desert / parquet) and all 15 team presets (including GS/FB/BJK & White).
+   * - High contrast across all 6 field themes (classic / light_grass / futsal / ice / desert / parquet) and all 15 team presets (including GS/FB/BJK & White).
    * - Strictly zero shadowBlur; calm steady soft behind-goal glow under prefers-reduced-motion.
    */
   private drawGoalBanner(

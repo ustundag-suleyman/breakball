@@ -1084,6 +1084,25 @@ button {
   display: flex;
 }
 
+.field-type-preview[data-field="light_grass"]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      125deg,
+      rgba(255, 253, 224, 0.22) 0%,
+      rgba(255, 253, 224, 0.04) 44%,
+      rgba(22, 62, 24, 0.12) 100%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(232, 255, 214, 0.09) 0 11px,
+      transparent 11px 22px
+    );
+  pointer-events: none;
+}
+
 .field-type-preview[data-field="parquet"]::after {
   content: '';
   position: absolute;
@@ -1944,10 +1963,11 @@ button {
 
 .lobby-setting-item-field .segmented {
   grid-auto-columns: max-content;
+  max-width: 100%;
 }
 
 .lobby-setting-item-field .segmented-compact .segmented-btn {
-  padding: 0 9px;
+  padding: 0 8px;
   font-size: 12px;
   white-space: nowrap;
 }
@@ -3118,14 +3138,20 @@ button {
     gap: 8px;
   }
 
+  .lobby-setting-item-field {
+    width: 100%;
+  }
+
   .lobby-setting-item-field .segmented {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
   }
 
   .lobby-setting-item-field .segmented-compact .segmented-btn {
-    flex: 1 1 auto;
-    padding: 0 8px;
+    padding: 0 6px;
+    font-size: 11.5px;
   }
 
   .stats-table thead th.col-team,
