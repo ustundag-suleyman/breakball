@@ -266,6 +266,7 @@ export function RoomPage({
             room={currentRoom}
             playerId={playerId}
             chatMessages={chatMessages}
+            onNicknameChange={onNicknameChange}
             onLeave={() => void handleLeave()}
           />
         )}

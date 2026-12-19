@@ -27,6 +27,7 @@ import { SegmentedControl } from './SegmentedControl.tsx';
 import { BrandMark } from './BrandMark.tsx';
 import { TeamColorPicker } from './TeamColorPicker.tsx';
 import { InlineTeamNameEditor } from './InlineTeamNameEditor.tsx';
+import { InlineNicknameEditor } from './InlineNicknameEditor.tsx';
 import { FIELD_THEMES, getFieldTheme } from '../game/arenaPalette.ts';
 import {
   AlertIcon,
@@ -53,6 +54,7 @@ interface WaitingLobbyViewProps {
   room: RoomState;
   playerId: string;
   chatMessages: ChatMessage[];
+  onNicknameChange: (next: string) => void;
   onLeave: () => void;
 }
 
@@ -75,9 +77,11 @@ export function WaitingLobbyView({
   room,
   playerId,
   chatMessages,
+  onNicknameChange,
   onLeave,
 }: WaitingLobbyViewProps) {
   const {
+    setServerNickname,
     switchRole,
     updateSettings,
     updateTeam,
@@ -202,6 +206,19 @@ export function WaitingLobbyView({
     return { ok: true };
   };
 
+  const handleUpdateNickname = async (
+    nextNickname: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await setServerNickname(nextNickname);
+    if (!res.ok) {
+      pushToast(res.error.message, 'warning');
+      return { ok: false, error: res.error.message };
+    }
+    onNicknameChange(res.data.nickname);
+    pushToast('Kullanıcı adın güncellendi', 'success');
+    return { ok: true };
+  };
+
   const handleStartMatch = async () => {
     if (!canStart || startingMode !== null) return;
     setStartingMode('match');
@@ -252,22 +269,32 @@ export function WaitingLobbyView({
 
     return (
       <div key={player.id} className={`player-row${isSelf ? ' is-self' : ''}`}>
-        <div className="player-row-top">
-          <div className="player-ident">
-            <span className={`team-dot ${dotClass}`} aria-hidden="true" />
-            <span className="player-nick">{player.nickname}</span>
-            {isSelf && <span className="player-self-tag">(Sen)</span>}
-            {player.isHost && (
-              <span className="host-badge" title="Oda Yöneticisi">
-                <CrownIcon size={11} />
-                Host
-              </span>
+        {isSelf ? (
+          <InlineNicknameEditor
+            nickname={player.nickname}
+            dotClass={dotClass}
+            isHost={player.isHost}
+            ping={player.ping}
+            canEdit={room.status === 'waiting'}
+            onSave={handleUpdateNickname}
+          />
+        ) : (
+          <div className="player-row-top">
+            <div className="player-ident">
+              <span className={`team-dot ${dotClass}`} aria-hidden="true" />
+              <span className="player-nick">{player.nickname}</span>
+              {player.isHost && (
+                <span className="host-badge" title="Oda Yöneticisi">
+                  <CrownIcon size={11} />
+                  Host
+                </span>
+              )}
+            </div>
+            {player.ping > 0 && (
+              <span className="player-ping-mini tabular-nums">{player.ping} ms</span>
             )}
           </div>
-          {player.ping > 0 && (
-            <span className="player-ping-mini tabular-nums">{player.ping} ms</span>
-          )}
-        </div>
+        )}
 
         {isHost && (
           <>
@@ -698,7 +725,7 @@ export function WaitingLobbyView({
                 />
               </div>
 
-              <div className="lobby-setting-item">
+              <div className="lobby-setting-item lobby-setting-item-field">
                 <span className="lobby-setting-label">Saha</span>
                 <SegmentedControl
                   ariaLabel="Saha Tipi"

@@ -274,11 +274,11 @@ function traceRegularPolygonPath(
 }
 
 /**
- * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9):
+ * High-performance 60-240 Hz HTML5 2D Arena Renderer (v0.9.1):
  * - Zero shadowBlur in hot render loop
  * - Pre-rendered single/dual-color player disc (r=19.95), 2-layer classic soccer ball (r=11.73),
  *   PowerShot & SuperKeeper pickup orbs, and vector emote sprites
- * - Cached offscreen static pitch for 3 themes: classic / futsal / ice + image LED ad boards (Z0-Z4)
+ * - Cached offscreen static pitch for 5 themes: classic / futsal / ice / desert / parquet + image LED ad boards (Z0-Z4)
  * - Dynamic 1D spring-mass elastic goal nets (Z5), post-goal kickoff barrier & SuperKeeper goal shield barriers
  * - PowerShot 10s countdown aura & multi-layer rocket flame trail with pooled ember sparks
  * - Prominent 3-layer Space kick ring (Z8), expressive animated 2-eye characters (Z9), and emotes (Z12)
@@ -1422,6 +1422,111 @@ export class ArenaRenderer {
         ctx.fillRect(px, penY, penW, penH);
         ctx.fillRect(px + pw - penW, penY, penW, penH);
       }
+    } else if (this.fieldType === 'desert') {
+      // Soft wind-swept desert sand ripples & warm sunlit dune crests (cached statically)
+      const rippleRows = 11;
+      const rowStep = ph / rippleRows;
+      const waveAmp = Math.max(5, 9 * s);
+      const segs = 6;
+      const segW = pw / segs;
+
+      if (theme.desertRipple) {
+        ctx.strokeStyle = theme.desertRipple;
+        ctx.lineWidth = Math.max(1.5, 2.2 * s);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let r = 0; r < rippleRows; r++) {
+          const baseY = py + (r + 0.5) * rowStep;
+          const phaseShift = (r % 2) * (segW * 0.45);
+          ctx.moveTo(px - segW * 0.5, baseY);
+          for (let j = 0; j <= segs + 1; j++) {
+            const xMid = px + j * segW - phaseShift;
+            const xEnd = xMid + segW * 0.5;
+            const dir = (j + r) % 2 === 0 ? -1 : 1;
+            ctx.quadraticCurveTo(xMid, baseY + dir * waveAmp, xEnd, baseY);
+          }
+        }
+        ctx.stroke();
+      }
+
+      if (theme.desertRippleHighlight) {
+        ctx.strokeStyle = theme.desertRippleHighlight;
+        ctx.lineWidth = Math.max(1.0, 1.5 * s);
+        ctx.beginPath();
+        for (let r = 0; r < rippleRows; r++) {
+          const baseY = py + (r + 0.5) * rowStep - Math.max(1.5, 2.2 * s);
+          const phaseShift = (r % 2) * (segW * 0.45);
+          ctx.moveTo(px - segW * 0.5, baseY);
+          for (let j = 0; j <= segs + 1; j++) {
+            const xMid = px + j * segW - phaseShift;
+            const xEnd = xMid + segW * 0.5;
+            const dir = (j + r) % 2 === 0 ? -1 : 1;
+            ctx.quadraticCurveTo(xMid, baseY + dir * waveAmp, xEnd, baseY);
+          }
+        }
+        ctx.stroke();
+      }
+    } else if (this.fieldType === 'parquet') {
+      // Staggered light hardwood gymnasium parquet floorboards + satin court varnish sheen
+      const boardCols = stripes * 2;
+      const boardW = pw / boardCols;
+      const plankH = Math.max(24, 52 * s);
+
+      for (let c = 0; c < boardCols; c++) {
+        const bx = px + c * boardW;
+        const yStagger = ((c * 3) % 4) * (plankH * 0.25);
+        let rowIdx = 0;
+        for (let y = py - yStagger; y < py + ph; y += plankH) {
+          const toneHash = (c * 7 + rowIdx * 13) % 5;
+          if (toneHash === 0 && theme.parquetToneA) {
+            ctx.fillStyle = theme.parquetToneA;
+            ctx.fillRect(bx, y, boardW, plankH);
+          } else if (toneHash === 2 && theme.parquetToneB) {
+            ctx.fillStyle = theme.parquetToneB;
+            ctx.fillRect(bx, y, boardW, plankH);
+          }
+          rowIdx++;
+        }
+      }
+
+      if (theme.parquetSeam) {
+        ctx.strokeStyle = theme.parquetSeam;
+        ctx.lineWidth = Math.max(0.85, 1.05 * s);
+        ctx.beginPath();
+        // Vertical board seams
+        for (let c = 1; c < boardCols; c++) {
+          const bx = px + c * boardW;
+          ctx.moveTo(bx, py);
+          ctx.lineTo(bx, py + ph);
+        }
+        // Staggered horizontal plank end-joints
+        for (let c = 0; c < boardCols; c++) {
+          const bx = px + c * boardW;
+          const yStagger = ((c * 3) % 4) * (plankH * 0.25);
+          for (let y = py + (plankH - yStagger); y < py + ph; y += plankH) {
+            ctx.moveTo(bx, y);
+            ctx.lineTo(bx + boardW, y);
+          }
+        }
+        ctx.stroke();
+      }
+
+      if (theme.parquetSheen) {
+        ctx.fillStyle = theme.parquetSheen;
+        const skew = ph * 0.36;
+        const bandW = pw * 0.14;
+        const starts = [0.12, 0.48, 0.80];
+        for (let i = 0; i < starts.length; i++) {
+          const bx0 = px + pw * starts[i];
+          ctx.beginPath();
+          ctx.moveTo(bx0, py);
+          ctx.lineTo(bx0 + bandW, py);
+          ctx.lineTo(bx0 + bandW - skew, py + ph);
+          ctx.lineTo(bx0 - skew, py + ph);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
     }
 
     // Z3: 4 corner stadium floodlights matched to field theme
@@ -1442,28 +1547,42 @@ export class ArenaRenderer {
 
     // Z4: Pitch lines inside clipped surface
     const lineW = Math.max(1.5, 2 * s);
-    ctx.strokeStyle = theme.line;
-    ctx.lineWidth = lineW;
-
-    // Center line
-    ctx.beginPath();
-    ctx.moveTo(px + pw / 2, py);
-    ctx.lineTo(px + pw / 2, py + ph);
-    ctx.stroke();
-
-    // Center circle
-    ctx.beginPath();
-    ctx.arc(px + pw / 2, py + ph / 2, f.centerCircleRadius * s, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Left & right penalty areas
     const penW = f.penaltyAreaWidth * s;
     const penH = f.penaltyAreaHeight * s;
     const penY = py + (ph - penH) / 2;
-    ctx.strokeRect(px, penY, penW, penH);
-    ctx.strokeRect(px + pw - penW, penY, penW, penH);
+
+    const strokeInnerPitchLines = (strokeStyle: string, width: number) => {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = width;
+
+      // Center line
+      ctx.beginPath();
+      ctx.moveTo(px + pw / 2, py);
+      ctx.lineTo(px + pw / 2, py + ph);
+      ctx.stroke();
+
+      // Center circle
+      ctx.beginPath();
+      ctx.arc(px + pw / 2, py + ph / 2, f.centerCircleRadius * s, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Left & right penalty areas
+      ctx.strokeRect(px, penY, penW, penH);
+      ctx.strokeRect(px + pw - penW, penY, penW, penH);
+    };
+
+    if (theme.lineBacking) {
+      strokeInnerPitchLines(theme.lineBacking, lineW + Math.max(1.6, 2.0 * s));
+    }
+    strokeInnerPitchLines(theme.line, lineW);
 
     // Center spot
+    if (theme.lineBacking) {
+      ctx.fillStyle = theme.lineBacking;
+      ctx.beginPath();
+      ctx.arc(px + pw / 2, py + ph / 2, Math.max(4.2, 5.2 * s), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = theme.lineStrong;
     ctx.beginPath();
     ctx.arc(px + pw / 2, py + ph / 2, Math.max(3, 4 * s), 0, Math.PI * 2);
@@ -1473,32 +1592,51 @@ export class ArenaRenderer {
 
     // Outer pitch boundary stroke (skipping goal openings cleanly)
     const cr = f.cornerRadius * s;
-    ctx.strokeStyle = theme.line;
-    ctx.lineWidth = Math.max(1.5, 2 * s);
-    ctx.beginPath();
-    ctx.moveTo(px, goalY);
-    ctx.lineTo(px, py + cr);
-    ctx.quadraticCurveTo(px, py, px + cr, py);
-    ctx.lineTo(px + pw - cr, py);
-    ctx.quadraticCurveTo(px + pw, py, px + pw, py + cr);
-    ctx.lineTo(px + pw, goalY);
+    const traceOuterPitchBoundary = () => {
+      ctx.beginPath();
+      ctx.moveTo(px, goalY);
+      ctx.lineTo(px, py + cr);
+      ctx.quadraticCurveTo(px, py, px + cr, py);
+      ctx.lineTo(px + pw - cr, py);
+      ctx.quadraticCurveTo(px + pw, py, px + pw, py + cr);
+      ctx.lineTo(px + pw, goalY);
 
-    ctx.moveTo(px + pw, goalY + gw);
-    ctx.lineTo(px + pw, py + ph - cr);
-    ctx.quadraticCurveTo(px + pw, py + ph, px + pw - cr, py + ph);
-    ctx.lineTo(px + cr, py + ph);
-    ctx.quadraticCurveTo(px, py + ph, px, py + ph - cr);
-    ctx.lineTo(px, goalY + gw);
+      ctx.moveTo(px + pw, goalY + gw);
+      ctx.lineTo(px + pw, py + ph - cr);
+      ctx.quadraticCurveTo(px + pw, py + ph, px + pw - cr, py + ph);
+      ctx.lineTo(px + cr, py + ph);
+      ctx.quadraticCurveTo(px, py + ph, px, py + ph - cr);
+      ctx.lineTo(px, goalY + gw);
+    };
+
+    if (theme.lineBacking) {
+      ctx.strokeStyle = theme.lineBacking;
+      ctx.lineWidth = lineW + Math.max(1.6, 2.0 * s);
+      traceOuterPitchBoundary();
+      ctx.stroke();
+    }
+    ctx.strokeStyle = theme.line;
+    ctx.lineWidth = lineW;
+    traceOuterPitchBoundary();
     ctx.stroke();
 
     // Crisp goal lines
+    const traceGoalLines = () => {
+      ctx.beginPath();
+      ctx.moveTo(px, goalY);
+      ctx.lineTo(px, goalY + gw);
+      ctx.moveTo(px + pw, goalY);
+      ctx.lineTo(px + pw, goalY + gw);
+    };
+    if (theme.lineBacking) {
+      ctx.strokeStyle = theme.lineBacking;
+      ctx.lineWidth = lineW + Math.max(1.6, 2.0 * s);
+      traceGoalLines();
+      ctx.stroke();
+    }
     ctx.strokeStyle = theme.lineStrong;
-    ctx.lineWidth = Math.max(1.5, 2 * s);
-    ctx.beginPath();
-    ctx.moveTo(px, goalY);
-    ctx.lineTo(px, goalY + gw);
-    ctx.moveTo(px + pw, goalY);
-    ctx.lineTo(px + pw, goalY + gw);
+    ctx.lineWidth = lineW;
+    traceGoalLines();
     ctx.stroke();
 
     // Z4.5: Perimeter stadium ad boards behind goal lines beside each goal (cached statically)
@@ -1643,10 +1781,11 @@ export class ArenaRenderer {
     }
 
     const theme = getFieldTheme(this.fieldType);
-    this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor, theme.postStroke);
-    this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor, theme.postStroke);
+    const isLight = Boolean(theme.isLightSurface);
+    this.playerSpriteA = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamAColor, theme.postStroke, isLight);
+    this.playerSpriteB = this.createPlayerDiscSprite(m.scale, m.dpr, this.teamBColor, theme.postStroke, isLight);
     this.ballPatternSprite = this.createBallPatternSprite(m.scale, m.dpr);
-    this.ballShadingSprite = this.createBallShadingSprite(m.scale, m.dpr, theme.ballStroke);
+    this.ballShadingSprite = this.createBallShadingSprite(m.scale, m.dpr, theme.ballStroke, isLight);
     this.powerShotSprite = this.createPowerShotSprite(m.scale, m.dpr, theme.ballStroke);
     this.superKeeperSprite = this.createSuperKeeperSprite(m.scale, m.dpr, theme.ballStroke);
     this.emoteSpriteLaugh = this.createEmoteSprite(m.scale, m.dpr, 'laugh');
@@ -1659,7 +1798,8 @@ export class ArenaRenderer {
     scale: number,
     dpr: number,
     preset: TeamColorPreset,
-    outerStroke: string
+    outerStroke: string,
+    isLightSurface = false
   ): CachedSprite | null {
     const r = PHYSICS.playerRadius * scale;
     const pad = Math.ceil(4 * scale + 3);
@@ -1742,8 +1882,8 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
-    // Outer dark separation border
-    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    // Outer dark separation border (slightly bolder on warm/light pitches for crisp 15-color readability)
+    ctx.lineWidth = isLightSurface ? Math.max(1.75, 2.2 * scale) : Math.max(1.2, 1.5 * scale);
     ctx.strokeStyle = outerStroke;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -1994,10 +2134,11 @@ export class ArenaRenderer {
   private createBallShadingSprite(
     scale: number,
     dpr: number,
-    ballStroke: string
+    ballStroke: string,
+    isLightSurface = false
   ): CachedSprite | null {
     const r = PHYSICS.ballRadius * scale;
-    const strokeW = Math.max(1.4, 1.85 * scale);
+    const strokeW = isLightSurface ? Math.max(1.75, 2.25 * scale) : Math.max(1.4, 1.85 * scale);
     const pad = Math.ceil(strokeW + 3 * scale + 2);
     const halfSize = Math.ceil(r + pad);
     const logicalSize = halfSize * 2;
@@ -2756,7 +2897,8 @@ export class ArenaRenderer {
     const s = m.scale;
     const playerR = PHYSICS.playerRadius * s;
     const ballR = PHYSICS.ballRadius * s;
-    ctx.fillStyle = ARENA_PALETTE.shadow;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    ctx.fillStyle = isLight ? ARENA_PALETTE.shadowLightSurface : ARENA_PALETTE.shadow;
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -3010,6 +3152,7 @@ export class ArenaRenderer {
     nowMs: number
   ): void {
     const s = m.scale;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
     const breathe = this.reducedMotion ? 0 : Math.sin(nowMs * 0.008) * 0.75 * s;
     const outerR = (PHYSICS.playerRadius + 4.5) * s + breathe;
     const mainR = (PHYSICS.playerRadius + 3.0) * s + breathe * 0.65;
@@ -3032,7 +3175,9 @@ export class ArenaRenderer {
         ? ARENA_PALETTE.powerShotKickHalo
         : isLocal
           ? ARENA_PALETTE.kickHaloLocal
-          : ARENA_PALETTE.kickHaloOther;
+          : isLight
+            ? ARENA_PALETTE.kickHaloOtherLight
+            : ARENA_PALETTE.kickHaloOther;
       ctx.beginPath();
       ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
       ctx.stroke();
@@ -3043,7 +3188,9 @@ export class ArenaRenderer {
         ? ARENA_PALETTE.powerShotKickRing
         : isLocal
           ? ARENA_PALETTE.kickRingLocal
-          : ARENA_PALETTE.kickRingOther;
+          : isLight
+            ? ARENA_PALETTE.kickRingOtherLight
+            : ARENA_PALETTE.kickRingOther;
       ctx.beginPath();
       ctx.arc(sx, sy, mainR, 0, Math.PI * 2);
       ctx.stroke();
@@ -3981,6 +4128,12 @@ export class ArenaRenderer {
     const playerR = PHYSICS.playerRadius * s;
     const dotR = Math.max(2.5, playerR * 0.152);
     const dotGap = dotR * 2.8;
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    const nameOutlineW = isLight ? 3.8 : 3;
+    const nameStrokeColor = isLight ? ARENA_PALETTE.nameShadowLightSurface : ARENA_PALETTE.nameShadow;
+    const nameFillColor = isLight ? ARENA_PALETTE.nameTextLightSurface : ARENA_PALETTE.nameText;
+    const dashEmptyColor = isLight ? ARENA_PALETTE.dashEmptyLight : ARENA_PALETTE.dashEmpty;
+    const dashStrokeColor = isLight ? ARENA_PALETTE.dashTrackStrokeLight : ARENA_PALETTE.dashTrackStroke;
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
@@ -3995,11 +4148,11 @@ export class ArenaRenderer {
       // Nickname above disc (extra clearance when golden PowerShot arc is active)
       const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.4, playerR * 0.16) : 0;
       const nameY = sy - playerR - Math.max(7.5, playerR * 0.41) - auraClearance;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = nameOutlineW;
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = ARENA_PALETTE.nameShadow;
+      ctx.strokeStyle = nameStrokeColor;
       ctx.strokeText(p.nickname, sx, nameY);
-      ctx.fillStyle = ARENA_PALETTE.nameText;
+      ctx.fillStyle = nameFillColor;
       ctx.fillText(p.nickname, sx, nameY);
 
       // 3 Dash Charge Dots below disc
@@ -4013,13 +4166,13 @@ export class ArenaRenderer {
           ctx.fillStyle = isLocal ? ARENA_PALETTE.dashFullLocal : ARENA_PALETTE.dashFullOther;
           ctx.fill();
           ctx.lineWidth = 1.2;
-          ctx.strokeStyle = ARENA_PALETTE.dashTrackStroke;
+          ctx.strokeStyle = dashStrokeColor;
           ctx.stroke();
         } else if (i === p.dashCharges && p.dashCharges < PHYSICS.dashMaxCharges) {
           // Base empty track
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
-          ctx.fillStyle = ARENA_PALETTE.dashEmpty;
+          ctx.fillStyle = dashEmptyColor;
           ctx.fill();
 
           // Clockwise recharge wedge starting at 12 o'clock
@@ -4040,17 +4193,17 @@ export class ArenaRenderer {
           }
 
           ctx.lineWidth = 1.2;
-          ctx.strokeStyle = ARENA_PALETTE.dashTrackStroke;
+          ctx.strokeStyle = dashStrokeColor;
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
           ctx.stroke();
         } else {
           ctx.beginPath();
           ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2);
-          ctx.fillStyle = ARENA_PALETTE.dashEmpty;
+          ctx.fillStyle = dashEmptyColor;
           ctx.fill();
           ctx.lineWidth = 1.2;
-          ctx.strokeStyle = ARENA_PALETTE.dashTrackStroke;
+          ctx.strokeStyle = dashStrokeColor;
           ctx.stroke();
         }
       }
@@ -4202,10 +4355,10 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9):
+   * Z12.5 Behind-goal celebration glow & pooled confetti/sparkles (v0.9.1):
    * - Soft, understated behind-the-goal ambient glow (zero spotlight beams / rays onto the pitch).
    * - 46-particle pre-allocated confetti ribbon & twinkling sparkle burst strictly behind the scored goal (zero GC).
-   * - High contrast across classic / futsal / ice and all 15 team presets (including GS/FB/BJK & White).
+   * - High contrast across all 5 field themes (classic / futsal / ice / desert / parquet) and all 15 team presets (including GS/FB/BJK & White).
    * - Strictly zero shadowBlur; calm steady soft behind-goal glow under prefers-reduced-motion.
    */
   private drawGoalBanner(

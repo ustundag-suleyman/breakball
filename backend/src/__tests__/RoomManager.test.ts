@@ -737,7 +737,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!blockedVote.ok) expect(blockedVote.error.code).toBe('REMATCH_NOT_AVAILABLE');
   });
 
-  it('supports 3 field types (classic, futsal, ice) on create and host update, rejecting invalid fieldType', () => {
+  it('supports 5 field types (classic, futsal, ice, desert, parquet) on create, host update, and training, rejecting invalid fieldType', () => {
     const onRoomStateChanged = vi.fn();
     const onRoomsChanged = vi.fn();
     const manager = new RoomManager({
@@ -752,7 +752,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(defaultRoom.data.room.settings.fieldType).toBe('classic');
     expect(manager.getRoomSummary(defaultRoom.data.room.code)?.settings.fieldType).toBe('classic');
 
-    // 2. Explicit 'futsal' and 'ice' field types on create
+    // 2. Explicit 'futsal', 'desert', and 'parquet' field types on create
     const futsalRoom = manager.createRoom('u2', 'Kaptan2', {
       name: 'Futsal Salonu',
       format: '2v2',
@@ -762,6 +762,26 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!futsalRoom.ok) return;
     expect(futsalRoom.data.room.settings.fieldType).toBe('futsal');
     expect(manager.getRoomSummary(futsalRoom.data.room.code)?.settings.fieldType).toBe('futsal');
+
+    const desertRoom = manager.createRoom('u4', 'Kaptan4', {
+      name: 'Çöl Kupası',
+      format: '1v1',
+      fieldType: 'desert',
+    });
+    expect(desertRoom.ok).toBe(true);
+    if (!desertRoom.ok) return;
+    expect(desertRoom.data.room.settings.fieldType).toBe('desert');
+    expect(manager.getRoomSummary(desertRoom.data.room.code)?.settings.fieldType).toBe('desert');
+
+    const parquetRoom = manager.createRoom('u5', 'Kaptan5', {
+      name: 'Parke Ligi',
+      format: '2v2',
+      fieldType: 'parquet',
+    });
+    expect(parquetRoom.ok).toBe(true);
+    if (!parquetRoom.ok) return;
+    expect(parquetRoom.data.room.settings.fieldType).toBe('parquet');
+    expect(manager.getRoomSummary(parquetRoom.data.room.code)?.settings.fieldType).toBe('parquet');
 
     // 3. Invalid fieldType rejected on create
     const invalidCreate = manager.createRoom('u3', 'Kaptan3', {
@@ -788,11 +808,142 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       )
     ).toBe(true);
 
+    const updateDesert = manager.updateSettings('u2', { fieldType: 'desert' });
+    expect(updateDesert.ok).toBe(true);
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('desert');
+    expect(
+      manager
+        .getRoomState(futsalRoom.data.room.code)
+        ?.chatHistory.some((m) => m.senderRole === 'system' && m.text.includes('Çöl Arenası'))
+    ).toBe(true);
+
+    const updateParquet = manager.updateSettings('u2', { fieldType: 'parquet' });
+    expect(updateParquet.ok).toBe(true);
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('parquet');
+    expect(
+      manager
+        .getRoomState(futsalRoom.data.room.code)
+        ?.chatHistory.some((m) => m.senderRole === 'system' && m.text.includes('Parke Saha'))
+    ).toBe(true);
+
     // 5. Invalid fieldType rejected on updateSettings
     const invalidUpdate = manager.updateSettings('u2', { fieldType: 'mud' as FieldType });
     expect(invalidUpdate.ok).toBe(false);
     if (!invalidUpdate.ok) expect(invalidUpdate.error.code).toBe('INVALID_SETTINGS');
-    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('ice');
+    expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('parquet');
+
+    // 6. Solo training supports 'desert' and 'parquet'
+    const desertTraining = manager.startTraining('tr_desert', 'ColAntrenor', {
+      format: '1v1',
+      fieldType: 'desert',
+    });
+    expect(desertTraining.ok).toBe(true);
+    if (desertTraining.ok) {
+      expect(desertTraining.data.room.settings.fieldType).toBe('desert');
+    }
+
+    const parquetTraining = manager.startTraining('tr_parquet', 'ParkeAntrenor', {
+      format: '1v1',
+      fieldType: 'parquet',
+    });
+    expect(parquetTraining.ok).toBe(true);
+    if (parquetTraining.ok) {
+      expect(parquetTraining.data.room.settings.fieldType).toBe('parquet');
+    }
+  });
+
+  it('updates player nickname outside rooms and in waiting lobbies, rejecting invalid names and active matches', () => {
+    const onRoomStateChanged = vi.fn();
+    const onRoomsChanged = vi.fn();
+    const onChatMessage = vi.fn();
+    const manager = new RoomManager({
+      enableGameLoop: false,
+      hooks: { onRoomStateChanged, onRoomsChanged, onChatMessage },
+    });
+
+    // 1. Outside room: valid & invalid nicknames
+    const outsideBad = manager.updatePlayerNickname('free1', 'x');
+    expect(outsideBad.ok).toBe(false);
+    if (!outsideBad.ok) expect(outsideBad.error.code).toBe('INVALID_NICKNAME');
+
+    const outsideOk = manager.updatePlayerNickname('free1', '  SerbestOyuncu  ');
+    expect(outsideOk.ok).toBe(true);
+    if (outsideOk.ok) expect(outsideOk.data.nickname).toBe('SerbestOyuncu');
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
+    expect(onRoomsChanged).not.toHaveBeenCalled();
+    expect(onChatMessage).not.toHaveBeenCalled();
+
+    // 2. Create room and add a guest
+    const created = manager.createRoom('host', 'EskiHost', { name: 'Isim Odasi', format: '1v1' });
+    if (!created.ok) throw new Error('failed');
+    const code = created.data.room.code;
+    manager.joinRoom('guest', 'EskiMisafir', { code });
+
+    onRoomStateChanged.mockClear();
+    onRoomsChanged.mockClear();
+    onChatMessage.mockClear();
+
+    // 3. Unchanged nickname in waiting lobby -> no extra broadcasts or system messages
+    const noopGuest = manager.updatePlayerNickname('guest', '  EskiMisafir  ');
+    expect(noopGuest.ok).toBe(true);
+    if (noopGuest.ok) expect(noopGuest.data.nickname).toBe('EskiMisafir');
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
+    expect(onRoomsChanged).not.toHaveBeenCalled();
+    expect(onChatMessage).not.toHaveBeenCalled();
+
+    // 4. Guest changes nickname in waiting lobby -> room:state + system chat, no rooms:updated
+    const guestRename = manager.updatePlayerNickname('guest', 'YeniMisafir');
+    expect(guestRename.ok).toBe(true);
+    if (guestRename.ok) expect(guestRename.data.nickname).toBe('YeniMisafir');
+    expect(onRoomStateChanged).toHaveBeenCalledTimes(1);
+    expect(onRoomsChanged).not.toHaveBeenCalled();
+    expect(onChatMessage).toHaveBeenCalledTimes(1);
+    expect(onChatMessage.mock.calls[0][1]).toMatchObject({
+      senderRole: 'system',
+      text: 'EskiMisafir adını YeniMisafir olarak değiştirdi.',
+    });
+    expect(manager.getRoomState(code)?.players.find((p) => p.id === 'guest')?.nickname).toBe(
+      'YeniMisafir'
+    );
+
+    // 5. Host changes nickname in waiting lobby -> room:state + system chat + rooms:updated (hostNickname updated)
+    onRoomStateChanged.mockClear();
+    onRoomsChanged.mockClear();
+    onChatMessage.mockClear();
+
+    const hostRename = manager.updatePlayerNickname('host', 'YeniHost');
+    expect(hostRename.ok).toBe(true);
+    if (hostRename.ok) expect(hostRename.data.nickname).toBe('YeniHost');
+    expect(onRoomStateChanged).toHaveBeenCalledTimes(1);
+    expect(onRoomsChanged).toHaveBeenCalledTimes(1);
+    expect(onChatMessage).toHaveBeenCalledTimes(1);
+    expect(onChatMessage.mock.calls[0][1]).toMatchObject({
+      senderRole: 'system',
+      text: 'EskiHost adını YeniHost olarak değiştirdi.',
+    });
+    expect(manager.getRoomSummary(code)?.hostNickname).toBe('YeniHost');
+    expect(onRoomsChanged.mock.calls[0][0][0]?.hostNickname).toBe('YeniHost');
+
+    // 6. Invalid nickname in waiting lobby -> INVALID_NICKNAME, state unchanged
+    onRoomStateChanged.mockClear();
+    const badLobbyNick = manager.updatePlayerNickname('host', '<script>bad</script>');
+    expect(badLobbyNick.ok).toBe(false);
+    if (!badLobbyNick.ok) expect(badLobbyNick.error.code).toBe('INVALID_NICKNAME');
+    expect(manager.getRoomState(code)?.players.find((p) => p.id === 'host')?.nickname).toBe(
+      'YeniHost'
+    );
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
+
+    // 7. Match active -> MATCH_IN_PROGRESS
+    expect(manager.startMatch('host').ok).toBe(true);
+    onRoomStateChanged.mockClear();
+    const inMatchRename = manager.updatePlayerNickname('host', 'MacIciIsim');
+    expect(inMatchRename.ok).toBe(false);
+    if (!inMatchRename.ok) expect(inMatchRename.error.code).toBe('MATCH_IN_PROGRESS');
+    expect(manager.getRoomState(code)?.players.find((p) => p.id === 'host')?.nickname).toBe(
+      'YeniHost'
+    );
+    expect(onRoomStateChanged).not.toHaveBeenCalled();
   });
 
   it('matches players atomically via quickMatch (returns NO_AVAILABLE_ROOM when empty, skips ineligible/training rooms, picks fullest then oldest, blocks ALREADY_IN_ROOM)', () => {

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
-  DEFAULT_MATCH_SETTINGS,
   MATCH_FORMATS,
   VALIDATION,
   validateNickname,
@@ -61,9 +60,7 @@ export function HomePage({ nickname, onNicknameChange, onNavigateRoom }: HomePag
   const { pushToast } = useToast();
 
   const [nickError, setNickError] = useState<string | null>(null);
-  const [quickMatchFormat, setQuickMatchFormat] = useState<MatchFormat>(
-    DEFAULT_MATCH_SETTINGS.format
-  );
+  const [quickMatchFormat, setQuickMatchFormat] = useState<MatchFormat>('1v1');
   const [quickMatching, setQuickMatching] = useState(false);
   const [quickMatchNotice, setQuickMatchNotice] = useState<string | null>(null);
   const [startingTraining, setStartingTraining] = useState(false);

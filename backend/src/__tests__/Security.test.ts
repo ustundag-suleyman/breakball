@@ -42,7 +42,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.9');
+    expect(APP_VERSION).toBe('v0.9.1');
     expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);
@@ -57,9 +57,12 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(isValidTeamColorId('green')).toBe(false);
     expect(isValidTeamColorId(null)).toBe(false);
 
+    expect(FIELD_TYPES).toHaveLength(5);
     for (const fieldType of FIELD_TYPES) {
       expect(isValidFieldType(fieldType)).toBe(true);
     }
+    expect(isValidFieldType('desert')).toBe(true);
+    expect(isValidFieldType('parquet')).toBe(true);
     expect(isValidFieldType('grass')).toBe(false);
     expect(isValidFieldType(undefined)).toBe(false);
 

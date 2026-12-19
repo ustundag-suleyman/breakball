@@ -179,6 +179,8 @@ const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   classic: 'Klasik Çim',
   futsal: 'Salon Futsal',
   ice: 'Buz Arenası',
+  desert: 'Çöl Arenası',
+  parquet: 'Parke Saha',
 };
 
 interface InternalRoom {
@@ -1060,6 +1062,45 @@ export class RoomManager {
 
     this.hooks.onChatMessage?.(room.code, message);
     return ok({ message });
+  }
+
+  public updatePlayerNickname(
+    playerId: string,
+    nicknameInput: string
+  ): AckResponse<{ nickname: string }> {
+    const check = validateNickname(nicknameInput);
+    if (!check.valid) {
+      return fail('INVALID_NICKNAME', check.error ?? 'Geçersiz kullanıcı adı.');
+    }
+
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return ok({ nickname: check.value });
+    }
+
+    if (room.status !== 'waiting') {
+      return fail('MATCH_IN_PROGRESS', 'Maç devam ederken kullanıcı adı değiştirilemez.');
+    }
+
+    const player = room.players.get(playerId);
+    if (!player) {
+      return fail('NOT_IN_ROOM', 'Bir odada değilsiniz.');
+    }
+
+    if (player.nickname === check.value) {
+      return ok({ nickname: check.value });
+    }
+
+    const prevName = player.nickname;
+    player.nickname = check.value;
+
+    this.pushSystemMessage(room, `${prevName} adını ${check.value} olarak değiştirdi.`);
+    this.emitRoomStateChanged(room);
+    if (room.hostId === playerId) {
+      this.emitRoomsChanged();
+    }
+
+    return ok({ nickname: check.value });
   }
 
   public updatePlayerPing(playerId: string, pingMs: number): void {

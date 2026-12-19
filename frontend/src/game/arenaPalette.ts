@@ -28,6 +28,15 @@ export interface FieldTheme {
   /** Yalnızca 'ice': diyagonal buz parıltısı ve kale önü hafif buz tonu */
   iceSheen?: string;
   iceCreaseTint?: string;
+  /** Açık/sıcak zeminler ('desert', 'parquet') için ek kontrast & doku alanları */
+  isLightSurface?: boolean;
+  lineBacking?: string;
+  desertRipple?: string;
+  desertRippleHighlight?: string;
+  parquetSeam?: string;
+  parquetSheen?: string;
+  parquetToneA?: string;
+  parquetToneB?: string;
 }
 
 export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
@@ -103,6 +112,62 @@ export const FIELD_THEMES: Record<FieldType, FieldTheme> = {
     iceSheen: 'rgba(186, 230, 253, 0.05)',
     iceCreaseTint: 'rgba(56, 189, 248, 0.09)',
   },
+  desert: {
+    id: 'desert',
+    label: 'Çöl Arenası',
+    shortLabel: 'Çöl',
+    tagline: 'Sıcak Kum',
+    badgeDot: '#d4944c',
+    voidBg: '#1b140e',
+    vignetteCenter: 'rgba(130, 84, 40, 0.24)',
+    vignetteEdge: 'rgba(16, 10, 6, 0.64)',
+    wallBg: '#4c3420',
+    wallBorder: '#845e3c',
+    surfaceA: '#c29057',
+    surfaceB: '#b4824a',
+    line: 'rgba(255, 250, 240, 0.76)',
+    lineStrong: 'rgba(255, 253, 248, 0.94)',
+    lineBacking: 'rgba(54, 32, 12, 0.30)',
+    floodlightCenter: 'rgba(255, 224, 162, 0.14)',
+    floodlightEdge: 'rgba(255, 224, 162, 0)',
+    post: '#fff8ee',
+    postStroke: '#241509',
+    ballStroke: '#1c1108',
+    adBoardBg: 'rgba(250, 246, 239, 0.96)',
+    adBoardBorder: 'rgba(48, 30, 14, 0.84)',
+    isLightSurface: true,
+    desertRipple: 'rgba(108, 66, 26, 0.15)',
+    desertRippleHighlight: 'rgba(255, 240, 206, 0.14)',
+  },
+  parquet: {
+    id: 'parquet',
+    label: 'Parke Saha',
+    shortLabel: 'Parke',
+    tagline: 'Açık Ahşap',
+    badgeDot: '#e0ad60',
+    voidBg: '#1a140f',
+    vignetteCenter: 'rgba(142, 102, 54, 0.24)',
+    vignetteEdge: 'rgba(15, 11, 7, 0.64)',
+    wallBg: '#45311e',
+    wallBorder: '#7c5a38',
+    surfaceA: '#d2a567',
+    surfaceB: '#c59657',
+    line: 'rgba(255, 253, 248, 0.80)',
+    lineStrong: 'rgba(255, 255, 255, 0.96)',
+    lineBacking: 'rgba(56, 35, 14, 0.32)',
+    floodlightCenter: 'rgba(255, 246, 224, 0.15)',
+    floodlightEdge: 'rgba(255, 246, 224, 0)',
+    post: '#ffffff',
+    postStroke: '#211409',
+    ballStroke: '#191007',
+    adBoardBg: 'rgba(250, 248, 245, 0.96)',
+    adBoardBorder: 'rgba(46, 30, 15, 0.84)',
+    isLightSurface: true,
+    parquetSeam: 'rgba(84, 52, 22, 0.28)',
+    parquetSheen: 'rgba(255, 248, 232, 0.11)',
+    parquetToneA: 'rgba(255, 238, 202, 0.10)',
+    parquetToneB: 'rgba(116, 72, 28, 0.10)',
+  },
 };
 
 export function getFieldTheme(fieldType?: FieldType): FieldTheme {
@@ -118,7 +183,9 @@ export const ARENA_PALETTE = {
   kickRingLocal: 'rgba(110, 252, 160, 0.94)',
   kickInnerEdgeLocal: 'rgba(255, 255, 255, 0.72)',
   kickHaloOther: 'rgba(238, 247, 241, 0.28)',
+  kickHaloOtherLight: 'rgba(24, 15, 8, 0.34)',
   kickRingOther: 'rgba(248, 250, 252, 0.84)',
+  kickRingOtherLight: 'rgba(255, 255, 255, 0.96)',
   kickShockwave: '#34e073',
 
   // PowerShot (Güçlü Şut) Altın-Kehribar Efekt Renkleri (shadowBlur YOK)
@@ -159,13 +226,18 @@ export const ARENA_PALETTE = {
   dashFullOther: '#eef7f1',
   dashRecharging: 'rgba(52, 224, 115, 0.48)',
   dashEmpty: 'rgba(230, 248, 237, 0.18)',
+  dashEmptyLight: 'rgba(24, 15, 8, 0.38)',
   dashTrackStroke: 'rgba(5, 12, 8, 0.80)',
+  dashTrackStrokeLight: 'rgba(16, 10, 4, 0.92)',
 
   ballFill: '#f8fafc',
   ballHighlight: 'rgba(255, 255, 255, 0.88)',
   shadow: 'rgba(0, 0, 0, 0.38)',
+  shadowLightSurface: 'rgba(24, 14, 6, 0.44)',
   nameText: '#eef7f1',
+  nameTextLightSurface: '#ffffff',
   nameShadow: 'rgba(5, 12, 8, 0.90)',
+  nameShadowLightSurface: 'rgba(16, 10, 4, 0.96)',
 
   // Gol Kutlama Işık ve Konfeti Renkleri (shadowBlur YOK)
   goalBannerGold: '#fde047',

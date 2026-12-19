@@ -226,7 +226,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
                   onClick={() => setFieldType(ft)}
                   onKeyDown={(e) => handleFieldTypeKeyDown(e, idx)}
                 >
-                  <div className="field-type-preview" aria-hidden="true">
+                  <div className="field-type-preview" data-field={ft} aria-hidden="true">
                     {[0, 1, 2, 3, 4].map((stripeIdx) => (
                       <span
                         key={stripeIdx}

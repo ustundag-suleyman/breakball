@@ -63,7 +63,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9');
+    expect(healthJson.version).toBe('v0.9.1');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -1069,5 +1069,164 @@ describe('Breakball Express + Socket.IO integration', () => {
     });
     expect(returnRes.ok).toBe(true);
     expect(server.roomManager.getRoomState(createLobbyRes.data.room.code)?.isTraining).toBe(false);
+  });
+
+  it('supports v0.9.1 desert/parquet field types and player:set_nickname in lobby with host room-list sync', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const browserClient = await connectClient(port);
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    const trainClient = await connectClient(port);
+    clients.push(browserClient, hostClient, guestClient, trainClient);
+
+    // 1. Outside room: player:set_nickname validates and stores nickname
+    const badOutside = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      hostClient.emit('player:set_nickname', { nickname: 'A' }, resolve);
+    });
+    expect(badOutside.ok).toBe(false);
+    if (!badOutside.ok) expect(badOutside.error.code).toBe('INVALID_NICKNAME');
+
+    const goodOutside = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      hostClient.emit('player:set_nickname', { nickname: 'IlkKaptan' }, resolve);
+    });
+    expect(goodOutside.ok).toBe(true);
+    if (goodOutside.ok) expect(goodOutside.data.nickname).toBe('IlkKaptan');
+
+    // 2. Create room with 'desert' fieldType using previously set socket nickname
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { name: 'Çöl Derbisi', format: '1v1', fieldType: 'desert' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+    expect(createRes.data.room.settings.fieldType).toBe('desert');
+    expect(createRes.data.room.players[0].nickname).toBe('IlkKaptan');
+
+    // Update fieldType to 'parquet' in lobby -> emits system message 'Parke Saha'
+    const parquetUpdate = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('room:update_settings', { fieldType: 'parquet' }, resolve);
+    });
+    expect(parquetUpdate.ok).toBe(true);
+    const stateAfterParquet = server.roomManager.getRoomState(roomCode)!;
+    expect(stateAfterParquet.settings.fieldType).toBe('parquet');
+    expect(
+      stateAfterParquet.chatHistory.some(
+        (m) => m.senderRole === 'system' && m.text.includes('Parke Saha')
+      )
+    ).toBe(true);
+
+    // Solo training also supports 'desert' and 'parquet'
+    const parquetTrain = await new Promise<
+      AckResponse<{
+        room: RoomState;
+        playerId: string;
+        field: FieldConfig;
+        snapshot: MatchSnapshot;
+      }>
+    >((resolve) => {
+      trainClient.emit(
+        'room:start_training',
+        { nickname: 'ParkeTek', format: '1v1', fieldType: 'parquet' },
+        resolve
+      );
+    });
+    expect(parquetTrain.ok).toBe(true);
+    if (parquetTrain.ok) {
+      expect(parquetTrain.data.room.settings.fieldType).toBe('parquet');
+    }
+
+    // 3. Guest joins room, then renames via player:set_nickname in waiting lobby
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'MisafirBir', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    const hostSeesGuestRename = new Promise<RoomState>((resolve) => {
+      hostClient.once('room:state', resolve);
+    });
+    const guestChatPromise = new Promise<{ text: string; senderRole: string }>((resolve) => {
+      hostClient.once('chat:message', resolve);
+    });
+
+    const guestRenameRes = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      guestClient.emit('player:set_nickname', { nickname: 'MisafirYeni' }, resolve);
+    });
+    expect(guestRenameRes.ok).toBe(true);
+    if (guestRenameRes.ok) expect(guestRenameRes.data.nickname).toBe('MisafirYeni');
+
+    const [stateAfterGuestRename, guestRenameChat] = await Promise.all([
+      hostSeesGuestRename,
+      guestChatPromise,
+    ]);
+    expect(stateAfterGuestRename.players.find((p) => p.id === guestClient.id)?.nickname).toBe(
+      'MisafirYeni'
+    );
+    expect(guestRenameChat.senderRole).toBe('system');
+    expect(guestRenameChat.text).toBe('MisafirBir adını MisafirYeni olarak değiştirdi.');
+
+    // 4. Host renames in waiting lobby -> room:state, chat:message, AND rooms:updated with new hostNickname
+    const guestSeesHostRename = new Promise<RoomState>((resolve) => {
+      guestClient.once('room:state', resolve);
+    });
+    const hostRenameChatPromise = new Promise<{ text: string; senderRole: string }>((resolve) => {
+      guestClient.once('chat:message', resolve);
+    });
+    const browserRoomsPromise = new Promise<RoomSummary[]>((resolve) => {
+      browserClient.on('rooms:updated', (rooms) => {
+        const target = rooms.find((r) => r.code === roomCode);
+        if (target?.hostNickname === 'YeniKaptan') {
+          resolve(rooms);
+        }
+      });
+    });
+
+    const hostRenameRes = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      hostClient.emit('player:set_nickname', { nickname: 'YeniKaptan' }, resolve);
+    });
+    expect(hostRenameRes.ok).toBe(true);
+    if (hostRenameRes.ok) expect(hostRenameRes.data.nickname).toBe('YeniKaptan');
+
+    const [stateAfterHostRename, hostRenameChat, updatedRooms] = await Promise.all([
+      guestSeesHostRename,
+      hostRenameChatPromise,
+      browserRoomsPromise,
+    ]);
+    expect(stateAfterHostRename.players.find((p) => p.id === hostClient.id)?.nickname).toBe(
+      'YeniKaptan'
+    );
+    expect(hostRenameChat.senderRole).toBe('system');
+    expect(hostRenameChat.text).toBe('IlkKaptan adını YeniKaptan olarak değiştirdi.');
+    expect(updatedRooms.find((r) => r.code === roomCode)?.hostNickname).toBe('YeniKaptan');
+
+    // 5. Invalid nickname while in lobby -> rejected
+    const badLobbyRename = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      hostClient.emit('player:set_nickname', { nickname: 'bad<tag>' }, resolve);
+    });
+    expect(badLobbyRename.ok).toBe(false);
+    if (!badLobbyRename.ok) expect(badLobbyRename.error.code).toBe('INVALID_NICKNAME');
+
+    // 6. Active match -> player:set_nickname returns MATCH_IN_PROGRESS
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    const inMatchRename = await new Promise<AckResponse<{ nickname: string }>>((resolve) => {
+      hostClient.emit('player:set_nickname', { nickname: 'MacIciKaptan' }, resolve);
+    });
+    expect(inMatchRename.ok).toBe(false);
+    if (!inMatchRename.ok) expect(inMatchRename.error.code).toBe('MATCH_IN_PROGRESS');
   });
 });

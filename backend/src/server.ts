@@ -166,17 +166,11 @@ export function createBreakballServer(
           return;
         }
 
-        const check = validateNickname(payload?.nickname);
-        if (!check.valid) {
-          ack?.({
-            ok: false,
-            error: { code: 'INVALID_NICKNAME', message: check.error ?? 'Geçersiz kullanıcı adı.' },
-          });
-          return;
+        const result = roomManager.updatePlayerNickname(socket.id, payload?.nickname ?? '');
+        if (result.ok) {
+          socket.data.nickname = result.data.nickname;
         }
-
-        socket.data.nickname = check.value;
-        ack?.({ ok: true, data: { nickname: check.value } });
+        ack?.(result);
       });
 
       socket.on('rooms:list', (ack) => {

@@ -1,27 +1,27 @@
 :root {
-  /* === Yüzey & Arka Plan (#00B444 Zümrüt Gece Stadyumu) === */
-  --bg-canvas-void: #050c08;
-  --bg-primary: #09120d;
-  --bg-surface: #0f1a14;
-  --bg-elevated: #15231b;
-  --bg-interactive: #1c2f24;
-  --bg-interactive-active: #243b2e;
-  --bg-glass: rgba(15, 26, 20, 0.82);
-  --bg-backdrop: rgba(4, 10, 6, 0.78);
+  /* === Yüzey & Arka Plan (#454545 Nötr Gri Stadyum Arayüzü) === */
+  --bg-canvas-void: #242424;
+  --bg-primary: #454545;
+  --bg-surface: #383838;
+  --bg-elevated: #2f2f2f;
+  --bg-interactive: #525252;
+  --bg-interactive-active: #606060;
+  --bg-glass: rgba(46, 46, 46, 0.86);
+  --bg-backdrop: rgba(20, 20, 20, 0.74);
 
   /* === Kenarlıklar === */
-  --border-subtle: rgba(230, 248, 237, 0.08);
-  --border-default: rgba(230, 248, 237, 0.14);
-  --border-strong: rgba(230, 248, 237, 0.26);
-  --border-accent: rgba(0, 180, 68, 0.58);
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-default: rgba(255, 255, 255, 0.17);
+  --border-strong: rgba(255, 255, 255, 0.30);
+  --border-accent: rgba(0, 180, 68, 0.62);
 
   /* === Ana Marka & Aksiyon (#00B444) === */
   --accent-primary: #00B444;
   --accent-hover: #12c956;
   --accent-active: #009839;
-  --accent-text: #34e073;
-  --accent-tint: rgba(0, 180, 68, 0.16);
-  --accent-glow: rgba(0, 180, 68, 0.32);
+  --accent-text: #43e87f;
+  --accent-tint: rgba(0, 180, 68, 0.18);
+  --accent-glow: rgba(0, 180, 68, 0.34);
   --text-on-accent: #021007; /* #00B444 üzerinde 7.05:1 AAA — asla beyaz kullanma */
 
   /* === Dinamik Takım A Varsayılanı (violet / Lila — runtime güncellenir) === */
@@ -41,35 +41,35 @@
   --team-b-border: rgba(251, 146, 60, 0.44);
 
   /* === İzleyici === */
-  --spectator: #94a3b8;
-  --spectator-bright: #cbd5e1;
-  --spectator-tint: rgba(148, 163, 184, 0.12);
-  --spectator-border: rgba(148, 163, 184, 0.30);
+  --spectator: #cbd5e1;
+  --spectator-bright: #e2e8f0;
+  --spectator-tint: rgba(203, 213, 225, 0.14);
+  --spectator-border: rgba(203, 213, 225, 0.34);
 
   /* === Metin === */
-  --text-primary: #eef7f1;
-  --text-secondary: #a1b8aa;
-  --text-muted: #7e9788;
-  --text-disabled: #4a5e52;
+  --text-primary: #f5f5f6;
+  --text-secondary: #d4d4d8;
+  --text-muted: #b5b5bc;
+  --text-disabled: #85858c;
 
   /* === Anlamsal Durum Renkleri === */
   --status-success: #4ade80;
-  --status-success-tint: rgba(74, 222, 128, 0.14);
-  --status-success-border: rgba(74, 222, 128, 0.38);
+  --status-success-tint: rgba(74, 222, 128, 0.16);
+  --status-success-border: rgba(74, 222, 128, 0.42);
 
   --status-warning: #fbbf24;
-  --status-warning-tint: rgba(251, 191, 36, 0.14);
-  --status-warning-border: rgba(251, 191, 36, 0.45);
+  --status-warning-tint: rgba(251, 191, 36, 0.16);
+  --status-warning-border: rgba(251, 191, 36, 0.48);
 
-  --status-danger: #f87171;
-  --status-danger-tint: rgba(248, 113, 113, 0.15);
-  --status-danger-border: rgba(248, 113, 113, 0.45);
+  --status-danger: #ff8f8f;
+  --status-danger-tint: rgba(248, 113, 113, 0.18);
+  --status-danger-border: rgba(248, 113, 113, 0.50);
 
-  --status-info: #38bdf8;
-  --status-info-tint: rgba(56, 189, 248, 0.14);
-  --status-info-border: rgba(56, 189, 248, 0.38);
+  --status-info: #5cc8ff;
+  --status-info-tint: rgba(56, 189, 248, 0.16);
+  --status-info-border: rgba(56, 189, 248, 0.44);
 
-  /* === Varsayılan Klasik Çim Tokenları (Canvas 3 saha için FIELD_THEMES kullanır) === */
+  /* === Varsayılan Klasik Çim Tokenları (Canvas 5 saha için FIELD_THEMES kullanır) === */
   --pitch-turf-a: #102a1b;
   --pitch-turf-b: #143322;
   --pitch-wall: #0c1b13;
@@ -103,11 +103,11 @@
   --radius-full: 9999px;
 
   /* === Gölge & Bulanıklık === */
-  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.34);
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.54);
-  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.64);
-  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(230, 248, 237, 0.06);
-  --shadow-accent: 0 0 20px rgba(0, 180, 68, 0.28);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.46);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.54);
+  --shadow-hud: 0 8px 28px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-accent: 0 0 20px rgba(0, 180, 68, 0.30);
   --blur-glass: blur(12px);
 
   /* === Z-Index === */
