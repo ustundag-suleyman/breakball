@@ -11,7 +11,7 @@ export const COSMETIC_LABELS: Record<CosmeticId, string> = {
   cap: 'Şapka',
   glasses: 'Gözlük',
   crown: 'Taç',
-  headphones: 'Kulaklık',
+  angry_brows: 'Kızgın Kaş',
 };
 
 export const COSMETIC_OPTIONS: readonly CosmeticOption[] = COSMETIC_IDS.map((id) => ({
@@ -27,10 +27,10 @@ export function getCosmeticTopClearance(cosmetic: CosmeticId, playerRadiusPx: nu
   switch (cosmetic) {
     case 'crown':
       return playerRadiusPx * 0.34;
-    case 'headphones':
-      return playerRadiusPx * 0.32;
     case 'cap':
       return playerRadiusPx * 0.16;
+    case 'angry_brows':
+      return 0;
     default:
       return 0;
   }
@@ -402,106 +402,30 @@ export function drawPlayerCosmetic(
     ctx.beginPath();
     ctx.arc(hx + crownHalfW * 0.46, gemY, gemR, 0, Math.PI * 2);
     ctx.fill();
-  } else if (cosmetic === 'headphones') {
-    // Studio / DJ over-ear headphones: white padded crown + red top cushion + silver yokes + white/red oval earcups
-    const bandCy = sy - r * 0.14;
-    const bandRx = r * 1.06;
-    const bandRy = r * 1.04;
-    const cupCy = sy + r * 0.01;
-    const darkContour = '#0b1017';
+  } else if (cosmetic === 'angry_brows') {
+    // Sharp angular V-shaped angry eyebrows hovering right over the centered eyes
+    const gx = sx + leanOffX;
+    const gy = sy + leanOffY;
+    const contrastStrokeW = Math.max(1.5, 2.05 * scale);
 
-    // 1) Metallic silver side slider yokes connecting headband to earcups
-    const yokeOuterW = Math.max(3.1, r * 0.20);
-    const yokeInnerW = Math.max(1.7, r * 0.115);
-
-    ctx.strokeStyle = darkContour;
-    ctx.lineWidth = yokeOuterW;
-    ctx.beginPath();
-    ctx.moveTo(sx - r * 1.02, sy - r * 0.42);
-    ctx.lineTo(sx - r * 1.12, sy - r * 0.08);
-    ctx.moveTo(sx + r * 1.02, sy - r * 0.42);
-    ctx.lineTo(sx + r * 1.12, sy - r * 0.08);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = yokeInnerW;
-    ctx.beginPath();
-    ctx.moveTo(sx - r * 1.02, sy - r * 0.42);
-    ctx.lineTo(sx - r * 1.12, sy - r * 0.08);
-    ctx.moveTo(sx + r * 1.02, sy - r * 0.42);
-    ctx.lineTo(sx + r * 1.12, sy - r * 0.08);
-    ctx.stroke();
-
-    // 2) Voluminous arched white padded headband with crisp dark contour & red top pad accent
-    const bandStart = Math.PI * 1.09;
-    const bandEnd = Math.PI * 1.91;
-
-    ctx.beginPath();
-    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, bandStart, bandEnd);
-    ctx.strokeStyle = darkContour;
-    ctx.lineWidth = Math.max(4.4, r * 0.31);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, bandStart, bandEnd);
-    ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = Math.max(2.9, r * 0.21);
-    ctx.stroke();
-
-    // Center red/coral padded crown accent
-    ctx.beginPath();
-    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, Math.PI * 1.30, Math.PI * 1.70);
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = Math.max(1.35, r * 0.095);
-    ctx.stroke();
-
-    // 3) Fuller rounded oval studio earcups (dark inner foam + white shell + red acoustic disc + silver center dot)
-    const cushionRx = Math.max(2.1, r * 0.155);
-    const cushionRy = Math.max(4.6, r * 0.34);
-    const shellRx = Math.max(2.4, r * 0.175);
-    const shellRy = Math.max(4.1, r * 0.305);
-    const discRx = Math.max(1.4, r * 0.105);
-    const discRy = Math.max(2.3, r * 0.175);
-    const dotR = Math.max(0.9, r * 0.048);
-    const discStrokeW = Math.max(0.75, 0.9 * scale);
-    const dotStrokeW = Math.max(0.55, 0.65 * scale);
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 3;
 
     for (let side = -1; side <= 1; side += 2) {
-      // Soft dark inner foam cushion against the head
       ctx.beginPath();
-      ctx.ellipse(sx + side * r * 0.99, cupCy, cushionRx, cushionRy, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#1e293b';
-      ctx.fill();
-      ctx.lineWidth = outlineW;
-      ctx.strokeStyle = darkContour;
+      ctx.moveTo(gx + side * r * 0.57, gy - r * 0.44);
+      ctx.lineTo(gx + side * r * 0.61, gy - r * 0.30);
+      ctx.lineTo(gx + side * r * 0.09, gy - r * 0.14);
+      ctx.lineTo(gx + side * r * 0.07, gy - r * 0.28);
+      ctx.closePath();
+
+      // Thin bright outer halo drawn behind fill so dark jerseys (Beşiktaş/FB) keep crisp readability
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = contrastStrokeW;
       ctx.stroke();
 
-      // Bright white outer studio cup shell
-      ctx.beginPath();
-      ctx.ellipse(sx + side * r * 1.14, cupCy, shellRx, shellRy, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#f1f5f9';
+      ctx.fillStyle = '#0b0f17';
       ctx.fill();
-      ctx.lineWidth = outlineW;
-      ctx.strokeStyle = darkContour;
-      ctx.stroke();
-
-      // Prominent red circular/oval acoustic disc
-      ctx.beginPath();
-      ctx.ellipse(sx + side * r * 1.17, cupCy, discRx, discRy, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#ef4444';
-      ctx.fill();
-      ctx.lineWidth = discStrokeW;
-      ctx.strokeStyle = darkContour;
-      ctx.stroke();
-
-      // Small metallic center dot
-      ctx.beginPath();
-      ctx.arc(sx + side * r * 1.18, cupCy, dotR, 0, Math.PI * 2);
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fill();
-      ctx.lineWidth = dotStrokeW;
-      ctx.strokeStyle = darkContour;
-      ctx.stroke();
     }
   }
 

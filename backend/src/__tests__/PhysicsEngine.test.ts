@@ -92,7 +92,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const pA = movingSnap.players.find((p) => p.id === 'pA')!;
     const speed = Math.hypot(pA.vx, pA.vy);
 
-    expect(speed).toBeGreaterThan(180);
+    expect(speed).toBeGreaterThan(170);
     expect(speed).toBeLessThanOrEqual(PHYSICS.playerMaxSpeed + 2);
 
     // Releasing input slows player down via friction/damping
@@ -228,7 +228,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const p1 = dash1.players.find((p) => p.id === 'pA')!;
     expect(p1.dashTriggered).toBe(true);
     expect(p1.dashCharges).toBe(2);
-    expect(p1.vx).toBeGreaterThan(350);
+    expect(p1.vx).toBeGreaterThan(335);
 
     // Holding dash continuously must NOT consume charges 2 & 3
     advanceTicks(engine, 30);
@@ -376,15 +376,15 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.7 tuned physics, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
+  it('uses exact v0.9.5 tuned physics, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
     expect(PHYSICS.playerRadius).toBe(19.95);
     expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
     expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(13.32, 5);
-    expect(PHYSICS.playerAcceleration).toBe(1323);
-    expect(PHYSICS.playerMaxSpeed).toBe(198.45);
-    expect(PHYSICS.dashImpulse).toBe(365.4);
-    expect(PHYSICS.dashMaxSpeed).toBe(428.4);
+    expect(PHYSICS.playerAcceleration).toBe(1256.85);
+    expect(PHYSICS.playerMaxSpeed).toBe(188.53);
+    expect(PHYSICS.dashImpulse).toBe(347.13);
+    expect(PHYSICS.dashMaxSpeed).toBe(406.98);
     expect(PHYSICS.ballMaxSpeed).toBe(744.8);
     expect(PHYSICS.kickImpulse).toBe(471.2);
     expect(PHYSICS.playerDamping).toBe(0.9);

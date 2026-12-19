@@ -30,6 +30,11 @@ export function Modal({
 }: ModalProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const disableCloseRef = useRef(disableClose);
+
+  onCloseRef.current = onClose;
+  disableCloseRef.current = disableClose;
 
   useEffect(() => {
     if (!open) return;
@@ -46,10 +51,10 @@ export function Modal({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (!disableClose && onClose) {
+        if (!disableCloseRef.current && onCloseRef.current) {
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          onCloseRef.current();
         }
         return;
       }
@@ -80,7 +85,7 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown, true);
       previousFocusRef.current?.focus?.();
     };
-  }, [open, disableClose, onClose]);
+  }, [open]);
 
   if (!open || typeof document === 'undefined') return null;
 

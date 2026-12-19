@@ -16,7 +16,7 @@ const SPECTATOR_COLORS = {
 };
 
 /**
- * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.4 design:
+ * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.5 design:
  * team single/dual-color sphere + centered eyes + cute tiny smile + head cosmetic.
  */
 export function CharacterAvatar({
@@ -282,50 +282,29 @@ export function CharacterAvatar({
         </g>
       )}
 
-      {cosmetic === 'headphones' && (
-        <g strokeLinejoin="round" strokeLinecap="round">
-          {/* Metallic silver side slider yokes */}
+      {cosmetic === 'angry_brows' && (
+        <g strokeLinejoin="miter" strokeMiterlimit="3">
+          {/* Thin light contrast halo behind fill for crisp visibility on dark jerseys */}
           <path
-            d="M -20.4 -8.4 L -22.4 -1.6 M 20.4 -8.4 L 22.4 -1.6"
+            d="M -11.4 -8.8 L -12.2 -6.0 L -1.8 -2.8 L -1.4 -5.6 Z"
             fill="none"
-            stroke="#0b1017"
-            strokeWidth="4.0"
+            stroke="rgba(255,255,255,0.78)"
+            strokeWidth="2.05"
           />
           <path
-            d="M -20.4 -8.4 L -22.4 -1.6 M 20.4 -8.4 L 22.4 -1.6"
-            fill="none"
-            stroke="#cbd5e1"
-            strokeWidth="2.3"
-          />
-          {/* Voluminous white padded headband with dark contour & red top cushion accent */}
-          <path
-            d="M -20.36 -8.60 A 21.2 20.8 0 0 1 20.36 -8.60"
-            fill="none"
-            stroke="#0b1017"
-            strokeWidth="6.2"
+            d="M -11.4 -8.8 L -12.2 -6.0 L -1.8 -2.8 L -1.4 -5.6 Z"
+            fill="#0b0f17"
           />
           <path
-            d="M -20.36 -8.60 A 21.2 20.8 0 0 1 20.36 -8.60"
+            d="M 11.4 -8.8 L 12.2 -6.0 L 1.8 -2.8 L 1.4 -5.6 Z"
             fill="none"
-            stroke="#f8fafc"
-            strokeWidth="4.2"
+            stroke="rgba(255,255,255,0.78)"
+            strokeWidth="2.05"
           />
           <path
-            d="M -12.46 -19.63 A 21.2 20.8 0 0 1 12.46 -19.63"
-            fill="none"
-            stroke="#ef4444"
-            strokeWidth="1.9"
+            d="M 11.4 -8.8 L 12.2 -6.0 L 1.8 -2.8 L 1.4 -5.6 Z"
+            fill="#0b0f17"
           />
-          {/* Left studio earcup: dark foam cushion + white shell + red acoustic disc + silver dot */}
-          <ellipse cx="-19.8" cy="0.2" rx="3.1" ry="6.8" fill="#1e293b" stroke="#0b1017" strokeWidth="1.4" />
-          <ellipse cx="-22.8" cy="0.2" rx="3.5" ry="6.1" fill="#f1f5f9" stroke="#0b1017" strokeWidth="1.4" />
-          <ellipse cx="-23.4" cy="0.2" rx="2.1" ry="3.5" fill="#ef4444" stroke="#0b1017" strokeWidth="0.95" />
-          <circle cx="-23.6" cy="0.2" r="0.96" fill="#e2e8f0" stroke="#0b1017" strokeWidth="0.65" />
-          {/* Right studio earcup: dark foam cushion + white shell + red acoustic disc + silver dot */}
-          <ellipse cx="19.8" cy="0.2" rx="3.1" ry="6.8" fill="#1e293b" stroke="#0b1017" strokeWidth="1.4" />
-          <ellipse cx="22.8" cy="0.2" rx="3.5" ry="6.1" fill="#f1f5f9" stroke="#0b1017" strokeWidth="1.4" />
-          <ellipse cx="23.4" cy="0.2" rx="2.1" ry="3.5" fill="#ef4444" stroke="#0b1017" strokeWidth="0.95" />
-          <circle cx="23.6" cy="0.2" r="0.96" fill="#e2e8f0" stroke="#0b1017" strokeWidth="0.65" />
         </g>
       )}
     </svg>

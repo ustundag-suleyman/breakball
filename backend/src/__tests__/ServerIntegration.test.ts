@@ -64,7 +64,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9.4');
+    expect(healthJson.version).toBe('v0.9.5');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -1315,12 +1315,18 @@ describe('Breakball Express + Socket.IO integration', () => {
     const trainClient = await connectClient(port);
     clients.push(hostClient, guestClient, trainClient);
 
-    // 1. Set cosmetic outside room (reject invalid, accept valid)
+    // 1. Set cosmetic outside room (reject invalid & legacy 'headphones', accept valid)
     const badCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
       hostClient.emit('player:set_cosmetic', { cosmetic: 'helmet' as CosmeticId }, resolve);
     });
     expect(badCosmetic.ok).toBe(false);
     if (!badCosmetic.ok) expect(badCosmetic.error.code).toBe('INVALID_COSMETIC');
+
+    const legacyCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
+      hostClient.emit('player:set_cosmetic', { cosmetic: 'headphones' as CosmeticId }, resolve);
+    });
+    expect(legacyCosmetic.ok).toBe(false);
+    if (!legacyCosmetic.ok) expect(legacyCosmetic.error.code).toBe('INVALID_COSMETIC');
 
     const hostCosmetic = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
       hostClient.emit('player:set_cosmetic', { cosmetic: 'crown' }, resolve);
@@ -1443,7 +1449,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       )
     ).toBe(true);
 
-    // 7. Solo training carries cosmetic and single superPowersEnabled toggle
+    // 7. Solo training carries cosmetic ('angry_brows') and single superPowersEnabled toggle
     const trainRes = await new Promise<
       AckResponse<{
         room: RoomState;
@@ -1455,9 +1461,9 @@ describe('Breakball Express + Socket.IO integration', () => {
       trainClient.emit(
         'room:start_training',
         {
-          nickname: 'KulaklikTek',
+          nickname: 'KizginKasTek',
           format: '1v1',
-          cosmetic: 'headphones',
+          cosmetic: 'angry_brows',
           superPowersEnabled: false,
         },
         resolve
@@ -1466,8 +1472,8 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
       expect(trainRes.data.room.settings.superPowersEnabled).toBe(false);
-      expect(trainRes.data.room.players[0].cosmetic).toBe('headphones');
-      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('headphones');
+      expect(trainRes.data.room.players[0].cosmetic).toBe('angry_brows');
+      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('angry_brows');
       const trainCode = trainRes.data.room.code;
       server.roomManager.stepRoomSimulation(
         trainCode,

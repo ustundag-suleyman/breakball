@@ -37,7 +37,7 @@ export interface TeamConfig {
 export type RoomTeams = Record<TeamId, TeamConfig>;
 
 export type PlayerRole = TeamId | 'spectator';
-export type CosmeticId = 'none' | 'bandana' | 'cap' | 'glasses' | 'crown' | 'headphones';
+export type CosmeticId = 'none' | 'bandana' | 'cap' | 'glasses' | 'crown' | 'angry_brows';
 export type EmoteType = 'laugh' | 'angry' | 'surprised';
 export type MatchFormat = '1v1' | '2v2' | '3v3';
 export type FieldType = 'classic' | 'light_grass' | 'futsal' | 'ice' | 'desert' | 'parquet';

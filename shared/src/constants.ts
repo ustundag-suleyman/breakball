@@ -12,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.4';
+export const APP_VERSION = 'v0.9.5';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -56,7 +56,7 @@ export const FIELD_TYPES: readonly FieldType[] = [
 ] as const;
 
 export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
-  format: '2v2',
+  format: '1v1',
   durationSeconds: 180,
   scoreLimit: 3,
   fieldType: DEFAULT_FIELD_TYPE,
@@ -70,7 +70,7 @@ export const COSMETIC_IDS: readonly CosmeticId[] = [
   'cap',
   'glasses',
   'crown',
-  'headphones',
+  'angry_brows',
 ] as const;
 
 /** Duration of post-goal celebration before resetting for kickoff (seconds) */
@@ -134,9 +134,9 @@ export const PHYSICS = {
   ballMass: 1.0,
 
   /** Player movement acceleration (px/s^2) */
-  playerAcceleration: 1323,
+  playerAcceleration: 1256.85,
   /** Normal movement top speed (px/s) */
-  playerMaxSpeed: 198.45,
+  playerMaxSpeed: 188.53,
   /** Slight speed factor while holding kick ring */
   kickHoldSpeedFactor: 0.9,
   /** Per-60Hz-tick velocity damping for players */
@@ -168,13 +168,13 @@ export const PHYSICS = {
   dashMaxCharges: 3,
   dashRechargeMs: 5000,
   /** Instantaneous dash burst speed (px/s) */
-  dashImpulse: 365.4,
+  dashImpulse: 347.13,
   /** Active dash burst window (ms) */
   dashDurationMs: 180,
   /** Minimum delay between consecutive dash activations (ms) */
   dashCooldownMs: 260,
   /** Speed cap during active dash burst (px/s) */
-  dashMaxSpeed: 428.4,
+  dashMaxSpeed: 406.98,
 
   /** Number of collision solver sub-iterations per 60Hz tick */
   collisionIterations: 2,

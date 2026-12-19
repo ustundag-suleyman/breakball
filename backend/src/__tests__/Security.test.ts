@@ -47,7 +47,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.9.4');
+    expect(APP_VERSION).toBe('v0.9.5');
     expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);
@@ -83,14 +83,17 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(isValidEmoteType(123)).toBe(false);
 
     expect(DEFAULT_COSMETIC_ID).toBe('none');
-    expect(COSMETIC_IDS).toEqual(['none', 'bandana', 'cap', 'glasses', 'crown', 'headphones']);
+    expect(COSMETIC_IDS).toEqual(['none', 'bandana', 'cap', 'glasses', 'crown', 'angry_brows']);
     for (const cosmetic of COSMETIC_IDS) {
       expect(isValidCosmeticId(cosmetic)).toBe(true);
     }
+    expect(isValidCosmeticId('angry_brows')).toBe(true);
+    expect(isValidCosmeticId('headphones')).toBe(false);
     expect(isValidCosmeticId('hat')).toBe(false);
     expect(isValidCosmeticId(null)).toBe(false);
     expect(isValidCosmeticId(42)).toBe(false);
 
+    expect(DEFAULT_MATCH_SETTINGS.format).toBe('1v1');
     expect(DEFAULT_MATCH_SETTINGS.superPowersEnabled).toBe(true);
     const validPowersOff = validateMatchSettings(
       { superPowersEnabled: false },

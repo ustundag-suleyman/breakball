@@ -1,13 +1,13 @@
 :root {
-  /* === Yüzey & Arka Plan (#454545 Nötr Gri Stadyum Arayüzü) === */
-  --bg-canvas-void: #242424;
-  --bg-primary: #454545;
-  --bg-surface: #383838;
-  --bg-elevated: #2f2f2f;
-  --bg-interactive: #525252;
-  --bg-interactive-active: #606060;
-  --bg-glass: rgba(46, 46, 46, 0.86);
-  --bg-backdrop: rgba(20, 20, 20, 0.74);
+  /* === Yüzey & Arka Plan (#383838 Nötr Gri Stadyum Arayüzü) === */
+  --bg-canvas-void: #1d1d1d;
+  --bg-primary: #383838;
+  --bg-surface: #2e2e2e;
+  --bg-elevated: #252525;
+  --bg-interactive: #454545;
+  --bg-interactive-active: #525252;
+  --bg-glass: rgba(38, 38, 38, 0.88);
+  --bg-backdrop: rgba(16, 16, 16, 0.76);
 
   /* === Kenarlıklar === */
   --border-subtle: rgba(255, 255, 255, 0.10);

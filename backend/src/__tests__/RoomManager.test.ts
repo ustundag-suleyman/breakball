@@ -1547,15 +1547,29 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       hooks: { onRoomStateChanged, onChatMessage },
     });
 
-    // 1. Outside room cosmetic validation
+    // 1. Outside room cosmetic validation (including removed legacy 'headphones')
     const invalidOutside = manager.updatePlayerCosmetic('free1', 'wizard_hat');
     expect(invalidOutside.ok).toBe(false);
     if (!invalidOutside.ok) expect(invalidOutside.error.code).toBe('INVALID_COSMETIC');
+
+    const legacyHeadphones = manager.updatePlayerCosmetic('free1', 'headphones');
+    expect(legacyHeadphones.ok).toBe(false);
+    if (!legacyHeadphones.ok) expect(legacyHeadphones.error.code).toBe('INVALID_COSMETIC');
 
     const validOutside = manager.updatePlayerCosmetic('free1', 'glasses');
     expect(validOutside.ok).toBe(true);
     if (validOutside.ok) expect(validOutside.data.cosmetic).toBe('glasses');
     expect(onRoomStateChanged).not.toHaveBeenCalled();
+
+    // Omitted format defaults to '1v1' via DEFAULT_MATCH_SETTINGS
+    const defaultFmtRoom = manager.createRoom('defFmt', 'Varsayilan', {
+      name: 'Varsayilan Format',
+    } as { name: string; format: MatchFormat });
+    expect(defaultFmtRoom.ok).toBe(true);
+    if (defaultFmtRoom.ok) {
+      expect(defaultFmtRoom.data.room.settings.format).toBe('1v1');
+      manager.leaveRoom('defFmt');
+    }
 
     // 2. Create room with disabled super powers and custom cosmetic
     const created = manager.createRoom('host', 'Kaptan', {
@@ -1587,10 +1601,10 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(qmJoin.data.room.code).toBe(code);
     expect(qmJoin.data.room.players.find((p) => p.id === 'guest')?.cosmetic).toBe('bandana');
 
-    // Spectator joins with invalid cosmetic -> safely falls back to DEFAULT_COSMETIC_ID ('none')
+    // Spectator joins with legacy removed cosmetic 'headphones' -> safely falls back to DEFAULT_COSMETIC_ID ('none')
     const specJoin = manager.joinRoom('spec', 'Izleyici', {
       code,
-      cosmetic: 'invalid' as CosmeticId,
+      cosmetic: 'headphones' as CosmeticId,
     });
     expect(specJoin.ok).toBe(true);
     if (specJoin.ok) {
@@ -1628,11 +1642,11 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(noopCosmetic.ok).toBe(true);
     expect(onRoomStateChanged).not.toHaveBeenCalled();
 
-    const guestUpdate = manager.updatePlayerCosmetic('guest', 'headphones');
+    const guestUpdate = manager.updatePlayerCosmetic('guest', 'angry_brows');
     expect(guestUpdate.ok).toBe(true);
     expect(onRoomStateChanged).toHaveBeenCalledTimes(1);
     expect(manager.getRoomState(code)?.players.find((p) => p.id === 'guest')?.cosmetic).toBe(
-      'headphones'
+      'angry_brows'
     );
 
     // 5. Start match -> cosmetics carried into MatchSnapshot, cosmetic edit blocked during match, no powers spawn when disabled
@@ -1640,7 +1654,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const engine = manager.getRoomEngine(code)!;
     const matchSnap = engine.getSnapshot();
     expect(matchSnap.players.find((p) => p.id === 'host')?.cosmetic).toBe('crown');
-    expect(matchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('headphones');
+    expect(matchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('angry_brows');
 
     const inMatchCosmetic = manager.updatePlayerCosmetic('host', 'cap');
     expect(inMatchCosmetic.ok).toBe(false);
@@ -1663,7 +1677,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(rematchEngine.settings.superPowersEnabled).toBe(false);
     const rematchSnap = rematchEngine.getSnapshot();
     expect(rematchSnap.players.find((p) => p.id === 'host')?.cosmetic).toBe('crown');
-    expect(rematchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('headphones');
+    expect(rematchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('angry_brows');
     manager.stepRoomSimulation(code, Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE), 50_000);
     expect(rematchEngine.getSnapshot().powerShotPickup).toBeNull();
     expect(rematchEngine.getSnapshot().superKeeperPickup).toBeNull();
