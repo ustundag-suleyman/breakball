@@ -85,8 +85,7 @@ export interface MatchSettings {
   /** 0 means unlimited (Limitsiz) */
   scoreLimit: ScoreLimitOption;
   fieldType: FieldType;
-  powerShotEnabled: boolean;
-  superKeeperEnabled: boolean;
+  superPowersEnabled: boolean;
 }
 
 export interface PlayerInput {

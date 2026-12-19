@@ -230,12 +230,10 @@ export function validateMatchSettings(
   const scoreLimit =
     partial.scoreLimit !== undefined ? partial.scoreLimit : fallback.scoreLimit;
   const fieldType = partial.fieldType !== undefined ? partial.fieldType : fallback.fieldType;
-  const powerShotEnabled =
-    partial.powerShotEnabled !== undefined ? partial.powerShotEnabled : fallback.powerShotEnabled;
-  const superKeeperEnabled =
-    partial.superKeeperEnabled !== undefined
-      ? partial.superKeeperEnabled
-      : fallback.superKeeperEnabled;
+  const superPowersEnabled =
+    partial.superPowersEnabled !== undefined
+      ? partial.superPowersEnabled
+      : fallback.superPowersEnabled;
 
   if (!isValidMatchFormat(format)) {
     return { valid: false, value: fallback, error: 'Geçersiz maç formatı.' };
@@ -249,7 +247,7 @@ export function validateMatchSettings(
   if (!isValidFieldType(fieldType)) {
     return { valid: false, value: fallback, error: 'Geçersiz saha tipi.' };
   }
-  if (typeof powerShotEnabled !== 'boolean' || typeof superKeeperEnabled !== 'boolean') {
+  if (typeof superPowersEnabled !== 'boolean') {
     return { valid: false, value: fallback, error: 'Geçersiz süper güç ayarı.' };
   }
 
@@ -260,8 +258,7 @@ export function validateMatchSettings(
       durationSeconds,
       scoreLimit,
       fieldType,
-      powerShotEnabled,
-      superKeeperEnabled,
+      superPowersEnabled,
     },
   };
 }

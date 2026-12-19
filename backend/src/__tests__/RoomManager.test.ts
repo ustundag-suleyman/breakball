@@ -730,8 +730,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       durationSeconds: 120,
       scoreLimit: 3,
       fieldType: DEFAULT_FIELD_TYPE,
-      powerShotEnabled: true,
-      superKeeperEnabled: true,
+      superPowersEnabled: true,
     });
 
     // Edge case 2: Finish second match via forfeit (b1 leaves -> Team B empty) -> canRematch becomes false
@@ -1140,8 +1139,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       durationSeconds: 300,
       scoreLimit: 0,
       fieldType: 'futsal',
-      powerShotEnabled: true,
-      superKeeperEnabled: true,
+      superPowersEnabled: true,
     });
     expect(solo.data.room.players).toHaveLength(1);
     expect(solo.data.room.players[0]).toMatchObject({ id: 'solo1', role: 'A', isHost: true });
@@ -1541,7 +1539,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     });
   });
 
-  it('supports powerShotEnabled/superKeeperEnabled settings with system chat messages and synchronizes player cosmetics across lobby, match, and rematch', () => {
+  it('supports single superPowersEnabled toggle with system chat messages and synchronizes player cosmetics across lobby, match, rematch, and solo training', () => {
     const onRoomStateChanged = vi.fn();
     const onChatMessage = vi.fn();
     const manager = new RoomManager({
@@ -1559,27 +1557,25 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (validOutside.ok) expect(validOutside.data.cosmetic).toBe('glasses');
     expect(onRoomStateChanged).not.toHaveBeenCalled();
 
-    // 2. Create room with disabled powers and custom cosmetic
+    // 2. Create room with disabled super powers and custom cosmetic
     const created = manager.createRoom('host', 'Kaptan', {
       name: 'Kozmetik Arena',
       format: '1v1',
       scoreLimit: 3,
-      powerShotEnabled: false,
-      superKeeperEnabled: false,
+      superPowersEnabled: false,
       cosmetic: 'crown',
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const code = created.data.room.code;
-    expect(created.data.room.settings.powerShotEnabled).toBe(false);
-    expect(created.data.room.settings.superKeeperEnabled).toBe(false);
+    expect(created.data.room.settings.superPowersEnabled).toBe(false);
     expect(created.data.room.players[0].cosmetic).toBe('crown');
 
     // Invalid boolean on createRoom rejected
     const badCreatePower = manager.createRoom('other', 'Diger', {
       name: 'Hatali',
       format: '1v1',
-      powerShotEnabled: 'no' as unknown as boolean,
+      superPowersEnabled: 'no' as unknown as boolean,
     });
     expect(badCreatePower.ok).toBe(false);
     if (!badCreatePower.ok) expect(badCreatePower.error.code).toBe('INVALID_SETTINGS');
@@ -1603,31 +1599,25 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       );
     }
 
-    // 3. Host updates power toggles in lobby -> emits system messages
+    // 3. Host updates superPowersEnabled toggle in lobby -> emits single system message
     onChatMessage.mockClear();
-    const enableBoth = manager.updateSettings('host', {
-      powerShotEnabled: true,
-      superKeeperEnabled: true,
+    const enablePowers = manager.updateSettings('host', {
+      superPowersEnabled: true,
     });
-    expect(enableBoth.ok).toBe(true);
+    expect(enablePowers.ok).toBe(true);
     const messagesAfterEnable = onChatMessage.mock.calls.map((c) => c[1].text);
-    expect(messagesAfterEnable).toContain('Süper Şut: Aktif');
-    expect(messagesAfterEnable).toContain('Süper Kalkan: Aktif');
+    expect(messagesAfterEnable).toEqual(['Süper Güçler: Aktif']);
 
     onChatMessage.mockClear();
-    const disableOne = manager.updateSettings('host', { powerShotEnabled: false });
-    expect(disableOne.ok).toBe(true);
+    const disablePowers = manager.updateSettings('host', { superPowersEnabled: false });
+    expect(disablePowers.ok).toBe(true);
     const messagesAfterDisable = onChatMessage.mock.calls.map((c) => c[1].text);
-    expect(messagesAfterDisable).toContain('Süper Şut: Pasif');
-    expect(messagesAfterDisable).not.toContain('Süper Kalkan: Pasif');
-    expect(manager.getRoomState(code)?.settings).toMatchObject({
-      powerShotEnabled: false,
-      superKeeperEnabled: true,
-    });
+    expect(messagesAfterDisable).toEqual(['Süper Güçler: Pasif']);
+    expect(manager.getRoomState(code)?.settings.superPowersEnabled).toBe(false);
 
     // Invalid boolean on updateSettings rejected
     const badUpdatePower = manager.updateSettings('host', {
-      superKeeperEnabled: 0 as unknown as boolean,
+      superPowersEnabled: 0 as unknown as boolean,
     });
     expect(badUpdatePower.ok).toBe(false);
     if (!badUpdatePower.ok) expect(badUpdatePower.error.code).toBe('INVALID_SETTINGS');
@@ -1645,7 +1635,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       'headphones'
     );
 
-    // 5. Start match -> cosmetics carried into MatchSnapshot, cosmetic edit blocked during match
+    // 5. Start match -> cosmetics carried into MatchSnapshot, cosmetic edit blocked during match, no powers spawn when disabled
     expect(manager.startMatch('host').ok).toBe(true);
     const engine = manager.getRoomEngine(code)!;
     const matchSnap = engine.getSnapshot();
@@ -1656,7 +1646,13 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(inMatchCosmetic.ok).toBe(false);
     if (!inMatchCosmetic.ok) expect(inMatchCosmetic.error.code).toBe('MATCH_IN_PROGRESS');
 
-    // 6. Finish match and vote rematch -> cosmetics & power settings preserved in rematch snapshot
+    manager.stepRoomSimulation(code, Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE), 10_000);
+    const afterPlaySnap = engine.getSnapshot();
+    expect(afterPlaySnap.powerShotPickup).toBeNull();
+    expect(afterPlaySnap.superKeeperPickup).toBeNull();
+    expect(afterPlaySnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+
+    // 6. Finish match and vote rematch -> cosmetics & superPowersEnabled preserved in rematch snapshot
     engine.forceFinish('A', 'host_ended');
     expect(manager.voteRematch('host').ok).toBe(true);
     const rematchRes = manager.voteRematch('guest');
@@ -1664,25 +1660,35 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (rematchRes.ok) expect(rematchRes.data.rematch.starting).toBe(true);
 
     const rematchEngine = manager.getRoomEngine(code)!;
-    expect(rematchEngine.settings.powerShotEnabled).toBe(false);
-    expect(rematchEngine.settings.superKeeperEnabled).toBe(true);
+    expect(rematchEngine.settings.superPowersEnabled).toBe(false);
     const rematchSnap = rematchEngine.getSnapshot();
     expect(rematchSnap.players.find((p) => p.id === 'host')?.cosmetic).toBe('crown');
     expect(rematchSnap.players.find((p) => p.id === 'guest')?.cosmetic).toBe('headphones');
+    manager.stepRoomSimulation(code, Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE), 50_000);
+    expect(rematchEngine.getSnapshot().powerShotPickup).toBeNull();
+    expect(rematchEngine.getSnapshot().superKeeperPickup).toBeNull();
 
-    // 7. Solo training supports power toggles and cosmetic
+    // 7. Solo training supports superPowersEnabled (false and true) and cosmetic
     const trainRes = manager.startTraining('solo', 'Antrenor', {
       format: '1v1',
-      powerShotEnabled: false,
-      superKeeperEnabled: false,
+      superPowersEnabled: false,
       cosmetic: 'cap',
     });
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
-      expect(trainRes.data.room.settings.powerShotEnabled).toBe(false);
-      expect(trainRes.data.room.settings.superKeeperEnabled).toBe(false);
+      expect(trainRes.data.room.settings.superPowersEnabled).toBe(false);
       expect(trainRes.data.room.players[0].cosmetic).toBe('cap');
       expect(trainRes.data.snapshot.players[0].cosmetic).toBe('cap');
+      const trainCode = trainRes.data.room.code;
+      manager.stepRoomSimulation(
+        trainCode,
+        Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE),
+        90_000
+      );
+      const trainSnap = manager.getRoomEngine(trainCode)!.getSnapshot();
+      expect(trainSnap.powerShotPickup).toBeNull();
+      expect(trainSnap.superKeeperPickup).toBeNull();
+      expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     }
   });
 });

@@ -12,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.3';
+export const APP_VERSION = 'v0.9.4';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -60,8 +60,7 @@ export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
   durationSeconds: 180,
   scoreLimit: 3,
   fieldType: DEFAULT_FIELD_TYPE,
-  powerShotEnabled: true,
-  superKeeperEnabled: true,
+  superPowersEnabled: true,
 };
 
 export const DEFAULT_COSMETIC_ID: CosmeticId = 'none';

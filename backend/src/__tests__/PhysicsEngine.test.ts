@@ -44,8 +44,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     durationSeconds: 180,
     scoreLimit: 3,
     fieldType: 'classic',
-    powerShotEnabled: true,
-    superKeeperEnabled: true,
+    superPowersEnabled: true,
   };
 
   const twoPlayers: MatchParticipant[] = [
@@ -1525,55 +1524,79 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(finishedSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
   });
 
-  it('respects powerShotEnabled and superKeeperEnabled toggles independently and carries player cosmetics in snapshots', () => {
+  it('controls both PowerShot and SuperKeeper via single superPowersEnabled flag (incl. solo training) and carries cosmetics in snapshots', () => {
     const cosmeticPlayers: MatchParticipant[] = [
       { id: 'pA', nickname: 'OyuncuA', team: 'A', cosmetic: 'crown' },
       { id: 'pB', nickname: 'OyuncuB', team: 'B' },
     ];
 
-    // 1. Both disabled -> neither spawns over 35s of open play, buffs stay 0, cosmetics present
-    const bothOff = new PhysicsEngine(
-      { ...defaultSettings, powerShotEnabled: false, superKeeperEnabled: false },
+    // 1. superPowersEnabled: false -> neither spawns over 35s of open play, buffs/shields stay inactive, cosmetics present
+    const powersOff = new PhysicsEngine(
+      { ...defaultSettings, superPowersEnabled: false },
       cosmeticPlayers,
       () => 0
     );
-    const initialSnap = bothOff.getSnapshot();
+    const initialSnap = powersOff.getSnapshot();
     expect(initialSnap.players.find((p) => p.id === 'pA')?.cosmetic).toBe('crown');
     expect(initialSnap.players.find((p) => p.id === 'pB')?.cosmetic).toBe('none');
 
-    advancePastCountdown(bothOff);
+    advancePastCountdown(powersOff);
     for (let i = 0; i < 35 * TICK_RATE; i++) {
-      const snap = bothOff.step(FIXED_DT, 10_000 + i * 16);
+      const snap = powersOff.step(FIXED_DT, 10_000 + i * 16);
       expect(snap.powerShotPickup).toBeNull();
       expect(snap.superKeeperPickup).toBeNull();
       expect(snap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
       expect(snap.players.every((p) => p.powerShotRemaining === 0)).toBe(true);
     }
 
-    // 2. Only PowerShot enabled, SuperKeeper disabled
-    const onlyPowerShot = new PhysicsEngine(
-      { ...defaultSettings, powerShotEnabled: true, superKeeperEnabled: false },
-      cosmeticPlayers,
-      () => 0
-    );
-    advancePastCountdown(onlyPowerShot);
-    advanceTicks(onlyPowerShot, 25 * TICK_RATE);
-    const psOnlySnap = onlyPowerShot.getSnapshot();
-    expect(psOnlySnap.powerShotPickup).not.toBeNull();
-    expect(psOnlySnap.superKeeperPickup).toBeNull();
-    expect(psOnlySnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+    // Even if debug timers are injected while superPowersEnabled is false, PowerShot boost & SuperKeeper shield do not activate
+    const debugOff = powersOff.getDebugState();
+    const pAOff = debugOff.players.get('pA')!;
+    pAOff.powerShotRemainingMs = 5_000;
+    pAOff.x = 300;
+    pAOff.y = 270;
+    pAOff.vx = 0;
+    pAOff.vy = 0;
+    pAOff.kickCooldownMs = 0;
+    debugOff.ball.x = 300 + PHYSICS.kickRange - 6;
+    debugOff.ball.y = 270;
+    debugOff.ball.vx = 0;
+    debugOff.ball.vy = 0;
+    debugOff.superKeeperRemainingMs.A = 5_000;
+    powersOff.setPlayerInput('pA', createBaseInput({ kick: true }));
+    const offKickSnap = powersOff.step(FIXED_DT);
+    powersOff.setPlayerInput('pA', createBaseInput({ kick: false }));
+    expect(offKickSnap.ball.vx).toBeCloseTo(PHYSICS.kickImpulse, 2);
+    expect(offKickSnap.events.some((e) => e.type === 'kick')).toBe(true);
+    expect(offKickSnap.events.some((e) => e.type === 'powershot_kick')).toBe(false);
+    expect(offKickSnap.players.find((p) => p.id === 'pA')?.powerShotRemaining).toBe(0);
+    expect(offKickSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
 
-    // 3. Only SuperKeeper enabled, PowerShot disabled
-    const onlySuperKeeper = new PhysicsEngine(
-      { ...defaultSettings, powerShotEnabled: false, superKeeperEnabled: true },
+    // 2. superPowersEnabled: true -> both PowerShot and SuperKeeper spawn during open play
+    const powersOn = new PhysicsEngine(
+      { ...defaultSettings, superPowersEnabled: true },
       cosmeticPlayers,
       () => 0
     );
-    advancePastCountdown(onlySuperKeeper);
-    advanceTicks(onlySuperKeeper, 25 * TICK_RATE);
-    const skOnlySnap = onlySuperKeeper.getSnapshot();
-    expect(skOnlySnap.powerShotPickup).toBeNull();
-    expect(skOnlySnap.superKeeperPickup).not.toBeNull();
-    expect(skOnlySnap.players.every((p) => p.powerShotRemaining === 0)).toBe(true);
+    advancePastCountdown(powersOn);
+    advanceTicks(powersOn, 25 * TICK_RATE);
+    const onSnap = powersOn.getSnapshot();
+    expect(onSnap.powerShotPickup).not.toBeNull();
+    expect(onSnap.superKeeperPickup).not.toBeNull();
+
+    // 3. Solo training (1 player) with superPowersEnabled: false -> neither spawns
+    const soloOff = new PhysicsEngine(
+      { ...defaultSettings, scoreLimit: 0, durationSeconds: 300, superPowersEnabled: false },
+      [{ id: 'solo', nickname: 'Antrenor', team: 'A', cosmetic: 'cap' }],
+      () => 0
+    );
+    advancePastCountdown(soloOff);
+    advanceTicks(soloOff, 25 * TICK_RATE);
+    const soloOffSnap = soloOff.getSnapshot();
+    expect(soloOffSnap.powerShotPickup).toBeNull();
+    expect(soloOffSnap.superKeeperPickup).toBeNull();
+    expect(soloOffSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
+    expect(soloOffSnap.players[0].powerShotRemaining).toBe(0);
+    expect(soloOffSnap.players[0].cosmetic).toBe('cap');
   });
 });

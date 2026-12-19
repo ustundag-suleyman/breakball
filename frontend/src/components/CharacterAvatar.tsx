@@ -16,7 +16,7 @@ const SPECTATOR_COLORS = {
 };
 
 /**
- * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.3 design:
+ * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.4 design:
  * team single/dual-color sphere + centered eyes + cute tiny smile + head cosmetic.
  */
 export function CharacterAvatar({
@@ -35,6 +35,8 @@ export function CharacterAvatar({
   const gradId = `ca-grad-${uid}`;
   const sheenId = `ca-sheen-${uid}`;
   const clipId = `ca-clip-${uid}`;
+  const lensLeftClipId = `ca-gl-l-${uid}`;
+  const lensRightClipId = `ca-gl-r-${uid}`;
   const r = 20;
 
   return (
@@ -51,6 +53,16 @@ export function CharacterAvatar({
         <clipPath id={clipId}>
           <circle cx="0" cy="0" r={r} />
         </clipPath>
+        {cosmetic === 'glasses' && (
+          <>
+            <clipPath id={lensLeftClipId}>
+              <path d="M -2.3 -3.6 L -12.3 -3.5 L -11.1 0.6 Q -10.5 2.7 -7.9 2.7 L -4.3 2.7 Q -2.3 2.7 -2.3 0.4 Z" />
+            </clipPath>
+            <clipPath id={lensRightClipId}>
+              <path d="M 2.3 -3.6 L 12.3 -3.5 L 11.1 0.6 Q 10.5 2.7 7.9 2.7 L 4.3 2.7 Q 2.3 2.7 2.3 0.4 Z" />
+            </clipPath>
+          </>
+        )}
         {secondary ? (
           <radialGradient id={sheenId} cx="34%" cy="34%" r="72%">
             <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
@@ -188,61 +200,61 @@ export function CharacterAvatar({
 
       {cosmetic === 'glasses' && (
         <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Subtle outer contrast hairline for readability on dark jerseys */}
           <path
-            d="M -10.6 -1.9 L -19.0 -2.5 M 10.6 -1.9 L 19.0 -2.5"
-            stroke="#0f172a"
-            strokeWidth="1.75"
+            d="M -1.2 -5.0 L -13.8 -4.8 Q -14.4 -4.6 -13.6 -2.0 L -12.2 1.0 Q -11.4 4.0 -8.2 4.0 L -4.0 4.0 Q -1.4 4.0 -1.2 0.8 Z"
+            fill="none"
+            stroke="rgba(255,255,255,0.24)"
+            strokeWidth="1.45"
           />
           <path
-            d="M -1.2 -1.7 Q 0 -2.6 1.2 -1.7"
+            d="M 1.2 -5.0 L 13.8 -4.8 Q 14.4 -4.6 13.6 -2.0 L 12.2 1.0 Q 11.4 4.0 8.2 4.0 L 4.0 4.0 Q 1.4 4.0 1.2 0.8 Z"
             fill="none"
-            stroke="#e2e8f0"
-            strokeWidth="1.65"
+            stroke="rgba(255,255,255,0.24)"
+            strokeWidth="1.45"
           />
-          {/* Left lens */}
-          <rect
-            x="-10.6"
-            y="-4.4"
-            width="9.6"
-            height="6.8"
-            rx="2.0"
-            fill="#0b1220"
-            stroke="rgba(226,232,240,0.85)"
-            strokeWidth="2.1"
+          {/* Solid jet-black temple arms */}
+          <path
+            d="M -13.0 -3.9 L -19.2 -4.7 M 13.0 -3.9 L 19.2 -4.7"
+            stroke="#06090f"
+            strokeWidth="2.2"
           />
-          <rect
-            x="-10.6"
-            y="-4.4"
-            width="9.6"
-            height="6.8"
-            rx="2.0"
-            fill="none"
-            stroke="#090d14"
-            strokeWidth="1.05"
+          {/* Thick jet-black keyhole nose bridge */}
+          <path
+            d="M -1.8 -4.9 L 1.8 -4.9 L 1.5 -2.3 Q 0 -3.3 -1.5 -2.3 Z"
+            fill="#06090f"
           />
-          <line x1="-9.0" y1="1.6" x2="-6.0" y2="-3.6" stroke="rgba(255,255,255,0.56)" strokeWidth="1.5" />
-          {/* Right lens */}
-          <rect
-            x="1.0"
-            y="-4.4"
-            width="9.6"
-            height="6.8"
-            rx="2.0"
-            fill="#0b1220"
-            stroke="rgba(226,232,240,0.85)"
-            strokeWidth="2.1"
+          {/* Left jet-black Wayfarer frame & obsidian lens */}
+          <path
+            d="M -1.2 -5.0 L -13.8 -4.8 Q -14.4 -4.6 -13.6 -2.0 L -12.2 1.0 Q -11.4 4.0 -8.2 4.0 L -4.0 4.0 Q -1.4 4.0 -1.2 0.8 Z"
+            fill="#06090f"
           />
-          <rect
-            x="1.0"
-            y="-4.4"
-            width="9.6"
-            height="6.8"
-            rx="2.0"
-            fill="none"
-            stroke="#090d14"
-            strokeWidth="1.05"
+          <path
+            d="M -2.3 -3.6 L -12.3 -3.5 L -11.1 0.6 Q -10.5 2.7 -7.9 2.7 L -4.3 2.7 Q -2.3 2.7 -2.3 0.4 Z"
+            fill="#0b111b"
           />
-          <line x1="2.6" y1="1.6" x2="5.6" y2="-3.6" stroke="rgba(255,255,255,0.56)" strokeWidth="1.5" />
+          <g clipPath={`url(#${lensLeftClipId})`}>
+            <line x1="-10.5" y1="3.1" x2="-6.9" y2="-4.0" stroke="rgba(255,255,255,0.42)" strokeWidth="1.5" />
+            <line x1="-7.7" y1="3.1" x2="-4.5" y2="-4.0" stroke="rgba(255,255,255,0.18)" strokeWidth="0.75" />
+          </g>
+          {/* Right jet-black Wayfarer frame & obsidian lens */}
+          <path
+            d="M 1.2 -5.0 L 13.8 -4.8 Q 14.4 -4.6 13.6 -2.0 L 12.2 1.0 Q 11.4 4.0 8.2 4.0 L 4.0 4.0 Q 1.4 4.0 1.2 0.8 Z"
+            fill="#06090f"
+          />
+          <path
+            d="M 2.3 -3.6 L 12.3 -3.5 L 11.1 0.6 Q 10.5 2.7 7.9 2.7 L 4.3 2.7 Q 2.3 2.7 2.3 0.4 Z"
+            fill="#0b111b"
+          />
+          <g clipPath={`url(#${lensRightClipId})`}>
+            <line x1="4.1" y1="3.1" x2="7.7" y2="-4.0" stroke="rgba(255,255,255,0.42)" strokeWidth="1.5" />
+            <line x1="6.9" y1="3.1" x2="10.1" y2="-4.0" stroke="rgba(255,255,255,0.18)" strokeWidth="0.75" />
+          </g>
+          {/* Sleek glossy top brow highlight & Wayfarer corner rivets */}
+          <line x1="-2.2" y1="-4.5" x2="-12.6" y2="-4.35" stroke="rgba(255,255,255,0.34)" strokeWidth="0.8" />
+          <line x1="2.2" y1="-4.5" x2="12.6" y2="-4.35" stroke="rgba(255,255,255,0.34)" strokeWidth="0.8" />
+          <circle cx="-12.6" cy="-3.5" r="0.68" fill="rgba(226,232,240,0.76)" />
+          <circle cx="12.6" cy="-3.5" r="0.68" fill="rgba(226,232,240,0.76)" />
         </g>
       )}
 
@@ -272,46 +284,48 @@ export function CharacterAvatar({
 
       {cosmetic === 'headphones' && (
         <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Metallic silver side slider yokes */}
           <path
-            d="M -20.6 -2.6 A 20.8 20.8 0 0 1 20.6 -2.6"
+            d="M -20.4 -8.4 L -22.4 -1.6 M 20.4 -8.4 L 22.4 -1.6"
             fill="none"
-            stroke="#090d14"
-            strokeWidth="4.8"
-          />
-          <path
-            d="M -20.6 -2.6 A 20.8 20.8 0 0 1 20.6 -2.6"
-            fill="none"
-            stroke="#334155"
-            strokeWidth="3.1"
+            stroke="#0b1017"
+            strokeWidth="4.0"
           />
           <path
-            d="M -14.8 -15.4 A 21.1 21.1 0 0 1 14.8 -15.4"
+            d="M -20.4 -8.4 L -22.4 -1.6 M 20.4 -8.4 L 22.4 -1.6"
             fill="none"
-            stroke="#38bdf8"
-            strokeWidth="1.2"
+            stroke="#cbd5e1"
+            strokeWidth="2.3"
           />
-          <rect
-            x="-23.8"
-            y="-6.0"
-            width="5.4"
-            height="11.2"
-            rx="2.5"
-            fill="#1e293b"
-            stroke="#090d14"
-            strokeWidth="1.4"
+          {/* Voluminous white padded headband with dark contour & red top cushion accent */}
+          <path
+            d="M -20.36 -8.60 A 21.2 20.8 0 0 1 20.36 -8.60"
+            fill="none"
+            stroke="#0b1017"
+            strokeWidth="6.2"
           />
-          <line x1="-22.3" y1="-3.1" x2="-22.3" y2="2.3" stroke="#38bdf8" strokeWidth="1.15" />
-          <rect
-            x="18.4"
-            y="-6.0"
-            width="5.4"
-            height="11.2"
-            rx="2.5"
-            fill="#1e293b"
-            stroke="#090d14"
-            strokeWidth="1.4"
+          <path
+            d="M -20.36 -8.60 A 21.2 20.8 0 0 1 20.36 -8.60"
+            fill="none"
+            stroke="#f8fafc"
+            strokeWidth="4.2"
           />
-          <line x1="22.3" y1="-3.1" x2="22.3" y2="2.3" stroke="#38bdf8" strokeWidth="1.15" />
+          <path
+            d="M -12.46 -19.63 A 21.2 20.8 0 0 1 12.46 -19.63"
+            fill="none"
+            stroke="#ef4444"
+            strokeWidth="1.9"
+          />
+          {/* Left studio earcup: dark foam cushion + white shell + red acoustic disc + silver dot */}
+          <ellipse cx="-19.8" cy="0.2" rx="3.1" ry="6.8" fill="#1e293b" stroke="#0b1017" strokeWidth="1.4" />
+          <ellipse cx="-22.8" cy="0.2" rx="3.5" ry="6.1" fill="#f1f5f9" stroke="#0b1017" strokeWidth="1.4" />
+          <ellipse cx="-23.4" cy="0.2" rx="2.1" ry="3.5" fill="#ef4444" stroke="#0b1017" strokeWidth="0.95" />
+          <circle cx="-23.6" cy="0.2" r="0.96" fill="#e2e8f0" stroke="#0b1017" strokeWidth="0.65" />
+          {/* Right studio earcup: dark foam cushion + white shell + red acoustic disc + silver dot */}
+          <ellipse cx="19.8" cy="0.2" rx="3.1" ry="6.8" fill="#1e293b" stroke="#0b1017" strokeWidth="1.4" />
+          <ellipse cx="22.8" cy="0.2" rx="3.5" ry="6.1" fill="#f1f5f9" stroke="#0b1017" strokeWidth="1.4" />
+          <ellipse cx="23.4" cy="0.2" rx="2.1" ry="3.5" fill="#ef4444" stroke="#0b1017" strokeWidth="0.95" />
+          <circle cx="23.6" cy="0.2" r="0.96" fill="#e2e8f0" stroke="#0b1017" strokeWidth="0.65" />
         </g>
       )}
     </svg>

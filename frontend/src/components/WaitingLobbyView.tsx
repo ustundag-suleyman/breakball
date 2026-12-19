@@ -44,7 +44,6 @@ import {
   LockIcon,
   PlayIcon,
   SendIcon,
-  ShieldIcon,
   TargetIcon,
   VolumeOffIcon,
   VolumeOnIcon,
@@ -207,8 +206,7 @@ export function WaitingLobbyView({
     durationSeconds?: MatchDurationOption;
     scoreLimit?: ScoreLimitOption;
     fieldType?: FieldType;
-    powerShotEnabled?: boolean;
-    superKeeperEnabled?: boolean;
+    superPowersEnabled?: boolean;
   }) => {
     const res = await updateSettings(partial);
     if (!res.ok) {
@@ -805,31 +803,15 @@ export function WaitingLobbyView({
               <div className="lobby-setting-item lobby-setting-item-powerup">
                 <span className="lobby-setting-label lobby-setting-label-icon">
                   <ZapIcon size={12} />
-                  Süper Şut
+                  Süper Güçler
                 </span>
                 <SegmentedControl
-                  ariaLabel="Süper Şut"
+                  ariaLabel="Süper Güçler"
                   compact
                   options={POWERUP_SEG_OPTIONS}
-                  value={room.settings.powerShotEnabled ?? true}
-                  onChange={(powerShotEnabled) =>
-                    void handleSettingChange({ powerShotEnabled })
-                  }
-                />
-              </div>
-
-              <div className="lobby-setting-item lobby-setting-item-powerup">
-                <span className="lobby-setting-label lobby-setting-label-icon">
-                  <ShieldIcon size={12} />
-                  Süper Kalkan
-                </span>
-                <SegmentedControl
-                  ariaLabel="Süper Kalkan"
-                  compact
-                  options={POWERUP_SEG_OPTIONS}
-                  value={room.settings.superKeeperEnabled ?? true}
-                  onChange={(superKeeperEnabled) =>
-                    void handleSettingChange({ superKeeperEnabled })
+                  value={room.settings.superPowersEnabled ?? true}
+                  onChange={(superPowersEnabled) =>
+                    void handleSettingChange({ superPowersEnabled })
                   }
                 />
               </div>
@@ -856,19 +838,11 @@ export function WaitingLobbyView({
               </span>
               <span
                 className={`badge ${
-                  (room.settings.powerShotEnabled ?? true) ? 'badge-warning' : 'badge-muted'
+                  (room.settings.superPowersEnabled ?? true) ? 'badge-warning' : 'badge-muted'
                 }`}
               >
                 <ZapIcon size={11} />
-                Süper Şut: {(room.settings.powerShotEnabled ?? true) ? 'Aktif' : 'Pasif'}
-              </span>
-              <span
-                className={`badge ${
-                  (room.settings.superKeeperEnabled ?? true) ? 'badge-success' : 'badge-muted'
-                }`}
-              >
-                <ShieldIcon size={11} />
-                Süper Kalkan: {(room.settings.superKeeperEnabled ?? true) ? 'Aktif' : 'Pasif'}
+                Süper Güçler: {(room.settings.superPowersEnabled ?? true) ? 'Aktif' : 'Pasif'}
               </span>
             </>
           )}

@@ -15,7 +15,7 @@ import {
 } from '@breakball/shared';
 import { Modal } from './Modal.tsx';
 import { SegmentedControl } from './SegmentedControl.tsx';
-import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon, ShieldIcon, ZapIcon } from './Icons.tsx';
+import { AlertIcon, CheckIcon, EyeIcon, EyeOffIcon } from './Icons.tsx';
 import { FIELD_THEMES } from '../game/arenaPalette.ts';
 import {
   formatDurationLabel,
@@ -33,8 +33,7 @@ interface CreateLobbyModalProps {
     fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
-    powerShotEnabled: boolean;
-    superKeeperEnabled: boolean;
+    superPowersEnabled: boolean;
     password?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
 }
@@ -92,11 +91,8 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
   const [scoreLimit, setScoreLimit] = useState<ScoreLimitOption>(
     DEFAULT_MATCH_SETTINGS.scoreLimit
   );
-  const [powerShotEnabled, setPowerShotEnabled] = useState<boolean>(
-    DEFAULT_MATCH_SETTINGS.powerShotEnabled
-  );
-  const [superKeeperEnabled, setSuperKeeperEnabled] = useState<boolean>(
-    DEFAULT_MATCH_SETTINGS.superKeeperEnabled
+  const [superPowersEnabled, setSuperPowersEnabled] = useState<boolean>(
+    DEFAULT_MATCH_SETTINGS.superPowersEnabled
   );
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -112,8 +108,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
       setFieldType(DEFAULT_MATCH_SETTINGS.fieldType);
       setDurationSeconds(DEFAULT_MATCH_SETTINGS.durationSeconds);
       setScoreLimit(DEFAULT_MATCH_SETTINGS.scoreLimit);
-      setPowerShotEnabled(DEFAULT_MATCH_SETTINGS.powerShotEnabled);
-      setSuperKeeperEnabled(DEFAULT_MATCH_SETTINGS.superKeeperEnabled);
+      setSuperPowersEnabled(DEFAULT_MATCH_SETTINGS.superPowersEnabled);
       setPassword('');
       setShowPassword(false);
       setNameError(null);
@@ -161,8 +156,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
       fieldType,
       durationSeconds,
       scoreLimit,
-      powerShotEnabled,
-      superKeeperEnabled,
+      superPowersEnabled,
       password: passCheck.value ?? undefined,
     });
 
@@ -353,37 +347,16 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
 
         <div className="field">
           <span className="field-label">Süper Güçler</span>
-          <div className="modal-two-col">
-            <div className="powerup-toggle-card">
-              <span className="powerup-toggle-title is-powershot">
-                <ZapIcon size={13} />
-                Süper Şut
-              </span>
-              <SegmentedControl
-                ariaLabel="Süper Şut"
-                compact
-                options={POWERUP_TOGGLE_OPTIONS}
-                value={powerShotEnabled}
-                onChange={setPowerShotEnabled}
-                disabled={submitting}
-              />
-            </div>
-
-            <div className="powerup-toggle-card">
-              <span className="powerup-toggle-title is-superkeeper">
-                <ShieldIcon size={13} />
-                Süper Kalkan
-              </span>
-              <SegmentedControl
-                ariaLabel="Süper Kalkan"
-                compact
-                options={POWERUP_TOGGLE_OPTIONS}
-                value={superKeeperEnabled}
-                onChange={setSuperKeeperEnabled}
-                disabled={submitting}
-              />
-            </div>
-          </div>
+          <SegmentedControl
+            ariaLabel="Süper Güçler"
+            options={POWERUP_TOGGLE_OPTIONS}
+            value={superPowersEnabled}
+            onChange={setSuperPowersEnabled}
+            disabled={submitting}
+          />
+          <span className="field-hint">
+            Süper Şut ve Süper Kalkan güçlendirmelerini açar/kapatır.
+          </span>
         </div>
 
         <div className="field">

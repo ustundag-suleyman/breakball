@@ -767,7 +767,7 @@ export class PhysicsEngine {
         if (dist <= PHYSICS.kickRange) {
           const nx = dist > 1e-6 ? dx / dist : player.facingX;
           const ny = dist > 1e-6 ? dy / dist : player.facingY;
-          const isPowerShot = this.settings.powerShotEnabled && player.powerShotRemainingMs > 0;
+          const isPowerShot = this.settings.superPowersEnabled && player.powerShotRemainingMs > 0;
           const kickMult = isPowerShot ? PHYSICS.powerShotKickMultiplier : 1;
 
           this.ball.vx =
@@ -867,7 +867,7 @@ export class PhysicsEngine {
 
     // 5. PowerShot pickup collection during open play
     if (
-      this.settings.powerShotEnabled &&
+      this.settings.superPowersEnabled &&
       allowActions &&
       this.kickoffTeam === null &&
       this.powerShotPickup !== null
@@ -908,7 +908,7 @@ export class PhysicsEngine {
 
     // 6. SuperKeeper pickup collection during open play
     if (
-      this.settings.superKeeperEnabled &&
+      this.settings.superPowersEnabled &&
       allowActions &&
       this.kickoffTeam === null &&
       this.superKeeperPickup !== null
@@ -955,7 +955,7 @@ export class PhysicsEngine {
   }
 
   private tickActivePowerShotDurations(dtMs: number): void {
-    if (!this.settings.powerShotEnabled) {
+    if (!this.settings.superPowersEnabled) {
       for (const player of this.players.values()) {
         player.powerShotRemainingMs = 0;
       }
@@ -970,7 +970,7 @@ export class PhysicsEngine {
   }
 
   private tickPowerShotSpawn(dtMs: number): void {
-    if (!this.settings.powerShotEnabled) {
+    if (!this.settings.superPowersEnabled) {
       this.powerShotPickup = null;
       return;
     }
@@ -983,7 +983,7 @@ export class PhysicsEngine {
   }
 
   private spawnPowerShotPickup(): void {
-    if (!this.settings.powerShotEnabled) {
+    if (!this.settings.superPowersEnabled) {
       this.powerShotPickup = null;
       return;
     }
@@ -1057,7 +1057,7 @@ export class PhysicsEngine {
   }
 
   private tickActiveSuperKeeperDurations(dtMs: number): void {
-    if (!this.settings.superKeeperEnabled) {
+    if (!this.settings.superPowersEnabled) {
       this.superKeeperRemainingMs.A = 0;
       this.superKeeperRemainingMs.B = 0;
       return;
@@ -1071,7 +1071,7 @@ export class PhysicsEngine {
   }
 
   private tickSuperKeeperSpawn(dtMs: number): void {
-    if (!this.settings.superKeeperEnabled) {
+    if (!this.settings.superPowersEnabled) {
       this.superKeeperPickup = null;
       return;
     }
@@ -1084,7 +1084,7 @@ export class PhysicsEngine {
   }
 
   private spawnSuperKeeperPickup(): void {
-    if (!this.settings.superKeeperEnabled) {
+    if (!this.settings.superPowersEnabled) {
       this.superKeeperPickup = null;
       return;
     }
@@ -1274,7 +1274,7 @@ export class PhysicsEngine {
 
     // 0. SuperKeeper goal shield (before goal pocket branch so fast shots cannot tunnel past the goal line)
     if (
-      this.settings.superKeeperEnabled &&
+      this.settings.superPowersEnabled &&
       isBall &&
       (this.phase === 'playing' || this.phase === 'overtime') &&
       body.y >= goalTop &&
@@ -1567,7 +1567,7 @@ export class PhysicsEngine {
 
     if (!scoringTeam) return;
     if (
-      this.settings.superKeeperEnabled &&
+      this.settings.superPowersEnabled &&
       ((scoringTeam === 'B' && this.superKeeperRemainingMs.A > 0) ||
         (scoringTeam === 'A' && this.superKeeperRemainingMs.B > 0))
     ) {
@@ -1680,7 +1680,7 @@ export class PhysicsEngine {
         dashRechargeProgress: Math.round(rechargeProgress * 1000) / 1000,
         isDashing: p.dashTimerMs > 0,
         dashTriggered: p.dashTriggered,
-        powerShotRemaining: this.settings.powerShotEnabled
+        powerShotRemaining: this.settings.superPowersEnabled
           ? Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2)))
           : 0,
         activeEmote: p.activeEmote,
@@ -1698,14 +1698,14 @@ export class PhysicsEngine {
       kickoffTeam: this.kickoffTeam,
       kickoffLockRemaining: Math.max(0, Math.round(this.kickoffLockRemaining * 100) / 100),
       powerShotPickup:
-        this.settings.powerShotEnabled && this.powerShotPickup
+        this.settings.superPowersEnabled && this.powerShotPickup
           ? { ...this.powerShotPickup }
           : null,
       superKeeperPickup:
-        this.settings.superKeeperEnabled && this.superKeeperPickup
+        this.settings.superPowersEnabled && this.superKeeperPickup
           ? { ...this.superKeeperPickup }
           : null,
-      superKeeperRemaining: this.settings.superKeeperEnabled
+      superKeeperRemaining: this.settings.superPowersEnabled
         ? {
             A: Math.max(0, Number((this.superKeeperRemainingMs.A / 1000).toFixed(2))),
             B: Math.max(0, Number((this.superKeeperRemainingMs.B / 1000).toFixed(2))),

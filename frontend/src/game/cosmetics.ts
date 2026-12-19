@@ -28,7 +28,7 @@ export function getCosmeticTopClearance(cosmetic: CosmeticId, playerRadiusPx: nu
     case 'crown':
       return playerRadiusPx * 0.34;
     case 'headphones':
-      return playerRadiusPx * 0.18;
+      return playerRadiusPx * 0.32;
     case 'cap':
       return playerRadiusPx * 0.16;
     default:
@@ -36,25 +36,38 @@ export function getCosmeticTopClearance(cosmetic: CosmeticId, playerRadiusPx: nu
   }
 }
 
-function drawRoundedRect(
+function traceWayfarerFrame(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
+  gx: number,
+  gy: number,
+  r: number,
+  side: number
 ): void {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
   ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.moveTo(gx + side * r * 0.06, gy - r * 0.22);
+  ctx.lineTo(gx + side * r * 0.69, gy - r * 0.21);
+  ctx.quadraticCurveTo(gx + side * r * 0.72, gy - r * 0.20, gx + side * r * 0.68, gy - r * 0.07);
+  ctx.lineTo(gx + side * r * 0.61, gy + r * 0.08);
+  ctx.quadraticCurveTo(gx + side * r * 0.57, gy + r * 0.23, gx + side * r * 0.41, gy + r * 0.23);
+  ctx.lineTo(gx + side * r * 0.20, gy + r * 0.23);
+  ctx.quadraticCurveTo(gx + side * r * 0.07, gy + r * 0.23, gx + side * r * 0.06, gy + r * 0.07);
+  ctx.closePath();
+}
+
+function traceWayfarerLensInner(
+  ctx: CanvasRenderingContext2D,
+  gx: number,
+  gy: number,
+  r: number,
+  side: number
+): void {
+  ctx.beginPath();
+  ctx.moveTo(gx + side * r * 0.115, gy - r * 0.15);
+  ctx.lineTo(gx + side * r * 0.615, gy - r * 0.145);
+  ctx.lineTo(gx + side * r * 0.555, gy + r * 0.06);
+  ctx.quadraticCurveTo(gx + side * r * 0.525, gy + r * 0.165, gx + side * r * 0.395, gy + r * 0.165);
+  ctx.lineTo(gx + side * r * 0.215, gy + r * 0.165);
+  ctx.quadraticCurveTo(gx + side * r * 0.115, gy + r * 0.165, gx + side * r * 0.115, gy + r * 0.05);
   ctx.closePath();
 }
 
@@ -235,70 +248,90 @@ export function drawPlayerCosmetic(
     ctx.lineWidth = Math.max(0.75, 0.95 * scale);
     ctx.stroke();
   } else if (cosmetic === 'glasses') {
-    // Sleek sport sunglasses aligned directly over the centered eyes
+    // Bold classic black Wayfarer sunglasses aligned squarely over the centered eyes
     const gx = sx + leanOffX;
-    const gy = sy - r * 0.05 + leanOffY;
-    const lensW = r * 0.48;
-    const lensH = r * 0.34;
-    const lensGap = r * 0.10;
-    const lensR = Math.max(1.8, r * 0.10);
-    const frameW = Math.max(1.25, 1.55 * scale);
+    const gy = sy - r * 0.03 + leanOffY;
+    const armW = Math.max(1.75, r * 0.11);
+    const subtleEdgeW = Math.max(1.2, 1.45 * scale);
 
-    // Side temple arms connecting to head edges
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = Math.max(1.4, 1.75 * scale);
+    // Subtle outer contrast hairline so jet-black frames stay readable on dark jerseys (Beşiktaş/FB)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = subtleEdgeW;
+    for (let side = -1; side <= 1; side += 2) {
+      traceWayfarerFrame(ctx, gx, gy, r, side);
+      ctx.stroke();
+    }
+
+    // Solid jet-black temple arms connecting outer corners to head edges
+    ctx.strokeStyle = '#06090f';
+    ctx.lineWidth = armW;
     ctx.beginPath();
-    ctx.moveTo(gx - lensGap * 0.5 - lensW, gy - lensH * 0.14);
-    ctx.lineTo(sx - r * 0.95, gy - lensH * 0.22);
-    ctx.moveTo(gx + lensGap * 0.5 + lensW, gy - lensH * 0.14);
-    ctx.lineTo(sx + r * 0.95, gy - lensH * 0.22);
+    ctx.moveTo(gx - r * 0.65, gy - r * 0.165);
+    ctx.lineTo(sx - r * 0.96, gy - r * 0.205);
+    ctx.moveTo(gx + r * 0.65, gy - r * 0.165);
+    ctx.lineTo(sx + r * 0.96, gy - r * 0.205);
     ctx.stroke();
 
-    // Nose bridge
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = Math.max(1.3, 1.65 * scale);
+    // Thick jet-black keyhole nose bridge
     ctx.beginPath();
-    ctx.moveTo(gx - lensGap * 0.6, gy - lensH * 0.10);
-    ctx.quadraticCurveTo(gx, gy - lensH * 0.24, gx + lensGap * 0.6, gy - lensH * 0.10);
-    ctx.stroke();
+    ctx.moveTo(gx - r * 0.09, gy - r * 0.215);
+    ctx.lineTo(gx + r * 0.09, gy - r * 0.215);
+    ctx.lineTo(gx + r * 0.075, gy - r * 0.085);
+    ctx.quadraticCurveTo(gx, gy - r * 0.135, gx - r * 0.075, gy - r * 0.085);
+    ctx.closePath();
+    ctx.fillStyle = '#06090f';
+    ctx.fill();
 
-    // Left & right lenses with crisp metallic outer rim (pops on both dark & white jerseys)
-    const lx0 = gx - lensGap * 0.5 - lensW;
-    const rx0 = gx + lensGap * 0.5;
-    const ly0 = gy - lensH * 0.5;
-
-    for (let side = 0; side < 2; side++) {
-      const x0 = side === 0 ? lx0 : rx0;
-
-      // Subtle bright outer halo so frames remain clear on dark Beşiktaş/Fenerbahçe heads
-      drawRoundedRect(ctx, x0, ly0, lensW, lensH, lensR);
-      ctx.fillStyle = '#0b1220';
+    // Left & right bold jet-black Wayfarer frames + deep dark obsidian lenses + white diagonal glints
+    for (let side = -1; side <= 1; side += 2) {
+      // Jet-black outer frame body
+      traceWayfarerFrame(ctx, gx, gy, r, side);
+      ctx.fillStyle = '#06090f';
       ctx.fill();
-      ctx.lineWidth = frameW + Math.max(0.7, 0.9 * scale);
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.85)';
-      ctx.stroke();
 
-      ctx.lineWidth = Math.max(0.85, 1.05 * scale);
-      ctx.strokeStyle = '#090d14';
-      ctx.stroke();
+      // Deep dark tinted inner lens
+      traceWayfarerLensInner(ctx, gx, gy, r, side);
+      ctx.fillStyle = '#0b111b';
+      ctx.fill();
 
-      // Diagonal cool tinted glint on each lens
+      // Sleek diagonal white reflection glints clipped inside each dark lens
       ctx.save();
-      drawRoundedRect(ctx, x0 + 0.5, ly0 + 0.5, lensW - 1, lensH - 1, Math.max(1, lensR - 0.5));
+      traceWayfarerLensInner(ctx, gx, gy, r, side);
       ctx.clip();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
-      ctx.lineWidth = Math.max(1.1, lensH * 0.22);
+
+      const lensLeft = side < 0 ? gx - r * 0.615 : gx + r * 0.115;
+      const lensSpan = r * 0.50;
+      const lensTop = gy - r * 0.15;
+      const lensBot = gy + r * 0.165;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = Math.max(1.15, r * 0.075);
       ctx.beginPath();
-      ctx.moveTo(x0 + lensW * 0.16, ly0 + lensH * 0.88);
-      ctx.lineTo(x0 + lensW * 0.48, ly0 + lensH * 0.08);
+      ctx.moveTo(lensLeft + lensSpan * 0.18, lensBot + r * 0.02);
+      ctx.lineTo(lensLeft + lensSpan * 0.54, lensTop - r * 0.02);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
-      ctx.lineWidth = Math.max(0.8, lensH * 0.12);
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.lineWidth = Math.max(0.65, r * 0.036);
       ctx.beginPath();
-      ctx.moveTo(x0 + lensW * 0.56, ly0 + lensH * 0.92);
-      ctx.lineTo(x0 + lensW * 0.80, ly0 + lensH * 0.18);
+      ctx.moveTo(lensLeft + lensSpan * 0.46, lensBot + r * 0.02);
+      ctx.lineTo(lensLeft + lensSpan * 0.78, lensTop - r * 0.02);
       ctx.stroke();
       ctx.restore();
+
+      // Crisp thin glossy specular highlight along top brow rim (adds polish + dark-jersey definition)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = Math.max(0.65, 0.8 * scale);
+      ctx.beginPath();
+      ctx.moveTo(gx + side * r * 0.11, gy - r * 0.195);
+      ctx.lineTo(gx + side * r * 0.63, gy - r * 0.188);
+      ctx.stroke();
+
+      // Classic subtle Wayfarer corner rivet dot
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.76)';
+      ctx.beginPath();
+      ctx.arc(gx + side * r * 0.63, gy - r * 0.145, Math.max(0.65, r * 0.034), 0, Math.PI * 2);
+      ctx.fill();
     }
   } else if (cosmetic === 'crown') {
     // Golden 3-pronged royal crown seated cleanly at top of the head
@@ -370,62 +403,104 @@ export function drawPlayerCosmetic(
     ctx.arc(hx + crownHalfW * 0.46, gemY, gemR, 0, Math.PI * 2);
     ctx.fill();
   } else if (cosmetic === 'headphones') {
-    // Sleek over-ear studio/gaming headphones arching around the head
-    const bandR = r * 1.04;
-    const startA = Math.PI * 1.04;
-    const endA = Math.PI * 1.96;
+    // Studio / DJ over-ear headphones: white padded crown + red top cushion + silver yokes + white/red oval earcups
+    const bandCy = sy - r * 0.14;
+    const bandRx = r * 1.06;
+    const bandRy = r * 1.04;
+    const cupCy = sy + r * 0.01;
+    const darkContour = '#0b1017';
 
-    // Outer dark contour of headband
+    // 1) Metallic silver side slider yokes connecting headband to earcups
+    const yokeOuterW = Math.max(3.1, r * 0.20);
+    const yokeInnerW = Math.max(1.7, r * 0.115);
+
+    ctx.strokeStyle = darkContour;
+    ctx.lineWidth = yokeOuterW;
     ctx.beginPath();
-    ctx.arc(sx, sy, bandR, startA, endA);
-    ctx.strokeStyle = '#090d14';
-    ctx.lineWidth = Math.max(3.4, r * 0.24);
+    ctx.moveTo(sx - r * 1.02, sy - r * 0.42);
+    ctx.lineTo(sx - r * 1.12, sy - r * 0.08);
+    ctx.moveTo(sx + r * 1.02, sy - r * 0.42);
+    ctx.lineTo(sx + r * 1.12, sy - r * 0.08);
     ctx.stroke();
 
-    // Main charcoal headband
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = yokeInnerW;
     ctx.beginPath();
-    ctx.arc(sx, sy, bandR, startA, endA);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = Math.max(2.1, r * 0.155);
+    ctx.moveTo(sx - r * 1.02, sy - r * 0.42);
+    ctx.lineTo(sx - r * 1.12, sy - r * 0.08);
+    ctx.moveTo(sx + r * 1.02, sy - r * 0.42);
+    ctx.lineTo(sx + r * 1.12, sy - r * 0.08);
     ctx.stroke();
 
-    // Top bright accent highlight on band
+    // 2) Voluminous arched white padded headband with crisp dark contour & red top pad accent
+    const bandStart = Math.PI * 1.09;
+    const bandEnd = Math.PI * 1.91;
+
     ctx.beginPath();
-    ctx.arc(sx, sy, bandR + r * 0.015, Math.PI * 1.24, Math.PI * 1.76);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = Math.max(0.95, r * 0.06);
+    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, bandStart, bandEnd);
+    ctx.strokeStyle = darkContour;
+    ctx.lineWidth = Math.max(4.4, r * 0.31);
     ctx.stroke();
 
-    // Left & right padded earcups
-    const cupW = Math.max(3.6, r * 0.27);
-    const cupH = Math.max(7.2, r * 0.56);
-    const cupY = sy - cupH * 0.5 - r * 0.02;
-    const cupRad = cupW * 0.46;
+    ctx.beginPath();
+    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, bandStart, bandEnd);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = Math.max(2.9, r * 0.21);
+    ctx.stroke();
+
+    // Center red/coral padded crown accent
+    ctx.beginPath();
+    ctx.ellipse(sx, bandCy, bandRx, bandRy, 0, Math.PI * 1.30, Math.PI * 1.70);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = Math.max(1.35, r * 0.095);
+    ctx.stroke();
+
+    // 3) Fuller rounded oval studio earcups (dark inner foam + white shell + red acoustic disc + silver center dot)
+    const cushionRx = Math.max(2.1, r * 0.155);
+    const cushionRy = Math.max(4.6, r * 0.34);
+    const shellRx = Math.max(2.4, r * 0.175);
+    const shellRy = Math.max(4.1, r * 0.305);
+    const discRx = Math.max(1.4, r * 0.105);
+    const discRy = Math.max(2.3, r * 0.175);
+    const dotR = Math.max(0.9, r * 0.048);
+    const discStrokeW = Math.max(0.75, 0.9 * scale);
+    const dotStrokeW = Math.max(0.55, 0.65 * scale);
 
     for (let side = -1; side <= 1; side += 2) {
-      const cupX = side < 0 ? sx - r * 1.07 - cupW * 0.45 : sx + r * 1.07 - cupW * 0.55;
-
-      drawRoundedRect(ctx, cupX, cupY, cupW, cupH, cupRad);
+      // Soft dark inner foam cushion against the head
+      ctx.beginPath();
+      ctx.ellipse(sx + side * r * 0.99, cupCy, cushionRx, cushionRy, 0, 0, Math.PI * 2);
       ctx.fillStyle = '#1e293b';
       ctx.fill();
       ctx.lineWidth = outlineW;
-      ctx.strokeStyle = '#090d14';
+      ctx.strokeStyle = darkContour;
       ctx.stroke();
 
-      // Inner soft cushion trim facing the head
-      const cushionW = cupW * 0.34;
-      const cushionX = side < 0 ? cupX + cupW - cushionW - 0.5 : cupX + 0.5;
-      drawRoundedRect(ctx, cushionX, cupY + cupH * 0.12, cushionW, cupH * 0.76, cushionW * 0.5);
-      ctx.fillStyle = '#475569';
-      ctx.fill();
-
-      // Outer glowing cyan accent LED bar on earcup shell
-      const ledX = side < 0 ? cupX + cupW * 0.24 : cupX + cupW * 0.76;
+      // Bright white outer studio cup shell
       ctx.beginPath();
-      ctx.moveTo(ledX, cupY + cupH * 0.26);
-      ctx.lineTo(ledX, cupY + cupH * 0.74);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = Math.max(1.0, cupW * 0.18);
+      ctx.ellipse(sx + side * r * 1.14, cupCy, shellRx, shellRy, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fill();
+      ctx.lineWidth = outlineW;
+      ctx.strokeStyle = darkContour;
+      ctx.stroke();
+
+      // Prominent red circular/oval acoustic disc
+      ctx.beginPath();
+      ctx.ellipse(sx + side * r * 1.17, cupCy, discRx, discRy, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+      ctx.lineWidth = discStrokeW;
+      ctx.strokeStyle = darkContour;
+      ctx.stroke();
+
+      // Small metallic center dot
+      ctx.beginPath();
+      ctx.arc(sx + side * r * 1.18, cupCy, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.lineWidth = dotStrokeW;
+      ctx.strokeStyle = darkContour;
       ctx.stroke();
     }
   }

@@ -47,7 +47,7 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(validateTeamName('A').valid).toBe(false);
     expect(validateTeamName('1234567890123456789').valid).toBe(false);
     expect(validateTeamName('<script>alert(1)</script>').valid).toBe(false);
-    expect(APP_VERSION).toBe('v0.9.3');
+    expect(APP_VERSION).toBe('v0.9.4');
     expect(TEAM_COLOR_PRESETS).toHaveLength(15);
     for (const preset of TEAM_COLOR_PRESETS) {
       expect(isValidTeamColorId(preset.id)).toBe(true);
@@ -91,29 +91,27 @@ describe('Security utilities (password hashing, XSS sanitization, rate limiting)
     expect(isValidCosmeticId(null)).toBe(false);
     expect(isValidCosmeticId(42)).toBe(false);
 
-    expect(DEFAULT_MATCH_SETTINGS.powerShotEnabled).toBe(true);
-    expect(DEFAULT_MATCH_SETTINGS.superKeeperEnabled).toBe(true);
-    const validPowers = validateMatchSettings(
-      { powerShotEnabled: false, superKeeperEnabled: true },
+    expect(DEFAULT_MATCH_SETTINGS.superPowersEnabled).toBe(true);
+    const validPowersOff = validateMatchSettings(
+      { superPowersEnabled: false },
       DEFAULT_MATCH_SETTINGS
     );
-    expect(validPowers.valid).toBe(true);
-    expect(validPowers.value.powerShotEnabled).toBe(false);
-    expect(validPowers.value.superKeeperEnabled).toBe(true);
+    expect(validPowersOff.valid).toBe(true);
+    expect(validPowersOff.value.superPowersEnabled).toBe(false);
 
-    const invalidPowerShot = validateMatchSettings(
-      { powerShotEnabled: 'yes' as unknown as boolean },
+    const invalidSuperPowersStr = validateMatchSettings(
+      { superPowersEnabled: 'yes' as unknown as boolean },
       DEFAULT_MATCH_SETTINGS
     );
-    expect(invalidPowerShot.valid).toBe(false);
-    expect(invalidPowerShot.error).toBe('Geçersiz süper güç ayarı.');
+    expect(invalidSuperPowersStr.valid).toBe(false);
+    expect(invalidSuperPowersStr.error).toBe('Geçersiz süper güç ayarı.');
 
-    const invalidSuperKeeper = validateMatchSettings(
-      { superKeeperEnabled: 1 as unknown as boolean },
+    const invalidSuperPowersNum = validateMatchSettings(
+      { superPowersEnabled: 1 as unknown as boolean },
       DEFAULT_MATCH_SETTINGS
     );
-    expect(invalidSuperKeeper.valid).toBe(false);
-    expect(invalidSuperKeeper.error).toBe('Geçersiz süper güç ayarı.');
+    expect(invalidSuperPowersNum.valid).toBe(false);
+    expect(invalidSuperPowersNum.error).toBe('Geçersiz süper güç ayarı.');
   });
 
   it('enforces chat spam interval and sliding window limits', () => {

@@ -185,8 +185,7 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
     fieldType: FieldType;
     durationSeconds: MatchDurationOption;
     scoreLimit: ScoreLimitOption;
-    powerShotEnabled: boolean;
-    superKeeperEnabled: boolean;
+    superPowersEnabled: boolean;
     password?: string;
   }) => {
     const validNick = ensureValidNickname();
@@ -201,8 +200,7 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
       fieldType: payload.fieldType,
       durationSeconds: payload.durationSeconds,
       scoreLimit: payload.scoreLimit,
-      powerShotEnabled: payload.powerShotEnabled,
-      superKeeperEnabled: payload.superKeeperEnabled,
+      superPowersEnabled: payload.superPowersEnabled,
       password: payload.password,
     });
     if (res.ok) {
@@ -616,16 +614,7 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
                   room.status === 'playing' || room.playerCount >= room.maxPlayers;
                 const isBusy = joiningCode === room.code;
                 const fieldTheme = getFieldTheme(room.settings?.fieldType);
-                const powerShotOn = room.settings?.powerShotEnabled ?? true;
-                const superKeeperOn = room.settings?.superKeeperEnabled ?? true;
-                const powerupOffLabel =
-                  !powerShotOn && !superKeeperOn
-                    ? 'Süper Güç Yok'
-                    : !powerShotOn
-                      ? 'Süper Şut Yok'
-                      : !superKeeperOn
-                        ? 'Süper Kalkan Yok'
-                        : null;
+                const superPowersOff = room.settings?.superPowersEnabled === false;
                 return (
                   <div key={room.code} className="room-row">
                     <div className="room-row-info">
@@ -651,16 +640,12 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
                     </div>
 
                     <div className="room-row-meta">
-                      {powerupOffLabel && (
+                      {superPowersOff && (
                         <span
                           className="badge badge-muted badge-powerup-off"
-                          title={
-                            !powerShotOn && !superKeeperOn
-                              ? 'Süper Şut ve Süper Kalkan pasif'
-                              : `${powerupOffLabel} (pasif)`
-                          }
+                          title="Süper Güçler pasif"
                         >
-                          {powerupOffLabel}
+                          Süper Güç Yok
                         </span>
                       )}
                       <span

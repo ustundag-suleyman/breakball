@@ -31,8 +31,7 @@ export interface CreateRoomPayload {
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
   fieldType?: FieldType;
-  powerShotEnabled?: boolean;
-  superKeeperEnabled?: boolean;
+  superPowersEnabled?: boolean;
 }
 
 export interface JoinRoomPayload {
@@ -53,8 +52,7 @@ export interface StartTrainingPayload {
   cosmetic?: CosmeticId;
   format?: MatchFormat;
   fieldType?: FieldType;
-  powerShotEnabled?: boolean;
-  superKeeperEnabled?: boolean;
+  superPowersEnabled?: boolean;
 }
 
 export interface UpdateSettingsPayload {
@@ -63,8 +61,7 @@ export interface UpdateSettingsPayload {
   durationSeconds?: MatchDurationOption;
   scoreLimit?: ScoreLimitOption;
   fieldType?: FieldType;
-  powerShotEnabled?: boolean;
-  superKeeperEnabled?: boolean;
+  superPowersEnabled?: boolean;
 }
 
 export interface UpdateTeamPayload {

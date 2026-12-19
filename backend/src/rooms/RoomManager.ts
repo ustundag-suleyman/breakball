@@ -298,8 +298,7 @@ export class RoomManager {
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
         fieldType: payload.fieldType,
-        powerShotEnabled: payload.powerShotEnabled,
-        superKeeperEnabled: payload.superKeeperEnabled,
+        superPowersEnabled: payload.superPowersEnabled,
       },
       DEFAULT_MATCH_SETTINGS
     );
@@ -517,15 +516,13 @@ export class RoomManager {
       durationSeconds: 300,
       scoreLimit: 0,
       fieldType: DEFAULT_FIELD_TYPE,
-      powerShotEnabled: DEFAULT_MATCH_SETTINGS.powerShotEnabled,
-      superKeeperEnabled: DEFAULT_MATCH_SETTINGS.superKeeperEnabled,
+      superPowersEnabled: DEFAULT_MATCH_SETTINGS.superPowersEnabled,
     };
     const settingsCheck = validateMatchSettings(
       {
         format: payload?.format,
         fieldType: payload?.fieldType,
-        powerShotEnabled: payload?.powerShotEnabled,
-        superKeeperEnabled: payload?.superKeeperEnabled,
+        superPowersEnabled: payload?.superPowersEnabled,
       },
       trainingFallback
     );
@@ -724,16 +721,14 @@ export class RoomManager {
     }
 
     const prevFieldType = room.settings.fieldType;
-    const prevPowerShotEnabled = room.settings.powerShotEnabled;
-    const prevSuperKeeperEnabled = room.settings.superKeeperEnabled;
+    const prevSuperPowersEnabled = room.settings.superPowersEnabled;
     const settingsCheck = validateMatchSettings(
       {
         format: payload.format,
         durationSeconds: payload.durationSeconds,
         scoreLimit: payload.scoreLimit,
         fieldType: payload.fieldType,
-        powerShotEnabled: payload.powerShotEnabled,
-        superKeeperEnabled: payload.superKeeperEnabled,
+        superPowersEnabled: payload.superPowersEnabled,
       },
       room.settings
     );
@@ -753,16 +748,10 @@ export class RoomManager {
         `Saha tipi ${FIELD_TYPE_LABELS[room.settings.fieldType]} olarak değiştirildi.`
       );
     }
-    if (room.settings.powerShotEnabled !== prevPowerShotEnabled) {
+    if (room.settings.superPowersEnabled !== prevSuperPowersEnabled) {
       this.pushSystemMessage(
         room,
-        `Süper Şut: ${room.settings.powerShotEnabled ? 'Aktif' : 'Pasif'}`
-      );
-    }
-    if (room.settings.superKeeperEnabled !== prevSuperKeeperEnabled) {
-      this.pushSystemMessage(
-        room,
-        `Süper Kalkan: ${room.settings.superKeeperEnabled ? 'Aktif' : 'Pasif'}`
+        `Süper Güçler: ${room.settings.superPowersEnabled ? 'Aktif' : 'Pasif'}`
       );
     }
 

@@ -64,7 +64,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9.3');
+    expect(healthJson.version).toBe('v0.9.4');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -947,8 +947,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       durationSeconds: 300,
       scoreLimit: 0,
       fieldType: 'ice',
-      powerShotEnabled: true,
-      superKeeperEnabled: true,
+      superPowersEnabled: true,
     });
     expect(trainRes.data.field.format).toBe('1v1');
     expect(trainRes.data.snapshot.players).toHaveLength(1);
@@ -1307,7 +1306,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     }
   });
 
-  it('supports v0.9.3 powerShotEnabled/superKeeperEnabled toggles and player:set_cosmetic synchronization over Socket.IO', async () => {
+  it('supports v0.9.4 single superPowersEnabled toggle and player:set_cosmetic synchronization over Socket.IO', async () => {
     server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
     const port = await server.start(0);
 
@@ -1336,10 +1335,9 @@ describe('Breakball Express + Socket.IO integration', () => {
           'room:create',
           {
             nickname: 'KralHost',
-            name: 'V93 Arena',
+            name: 'V94 Arena',
             format: '1v1',
-            powerShotEnabled: false,
-            superKeeperEnabled: true,
+            superPowersEnabled: true,
           },
           resolve
         );
@@ -1349,8 +1347,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     if (!createRes.ok) return;
     const roomCode = createRes.data.room.code;
     expect(createRes.data.room.players[0].cosmetic).toBe('crown');
-    expect(createRes.data.room.settings.powerShotEnabled).toBe(false);
-    expect(createRes.data.room.settings.superKeeperEnabled).toBe(true);
+    expect(createRes.data.room.settings.superPowersEnabled).toBe(true);
 
     // 3. Guest joins via room:quick_match with explicit cosmetic 'bandana'
     const qmRes = await new Promise<
@@ -1381,17 +1378,31 @@ describe('Breakball Express + Socket.IO integration', () => {
     const updatedLobby = await hostSeesCosmetic;
     expect(updatedLobby.players.find((p) => p.id === guestClient.id)?.cosmetic).toBe('glasses');
 
-    // 5. Host toggles superKeeperEnabled off in lobby -> system chat message broadcast
+    // 5. Host toggles superPowersEnabled off then on then off in lobby -> single system chat message broadcast
     const chatMessages: Array<{ senderRole: string; text: string }> = [];
     guestClient.on('chat:message', (m) => chatMessages.push(m));
-    const toggleRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
-      hostClient.emit('room:update_settings', { superKeeperEnabled: false }, resolve);
+    const toggleOffRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('room:update_settings', { superPowersEnabled: false }, resolve);
     });
-    expect(toggleRes.ok).toBe(true);
+    expect(toggleOffRes.ok).toBe(true);
     await new Promise((r) => setTimeout(r, 40));
     expect(
-      chatMessages.some((m) => m.senderRole === 'system' && m.text === 'Süper Kalkan: Pasif')
+      chatMessages.some((m) => m.senderRole === 'system' && m.text === 'Süper Güçler: Pasif')
     ).toBe(true);
+
+    const toggleOnRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('room:update_settings', { superPowersEnabled: true }, resolve);
+    });
+    expect(toggleOnRes.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(
+      chatMessages.some((m) => m.senderRole === 'system' && m.text === 'Süper Güçler: Aktif')
+    ).toBe(true);
+
+    const toggleOffAgain = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('room:update_settings', { superPowersEnabled: false }, resolve);
+    });
+    expect(toggleOffAgain.ok).toBe(true);
 
     // 6. Start match -> snapshot carries cosmetics, cosmetic change blocked mid-match, disabled powers never spawn
     const startedPromise = new Promise<{ snapshot: MatchSnapshot }>((resolve) => {
@@ -1421,11 +1432,18 @@ describe('Breakball Express + Socket.IO integration', () => {
     );
     await new Promise((r) => setTimeout(r, 50));
     expect(snapshots.length).toBeGreaterThan(0);
-    expect(snapshots.every((s) => s.powerShotPickup === null && s.superKeeperPickup === null)).toBe(
-      true
-    );
+    expect(
+      snapshots.every(
+        (s) =>
+          s.powerShotPickup === null &&
+          s.superKeeperPickup === null &&
+          s.superKeeperRemaining.A === 0 &&
+          s.superKeeperRemaining.B === 0 &&
+          s.players.every((p) => p.powerShotRemaining === 0)
+      )
+    ).toBe(true);
 
-    // 7. Solo training carries cosmetic and power toggles
+    // 7. Solo training carries cosmetic and single superPowersEnabled toggle
     const trainRes = await new Promise<
       AckResponse<{
         room: RoomState;
@@ -1440,18 +1458,26 @@ describe('Breakball Express + Socket.IO integration', () => {
           nickname: 'KulaklikTek',
           format: '1v1',
           cosmetic: 'headphones',
-          powerShotEnabled: false,
-          superKeeperEnabled: false,
+          superPowersEnabled: false,
         },
         resolve
       );
     });
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
-      expect(trainRes.data.room.settings.powerShotEnabled).toBe(false);
-      expect(trainRes.data.room.settings.superKeeperEnabled).toBe(false);
+      expect(trainRes.data.room.settings.superPowersEnabled).toBe(false);
       expect(trainRes.data.room.players[0].cosmetic).toBe('headphones');
       expect(trainRes.data.snapshot.players[0].cosmetic).toBe('headphones');
+      const trainCode = trainRes.data.room.code;
+      server.roomManager.stepRoomSimulation(
+        trainCode,
+        Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE),
+        50_000
+      );
+      const trainSnap = server.roomManager.getRoomEngine(trainCode)!.getSnapshot();
+      expect(trainSnap.powerShotPickup).toBeNull();
+      expect(trainSnap.superKeeperPickup).toBeNull();
+      expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     }
   });
 });
