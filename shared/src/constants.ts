@@ -12,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.7';
+export const APP_VERSION = 'v0.9.8';
 
 export const DEFAULT_SERVER_PORT = 3001;
 

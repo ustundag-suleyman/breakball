@@ -33,10 +33,10 @@ export function CosmeticPickerBar({
     <section className="cosmetic-bar" aria-label="Karakter aksesuarı seçici">
       <div className="cosmetic-preview-box">
         <div className="cosmetic-preview-stage" aria-hidden="true">
-          <CharacterAvatar cosmetic={value} colorPreset={colorPreset} size={50} />
+          <CharacterAvatar cosmetic={value} colorPreset={colorPreset} size={42} />
         </div>
         <div className="cosmetic-preview-meta">
-          <span className="section-eyebrow">Karakter Aksesuarı</span>
+          <span className="section-eyebrow cosmetic-preview-eyebrow">Karakter Aksesuarı</span>
           <span className="cosmetic-preview-active">{getCosmeticLabel(value)}</span>
         </div>
       </div>
@@ -60,7 +60,12 @@ export function CosmeticPickerBar({
               onKeyDown={(e) => handleKeyDown(e, idx)}
               title={opt.label}
             >
-              <CharacterAvatar cosmetic={opt.id} colorPreset={colorPreset} size={28} />
+              <CharacterAvatar
+                cosmetic={opt.id}
+                colorPreset={colorPreset}
+                size={26}
+                className="cosmetic-option-avatar"
+              />
               <span className="cosmetic-option-label">{opt.label}</span>
             </button>
           );

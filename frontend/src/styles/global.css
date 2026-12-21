@@ -1340,6 +1340,7 @@ button {
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+  max-width: 100%;
 }
 
 .lobby-room-title {
@@ -1351,6 +1352,12 @@ button {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lobby-room-title > span:first-child {
+  overflow-wrap: anywhere;
 }
 
 .lobby-header-right {
@@ -1358,6 +1365,8 @@ button {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .code-chip {
@@ -1406,24 +1415,25 @@ button {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 12px 16px;
+  padding: 10px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
+  gap: 14px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .cosmetic-preview-box {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-shrink: 0;
 }
 
 .cosmetic-preview-stage {
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   border-radius: var(--radius-md);
   background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.08), var(--bg-primary));
   border: 1px solid var(--border-default);
@@ -1436,21 +1446,30 @@ button {
 .cosmetic-preview-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cosmetic-preview-eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .cosmetic-preview-active {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .cosmetic-options-grid {
-  flex: 1 1 420px;
+  flex: 1 1 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1459,8 +1478,8 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 7px 6px;
+  gap: 3px;
+  padding: 6px 4px;
   border-radius: var(--radius-md);
   background: var(--bg-primary);
   border: 1px solid var(--border-subtle);
@@ -1491,13 +1510,18 @@ button {
   cursor: not-allowed;
 }
 
+.cosmetic-option-avatar {
+  flex-shrink: 0;
+  display: block;
+}
+
 .cosmetic-option-label {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.15;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
   max-width: 100%;
 }
 
@@ -3281,6 +3305,53 @@ button {
   }
 }
 
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .cosmetic-bar {
+    padding: 8px 10px;
+    gap: 10px;
+  }
+
+  .cosmetic-preview-box {
+    gap: 8px;
+  }
+
+  .cosmetic-preview-stage {
+    width: 42px;
+    height: 42px;
+  }
+
+  .cosmetic-preview-stage svg {
+    width: 36px;
+    height: 36px;
+  }
+
+  .cosmetic-preview-meta {
+    min-width: 78px;
+  }
+
+  .cosmetic-preview-eyebrow {
+    white-space: normal;
+    max-width: 78px;
+    font-size: 9.5px;
+  }
+
+  .cosmetic-preview-active {
+    font-size: 12.5px;
+  }
+
+  .cosmetic-options-grid {
+    gap: 4px;
+  }
+
+  .cosmetic-option-btn {
+    padding: 6px 2px;
+  }
+
+  .cosmetic-option-label {
+    font-size: 10.5px;
+  }
+}
+
 @media (max-width: 1023px) {
   .home-main {
     grid-template-columns: 1fr;
@@ -3311,12 +3382,50 @@ button {
   }
 }
 
+@media (max-width: 860px) {
+  .lobby-header-left {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .cosmetic-bar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .cosmetic-options-grid {
+    flex: 1 1 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .cosmetic-option-btn {
+    padding: 7px 6px;
+  }
+
+  .cosmetic-option-label {
+    font-size: 11.5px;
+  }
+}
+
 @media (max-width: 767px) {
   .top-header,
   .lobby-header,
   .lobby-footer {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
+  }
+
+  .lobby-header-left .header-vdivider {
+    display: none;
+  }
+
+  .lobby-room-title {
+    font-size: 18px;
   }
 
   .room-row {
@@ -3326,17 +3435,6 @@ button {
 
   .teams-grid {
     grid-template-columns: 1fr;
-  }
-
-  .cosmetic-bar {
-    padding: 12px;
-    gap: 10px;
-  }
-
-  .cosmetic-options-grid {
-    flex-basis: 100%;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
   }
 
   .how-to-play-grid {

@@ -420,7 +420,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.9.7 tuned physics, enlarged goal dimensions, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
+  it('uses exact v0.9.8 tuned physics, enlarged goal dimensions, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
     expect(PHYSICS.playerRadius).toBe(19.95);
     expect(PHYSICS.ballRadius).toBe(11.73);
     expect(PHYSICS.kickRange).toBe(45);
