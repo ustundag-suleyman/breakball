@@ -3533,7 +3533,7 @@ export class ArenaRenderer {
         ctx.stroke();
       }
 
-      // Z9.2: Head cosmetic accessory (bandana / cap / glasses / crown / angry_brows)
+      // Z9.2: Head cosmetic accessory (bandana / cap / glasses / crown / angry_brows / short_hair / curly_hair)
       if (p.cosmetic !== 'none') {
         drawPlayerCosmetic(ctx, p.cosmetic, sx, sy, r, leanOffX, leanOffY, s);
       }

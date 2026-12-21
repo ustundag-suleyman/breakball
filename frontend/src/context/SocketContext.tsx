@@ -89,14 +89,7 @@ interface SocketContextValue {
   ) => Promise<AckResponse<{ room: RoomState; playerId: string; matchedExisting: boolean }>>;
   startTraining: (
     payload: StartTrainingPayload
-  ) => Promise<
-    AckResponse<{
-      room: RoomState;
-      playerId: string;
-      field: FieldConfig;
-      snapshot: MatchSnapshot;
-    }>
-  >;
+  ) => Promise<AckResponse<{ room: RoomState; playerId: string }>>;
   leaveRoom: () => Promise<void>;
   switchRole: (role: PlayerRole) => Promise<AckResponse<{ ok: true }>>;
   updateSettings: (payload: UpdateSettingsPayload) => Promise<AckResponse<{ ok: true }>>;
@@ -530,26 +523,20 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   const startTraining = useCallback(
     async (payload: StartTrainingPayload) => {
-      const res = await emitWithAck<{
-        room: RoomState;
-        playerId: string;
-        field: FieldConfig;
-        snapshot: MatchSnapshot;
-      }>((socket, done) => {
+      const res = await emitWithAck<{ room: RoomState; playerId: string }>((socket, done) => {
         socket.emit('room:start_training', payload, done);
       });
       if (res.ok) {
         playerIdRef.current = res.data.playerId;
         setPlayerId(res.data.playerId);
         applyRoomState(res.data.room, true);
-        setMatchField(res.data.field);
+        setMatchField(null);
         setMatchEndSummary(null);
         setRematchState(null);
-        applySnapshot(res.data.snapshot, true);
       }
       return res;
     },
-    [applyRoomState, applySnapshot, emitWithAck]
+    [applyRoomState, emitWithAck]
   );
 
   const leaveRoom = useCallback(async () => {

@@ -858,13 +858,15 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     if (!invalidUpdate.ok) expect(invalidUpdate.error.code).toBe('INVALID_SETTINGS');
     expect(manager.getRoomState(futsalRoom.data.room.code)?.settings.fieldType).toBe('light_grass');
 
-    // 6. Solo training supports 'light_grass', 'desert', and 'parquet'
+    // 6. Solo training lobby supports 'light_grass', 'desert', and 'parquet'
     const lightGrassTraining = manager.startTraining('tr_light_grass', 'AcikCimAntrenor', {
       format: '1v1',
       fieldType: 'light_grass',
     });
     expect(lightGrassTraining.ok).toBe(true);
     if (lightGrassTraining.ok) {
+      expect(lightGrassTraining.data.room.status).toBe('waiting');
+      expect(lightGrassTraining.data.room.isTraining).toBe(true);
       expect(lightGrassTraining.data.room.settings.fieldType).toBe('light_grass');
     }
 
@@ -874,6 +876,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     });
     expect(desertTraining.ok).toBe(true);
     if (desertTraining.ok) {
+      expect(desertTraining.data.room.status).toBe('waiting');
+      expect(desertTraining.data.room.isTraining).toBe(true);
       expect(desertTraining.data.room.settings.fieldType).toBe('desert');
     }
 
@@ -883,6 +887,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     });
     expect(parquetTraining.ok).toBe(true);
     if (parquetTraining.ok) {
+      expect(parquetTraining.data.room.status).toBe('waiting');
+      expect(parquetTraining.data.room.isTraining).toBe(true);
       expect(parquetTraining.data.room.settings.fieldType).toBe('parquet');
     }
   });
@@ -1046,10 +1052,13 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     manager.joinRoom('f3', 'Dolu3', { code: fullRoom.data.room.code });
     manager.joinRoom('f4', 'Dolu4', { code: fullRoom.data.room.code });
 
-    // Ineligible 5: private training room (even after returning to waiting lobby)
+    // Ineligible 5: private training room waiting lobby
     const trainingRes = manager.startTraining('tr1', 'Antrenor', { format: '2v2' });
     expect(trainingRes.ok).toBe(true);
-    expect(manager.returnToLobby('tr1').ok).toBe(true);
+    if (trainingRes.ok) {
+      expect(trainingRes.data.room.status).toBe('waiting');
+      expect(trainingRes.data.room.isTraining).toBe(true);
+    }
 
     // With only ineligible rooms present, quickMatch returns NO_AVAILABLE_ROOM without creating a room
     const roomCountBeforeFail = manager.getRoomCount();
@@ -1122,7 +1131,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(badField.ok).toBe(false);
     if (!badField.ok) expect(badField.error.code).toBe('INVALID_SETTINGS');
 
-    // 1. Direct solo training from home screen
+    // 1. Solo training opens in private waiting lobby first, then launches via startTrainingMatch
     const solo = manager.startTraining('solo1', 'TekBasina', {
       format: '2v2',
       fieldType: 'futsal',
@@ -1133,7 +1142,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const code = solo.data.room.code;
     expect(solo.data.room.name).toBe('Antrenman');
     expect(solo.data.room.isTraining).toBe(true);
-    expect(solo.data.room.status).toBe('playing');
+    expect(solo.data.room.status).toBe('waiting');
     expect(solo.data.room.settings).toEqual({
       format: '2v2',
       durationSeconds: 300,
@@ -1143,16 +1152,31 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     });
     expect(solo.data.room.players).toHaveLength(1);
     expect(solo.data.room.players[0]).toMatchObject({ id: 'solo1', role: 'A', isHost: true });
-    expect(solo.data.field.format).toBe('2v2');
-    expect(solo.data.snapshot.players).toHaveLength(1);
-    expect(solo.data.snapshot.kickoffTeam).toBeNull();
-    expect(matchStarts).toHaveLength(1);
+    expect(solo.data.room.field.format).toBe('2v2');
+    expect(
+      solo.data.room.chatHistory.some(
+        (m) => m.senderRole === 'system' && m.text === 'TekBasina antrenman lobisini oluşturdu.'
+      )
+    ).toBe(true);
+    expect(manager.getRoomEngine(code)).toBeNull();
+    expect(matchStarts).toHaveLength(0);
 
-    // Hidden from public room list & skipped by quickMatch
+    // Hidden from public room list & skipped by quickMatch while in waiting lobby
     expect(manager.listRooms()).toHaveLength(0);
     const qmBlocked = manager.quickMatch('other', 'Rakip', { format: '2v2' });
     expect(qmBlocked.ok).toBe(false);
     if (!qmBlocked.ok) expect(qmBlocked.error.code).toBe('NO_AVAILABLE_ROOM');
+
+    // Player can customize cosmetic/settings in training waiting lobby before starting
+    expect(manager.updatePlayerCosmetic('solo1', 'short_hair').ok).toBe(true);
+    expect(manager.getRoomState(code)?.players[0].cosmetic).toBe('short_hair');
+
+    // Start the training match from the training lobby via startTrainingMatch
+    const startSoloMatch = manager.startTrainingMatch('solo1');
+    expect(startSoloMatch.ok).toBe(true);
+    expect(matchStarts).toHaveLength(1);
+    expect(manager.getRoomState(code)?.status).toBe('playing');
+    expect(manager.getRoomState(code)?.isTraining).toBe(true);
 
     // Spectator joining & leaving during solo training does NOT trigger forfeit
     const specJoin = manager.joinRoom('spec1', 'Izleyici', { code });
@@ -1162,6 +1186,9 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
 
     // Advance past countdown, score a goal into right net -> after celebration, NO kickoff lock on empty Team B
     const engine = manager.getRoomEngine(code)!;
+    expect(engine.getSnapshot().players).toHaveLength(1);
+    expect(engine.getSnapshot().players[0].cosmetic).toBe('short_hair');
+    expect(engine.getSnapshot().kickoffTeam).toBeNull();
     manager.stepRoomSimulation(code, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2, 10_000);
     expect(engine.getSnapshot().phase).toBe('playing');
 
@@ -1559,6 +1586,8 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const validOutside = manager.updatePlayerCosmetic('free1', 'glasses');
     expect(validOutside.ok).toBe(true);
     if (validOutside.ok) expect(validOutside.data.cosmetic).toBe('glasses');
+    expect(manager.updatePlayerCosmetic('free1', 'short_hair').ok).toBe(true);
+    expect(manager.updatePlayerCosmetic('free1', 'curly_hair').ok).toBe(true);
     expect(onRoomStateChanged).not.toHaveBeenCalled();
 
     // Omitted format defaults to '1v1' via DEFAULT_MATCH_SETTINGS
@@ -1682,24 +1711,27 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(rematchEngine.getSnapshot().powerShotPickup).toBeNull();
     expect(rematchEngine.getSnapshot().superKeeperPickup).toBeNull();
 
-    // 7. Solo training supports superPowersEnabled (false and true) and cosmetic
+    // 7. Solo training lobby supports superPowersEnabled (false and true) and new hair cosmetics
     const trainRes = manager.startTraining('solo', 'Antrenor', {
       format: '1v1',
       superPowersEnabled: false,
-      cosmetic: 'cap',
+      cosmetic: 'curly_hair',
     });
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
+      expect(trainRes.data.room.status).toBe('waiting');
+      expect(trainRes.data.room.isTraining).toBe(true);
       expect(trainRes.data.room.settings.superPowersEnabled).toBe(false);
-      expect(trainRes.data.room.players[0].cosmetic).toBe('cap');
-      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('cap');
+      expect(trainRes.data.room.players[0].cosmetic).toBe('curly_hair');
       const trainCode = trainRes.data.room.code;
+      expect(manager.startTrainingMatch('solo').ok).toBe(true);
       manager.stepRoomSimulation(
         trainCode,
         Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE),
         90_000
       );
       const trainSnap = manager.getRoomEngine(trainCode)!.getSnapshot();
+      expect(trainSnap.players[0].cosmetic).toBe('curly_hair');
       expect(trainSnap.powerShotPickup).toBeNull();
       expect(trainSnap.superKeeperPickup).toBeNull();
       expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });

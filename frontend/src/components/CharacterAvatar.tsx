@@ -16,7 +16,7 @@ const SPECTATOR_COLORS = {
 };
 
 /**
- * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.5 design:
+ * Crisp front-facing character mini avatar matching ArenaRenderer's v0.9.6 design:
  * team single/dual-color sphere + centered eyes + cute tiny smile + head cosmetic.
  */
 export function CharacterAvatar({
@@ -305,6 +305,94 @@ export function CharacterAvatar({
             d="M 11.4 -8.8 L 12.2 -6.0 L 1.8 -2.8 L 1.4 -5.6 Z"
             fill="#0b0f17"
           />
+        </g>
+      )}
+
+      {cosmetic === 'short_hair' && (
+        <g strokeLinejoin="round" strokeLinecap="round">
+          <path
+            d="M -17.6 -8.8 C -18.4 -19.2, -6.8 -21.6, 1.6 -21.4 C 11.2 -21.0, 18.8 -16.8, 17.8 -8.8 Q 12.4 -11.6 5.2 -10.0 Q -1.6 -8.6 -7.6 -11.0 Q -13.6 -12.0 -17.6 -8.8 Z"
+            fill="none"
+            stroke="rgba(255,255,255,0.24)"
+            strokeWidth="2.35"
+          />
+          <path
+            d="M -17.6 -8.8 C -18.4 -19.2, -6.8 -21.6, 1.6 -21.4 C 11.2 -21.0, 18.8 -16.8, 17.8 -8.8 Q 12.4 -11.6 5.2 -10.0 Q -1.6 -8.6 -7.6 -11.0 Q -13.6 -12.0 -17.6 -8.8 Z"
+            fill="#2b1e17"
+          />
+          <path
+            d="M -9.6 -16.4 Q -0.4 -19.0 8.8 -15.6 Q 1.2 -15.6 -6.8 -13.6 Z"
+            fill="#4a3428"
+          />
+          <path
+            d="M -3.6 -13.2 Q 3.6 -14.0 10.4 -12.0"
+            fill="none"
+            stroke="#4a3428"
+            strokeWidth="1.35"
+          />
+          <path
+            d="M -17.6 -8.8 C -18.4 -19.2, -6.8 -21.6, 1.6 -21.4 C 11.2 -21.0, 18.8 -16.8, 17.8 -8.8 Q 12.4 -11.6 5.2 -10.0 Q -1.6 -8.6 -7.6 -11.0 Q -13.6 -12.0 -17.6 -8.8 Z"
+            fill="none"
+            stroke="#140d09"
+            strokeWidth="1.15"
+          />
+        </g>
+      )}
+
+      {cosmetic === 'curly_hair' && (
+        <g strokeLinecap="round">
+          {/* 1) Subtle light outer contrast halo */}
+          <g fill="rgba(255,255,255,0.24)">
+            <circle cx="-15.2" cy="-11.2" r="5.55" />
+            <circle cx="-9.6" cy="-16.4" r="5.75" />
+            <circle cx="-5.0" cy="-17.6" r="5.55" />
+            <circle cx="0" cy="-18.2" r="5.95" />
+            <circle cx="5.0" cy="-17.6" r="5.55" />
+            <circle cx="9.6" cy="-16.4" r="5.75" />
+            <circle cx="15.2" cy="-11.2" r="5.55" />
+            <circle cx="-10.4" cy="-12.0" r="5.05" />
+            <circle cx="-3.6" cy="-13.2" r="5.25" />
+            <circle cx="3.6" cy="-13.2" r="5.25" />
+            <circle cx="10.4" cy="-12.0" r="5.05" />
+          </g>
+          {/* 2) Crisp dark outer silhouette border */}
+          <g fill="#120c09">
+            <circle cx="-15.2" cy="-11.2" r="4.8" />
+            <circle cx="-9.6" cy="-16.4" r="5.0" />
+            <circle cx="-5.0" cy="-17.6" r="4.8" />
+            <circle cx="0" cy="-18.2" r="5.2" />
+            <circle cx="5.0" cy="-17.6" r="4.8" />
+            <circle cx="9.6" cy="-16.4" r="5.0" />
+            <circle cx="15.2" cy="-11.2" r="4.8" />
+            <circle cx="-10.4" cy="-12.0" r="4.3" />
+            <circle cx="-3.6" cy="-13.2" r="4.5" />
+            <circle cx="3.6" cy="-13.2" r="4.5" />
+            <circle cx="10.4" cy="-12.0" r="4.3" />
+          </g>
+          {/* 3) Deep warm espresso/charcoal curly fill */}
+          <g fill="#231a16">
+            <circle cx="-15.2" cy="-11.2" r="4.0" />
+            <circle cx="-9.6" cy="-16.4" r="4.2" />
+            <circle cx="-5.0" cy="-17.6" r="4.0" />
+            <circle cx="0" cy="-18.2" r="4.4" />
+            <circle cx="5.0" cy="-17.6" r="4.0" />
+            <circle cx="9.6" cy="-16.4" r="4.2" />
+            <circle cx="15.2" cy="-11.2" r="4.0" />
+            <circle cx="-10.4" cy="-12.0" r="3.5" />
+            <circle cx="-3.6" cy="-13.2" r="3.7" />
+            <circle cx="3.6" cy="-13.2" r="3.7" />
+            <circle cx="10.4" cy="-12.0" r="3.5" />
+          </g>
+          {/* 4) Subtle warm brown curl highlight arcs */}
+          <g fill="none" stroke="#3f2e25" strokeWidth="1.3">
+            <path d="M -11.87 -17.55 A 2.1 2.1 0 0 1 -8.52 -18.08" />
+            <path d="M -2.05 -19.44 A 2.3 2.3 0 0 1 1.77 -19.87" />
+            <path d="M 7.42 -17.73 A 2.1 2.1 0 0 1 10.90 -17.83" />
+            <path d="M -11.98 -12.63 A 1.7 1.7 0 0 1 -9.32 -13.31" />
+            <path d="M -5.37 -13.90 A 1.9 1.9 0 0 1 -2.26 -14.54" />
+            <path d="M 1.91 -14.06 A 1.9 1.9 0 0 1 5.06 -14.41" />
+            <path d="M 8.97 -12.91 A 1.7 1.7 0 0 1 11.71 -13.08" />
+          </g>
         </g>
       )}
     </svg>

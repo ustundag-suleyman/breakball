@@ -853,15 +853,19 @@ export function WaitingLobbyView({
             <>
               {!canStart && (
                 <span className="lobby-start-hint">
-                  {canStartTraining
-                    ? 'Maç için iki takımda da oyuncu gerekir veya tek başına Antrenman başlatabilirsin'
-                    : 'Maç için iki takımda da oyuncu, antrenman için en az 1 aktif oyuncu gerekli'}
+                  {room.isTraining
+                    ? canStartTraining
+                      ? 'Ayarlarını ve aksesuarını seçip Antrenman Başlat ile sahaya çıkabilirsin.'
+                      : 'Antrenman başlatmak için bir takıma katılmalısın.'
+                    : canStartTraining
+                      ? 'Maç için iki takımda da oyuncu gerekir veya tek başına Antrenman başlatabilirsin'
+                      : 'Maç için iki takımda da oyuncu, antrenman için en az 1 aktif oyuncu gerekli'}
                 </span>
               )}
               {canStartTraining && (
                 <button
                   type="button"
-                  className="btn btn-training btn-lg"
+                  className={`btn ${room.isTraining && !canStart ? 'btn-primary' : 'btn-training'} btn-lg`}
                   disabled={startingMode !== null}
                   onClick={() => void handleStartTraining()}
                   title="Mevcut oyuncularla antrenman başlat"
@@ -874,20 +878,22 @@ export function WaitingLobbyView({
                   {startingMode === 'training' ? 'Başlatılıyor...' : 'Antrenman Başlat'}
                 </button>
               )}
-              <button
-                type="button"
-                className="btn btn-primary btn-lg"
-                disabled={!canStart || startingMode !== null}
-                onClick={() => void handleStartMatch()}
-                title={!canStart ? 'Her iki takımda en az 1 oyuncu gerekli' : 'Maçı başlat'}
-              >
-                {startingMode === 'match' ? (
-                  <span className="spinner" aria-hidden="true" />
-                ) : (
-                  <PlayIcon size={15} />
-                )}
-                {startingMode === 'match' ? 'Başlatılıyor...' : 'Maçı Başlat'}
-              </button>
+              {(!room.isTraining || canStart) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  disabled={!canStart || startingMode !== null}
+                  onClick={() => void handleStartMatch()}
+                  title={!canStart ? 'Her iki takımda en az 1 oyuncu gerekli' : 'Maçı başlat'}
+                >
+                  {startingMode === 'match' ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <PlayIcon size={15} />
+                  )}
+                  {startingMode === 'match' ? 'Başlatılıyor...' : 'Maçı Başlat'}
+                </button>
+              )}
             </>
           ) : (
             <span className="lobby-start-hint">

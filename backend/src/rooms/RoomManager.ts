@@ -500,12 +500,7 @@ export class RoomManager {
     playerId: string,
     nicknameInput: string,
     payload: Partial<StartTrainingPayload> = {}
-  ): AckResponse<{
-    room: RoomState;
-    playerId: string;
-    field: FieldConfig;
-    snapshot: MatchSnapshot;
-  }> {
+  ): AckResponse<{ room: RoomState; playerId: string }> {
     const nickCheck = validateNickname(nicknameInput);
     if (!nickCheck.valid) {
       return fail('INVALID_NICKNAME', nickCheck.error ?? 'Geçersiz kullanıcı adı.');
@@ -530,7 +525,7 @@ export class RoomManager {
       return fail('INVALID_SETTINGS', settingsCheck.error ?? 'Geçersiz maç ayarları.');
     }
 
-    // Leave any previous room cleanly before starting solo training
+    // Leave any previous room cleanly before creating a solo training lobby
     if (this.playerToRoom.has(playerId)) {
       this.leaveRoom(playerId);
     }
@@ -552,7 +547,7 @@ export class RoomManager {
       name: 'Antrenman',
       passwordHash: null,
       isTrainingRoom: true,
-      activeMatchIsTraining: true,
+      activeMatchIsTraining: false,
       status: 'waiting',
       hostId: playerId,
       settings: settingsCheck.value,
@@ -583,14 +578,11 @@ export class RoomManager {
     this.rooms.set(code, room);
     this.playerToRoom.set(playerId, code);
 
-    this.pushSystemMessage(room, `${hostPlayer.nickname} antrenman modunu başlattı.`);
-    const initialSnapshot = this.launchMatch(room, { training: true });
+    this.pushSystemMessage(room, `${hostPlayer.nickname} antrenman lobisini oluşturdu.`);
 
     return ok({
       room: this.toRoomState(room),
       playerId,
-      field: room.engine!.field,
-      snapshot: initialSnapshot,
     });
   }
 

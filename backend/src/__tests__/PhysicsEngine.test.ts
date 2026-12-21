@@ -179,32 +179,56 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(postSnap.events.some((e) => e.type === 'bounce_post')).toBe(true);
   });
 
-  it('executes kick strongly away from player when ball is within kick range', () => {
+  it('executes kick only when in contact range (<= 32px) and rejects kicks with a gap', () => {
     const engine = new PhysicsEngine(defaultSettings, twoPlayers);
     advancePastCountdown(engine);
 
     const debug = engine.getDebugState();
     const pA = debug.players.get('pA')!;
 
-    // Place ball within kick range directly to the right of pA
+    // 1. Small gap without contact (34px > 32px kickRange, contact sum is 31.68px) must NOT connect
     pA.x = 300;
     pA.y = 270;
     pA.vx = 0;
     pA.vy = 0;
-    debug.ball.x = 300 + PHYSICS.kickRange - 4;
+    debug.ball.x = 334;
     debug.ball.y = 270;
     debug.ball.vx = 0;
     debug.ball.vy = 0;
 
     engine.setPlayerInput('pA', createBaseInput({ kick: true }));
-    const kickSnap = engine.step(FIXED_DT);
+    const gapSnap = engine.step(FIXED_DT);
+    expect(gapSnap.ball.vx).toBe(0);
+    expect(gapSnap.players.find((p) => p.id === 'pA')!.kickTriggered).toBe(false);
+    expect(gapSnap.events.some((e) => e.type === 'kick')).toBe(false);
 
+    // 2. At exact contact boundary (<= 32px, e.g. 31.8px right after collision separation) kick connects strongly
+    debug.ball.x = 300 + 31.8;
+    debug.ball.y = 270;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+
+    const kickSnap = engine.step(FIXED_DT);
     expect(kickSnap.ball.vx).toBeGreaterThanOrEqual(PHYSICS.kickImpulse * 0.9);
     expect(kickSnap.ball.lastTouchedBy).toBe('pA');
     expect(kickSnap.players.find((p) => p.id === 'pA')!.kickTriggered).toBe(true);
     expect(kickSnap.events.some((e) => e.type === 'kick')).toBe(true);
 
-    // Ball out of kick range should not be kicked
+    // 3. Exact kickRange boundary (32px) also connects once cooldown clears
+    advanceTicks(engine, 25); // clear kick cooldown
+    pA.x = 300;
+    pA.y = 270;
+    pA.vx = 0;
+    pA.vy = 0;
+    debug.ball.x = 300 + PHYSICS.kickRange;
+    debug.ball.y = 270;
+    debug.ball.vx = 0;
+    debug.ball.vy = 0;
+    const edgeSnap = engine.step(FIXED_DT);
+    expect(edgeSnap.ball.vx).toBeGreaterThanOrEqual(PHYSICS.kickImpulse * 0.9);
+    expect(edgeSnap.players.find((p) => p.id === 'pA')!.kickTriggered).toBe(true);
+
+    // 4. Ball far out of kick range should not be kicked
     debug.ball.x = 600;
     debug.ball.y = 270;
     debug.ball.vx = 0;
@@ -215,7 +239,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(farSnap.players.find((p) => p.id === 'pA')!.kickTriggered).toBe(false);
   });
 
-  it('enforces dash 3-charge pool, rising-edge trigger, and exact 5-second recharge per charge', () => {
+  it('enforces dash 3-charge pool, rising-edge trigger, and exact 8-second recharge per charge', () => {
     const engine = new PhysicsEngine(defaultSettings, twoPlayers);
     advancePastCountdown(engine);
 
@@ -256,7 +280,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(noChargeSnap.players.find((p) => p.id === 'pA')!.dashTriggered).toBe(false);
     expect(noChargeSnap.players.find((p) => p.id === 'pA')!.dashCharges).toBe(0);
 
-    // Fresh engine to test exact 5-second (300 ticks @ 60Hz) recharge timing
+    // Fresh engine to test exact 8-second (480 ticks @ 60Hz) recharge timing
     const rechargeEngine = new PhysicsEngine(defaultSettings, twoPlayers);
     advancePastCountdown(rechargeEngine);
 
@@ -265,11 +289,11 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     rechargeEngine.setPlayerInput('pA', createBaseInput({ moveX: 0, dash: false }));
     expect(rechargeEngine.getSnapshot().players.find((p) => p.id === 'pA')!.dashCharges).toBe(2);
 
-    // After 299 ticks (4.983s), still 2 charges
-    advanceTicks(rechargeEngine, 299);
+    // After 479 ticks (7.983s), still 2 charges
+    advanceTicks(rechargeEngine, 479);
     expect(rechargeEngine.getSnapshot().players.find((p) => p.id === 'pA')!.dashCharges).toBe(2);
 
-    // On tick 300 (5.000s), 3rd charge is restored!
+    // On tick 480 (8.000s), 3rd charge is restored!
     advanceTicks(rechargeEngine, 1);
     expect(rechargeEngine.getSnapshot().players.find((p) => p.id === 'pA')!.dashCharges).toBe(3);
   });
@@ -376,19 +400,26 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(summary?.winner).toBe('B');
   });
 
-  it('uses exact v0.9.5 tuned physics, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
+  it('uses exact v0.9.6 tuned physics, enlarged goal dimensions, kickoff timeout, emote, PowerShot, and SuperKeeper constants', () => {
     expect(PHYSICS.playerRadius).toBe(19.95);
     expect(PHYSICS.ballRadius).toBe(11.73);
-    expect(PHYSICS.kickRange).toBe(45);
-    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(13.32, 5);
+    expect(PHYSICS.kickRange).toBe(32);
+    expect(PHYSICS.kickRange - (PHYSICS.playerRadius + PHYSICS.ballRadius)).toBeCloseTo(0.32, 5);
     expect(PHYSICS.playerAcceleration).toBe(1256.85);
     expect(PHYSICS.playerMaxSpeed).toBe(188.53);
+    expect(PHYSICS.dashRechargeMs).toBe(8000);
     expect(PHYSICS.dashImpulse).toBe(347.13);
     expect(PHYSICS.dashMaxSpeed).toBe(406.98);
     expect(PHYSICS.ballMaxSpeed).toBe(744.8);
     expect(PHYSICS.kickImpulse).toBe(471.2);
     expect(PHYSICS.playerDamping).toBe(0.9);
     expect(PHYSICS.ballDamping).toBe(0.986);
+    expect(FIELD_PRESETS['1v1'].goalWidth).toBe(176.4);
+    expect(FIELD_PRESETS['1v1'].goalDepth).toBe(50.4);
+    expect(FIELD_PRESETS['2v2'].goalWidth).toBe(205.8);
+    expect(FIELD_PRESETS['2v2'].goalDepth).toBe(54.6);
+    expect(FIELD_PRESETS['3v3'].goalWidth).toBe(235.2);
+    expect(FIELD_PRESETS['3v3'].goalDepth).toBe(58.8);
     expect(PHYSICS.powerShotRadius).toBe(11.73);
     expect(PHYSICS.powerShotDurationMs).toBe(10_000);
     expect(PHYSICS.powerShotKickMultiplier).toBe(1.25);
@@ -406,6 +437,54 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(KICKOFF_LOCK_TIMEOUT_SECONDS).toBe(10);
     expect(EMOTE_TYPES).toEqual(['laugh', 'angry', 'surprised']);
     expect(EMOTE_DURATION_MS).toBe(3_000);
+  });
+
+  it('handles goal detection, goalpost ricochets, and SuperKeeper shield accurately with +5% enlarged goal dimensions', () => {
+    const engine = new PhysicsEngine(defaultSettings, twoPlayers);
+    advancePastCountdown(engine);
+
+    const { width, height, goalWidth, postRadius } = engine.field;
+    expect(goalWidth).toBe(176.4);
+    const goalTop = (height - goalWidth) / 2;
+    const goalBottom = (height + goalWidth) / 2;
+    // y = height/2 + 86 is inside enlarged 176.4px goal (half = 88.2), outside old 168px goal (half = 84)
+    const expandedBandY = height / 2 + 86;
+
+    // 1. Goalpost collision at new enlarged goalBottom
+    const debug = engine.getDebugState();
+    debug.ball.x = width - postRadius - PHYSICS.ballRadius - 1;
+    debug.ball.y = goalBottom;
+    debug.ball.vx = 400;
+    debug.ball.vy = 0;
+    const postSnap = engine.step(FIXED_DT);
+    expect(postSnap.ball.vx).toBeLessThan(0);
+    expect(postSnap.events.some((e) => e.type === 'bounce_post')).toBe(true);
+
+    // 2. SuperKeeper shield blocks high-speed shot inside the newly expanded goal mouth band
+    debug.superKeeperRemainingMs.B = PHYSICS.superKeeperDurationMs;
+    debug.ball.x = width - 8;
+    debug.ball.y = expandedBandY;
+    debug.ball.vx = 700;
+    debug.ball.vy = 0;
+    const shieldSnap = engine.step(FIXED_DT);
+    expect(shieldSnap.phase).toBe('playing');
+    expect(shieldSnap.score).toEqual({ A: 0, B: 0 });
+    expect(shieldSnap.ball.vx).toBeLessThan(-500);
+    expect(shieldSnap.events.some((e) => e.type === 'superkeeper_block' && e.team === 'B')).toBe(
+      true
+    );
+
+    // 3. Without SuperKeeper shield, ball crossing line in the newly expanded band (goalTop + 2.2) scores a goal
+    debug.superKeeperRemainingMs.B = 0;
+    debug.ball.x = width + PHYSICS.ballRadius + 2;
+    debug.ball.y = goalTop + 2.2;
+    debug.ball.vx = 120;
+    debug.ball.vy = 0;
+    debug.ball.lastTouchedBy = 'pA';
+    debug.ball.lastTouchedTeam = 'A';
+    const goalSnap = engine.step(FIXED_DT);
+    expect(goalSnap.phase).toBe('goal_scored');
+    expect(goalSnap.score).toEqual({ A: 1, B: 0 });
   });
 
   it('emits bounce_net events with team ownership on back and side goal net impacts (including celebration)', () => {
@@ -502,7 +581,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       player.vx = 0;
       player.vy = 0;
       player.kickCooldownMs = 0;
-      debug.ball.x = 500 + PHYSICS.kickRange - 8;
+      debug.ball.x = 500 + 31.8;
       debug.ball.y = engine.field.height / 2;
       debug.ball.vx = 0;
       debug.ball.vy = 0;
@@ -1095,7 +1174,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       player.vx = 0;
       player.vy = 0;
       player.kickCooldownMs = 0;
-      debug.ball.x = 300 + PHYSICS.kickRange - 6; // outside collision overlap (39 > 32.73), inside kickRange (45)
+      debug.ball.x = 300 + 31.8; // outside collision overlap (31.8 > 31.68), inside kickRange (32)
       debug.ball.y = 270;
       debug.ball.vx = 0;
       debug.ball.vy = 0;
@@ -1558,7 +1637,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     pAOff.vx = 0;
     pAOff.vy = 0;
     pAOff.kickCooldownMs = 0;
-    debugOff.ball.x = 300 + PHYSICS.kickRange - 6;
+    debugOff.ball.x = 300 + 31.8;
     debugOff.ball.y = 270;
     debugOff.ball.vx = 0;
     debugOff.ball.vy = 0;

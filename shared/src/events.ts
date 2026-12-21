@@ -110,15 +110,10 @@ export interface ClientToServerEvents {
     ack: AckCallback<{ room: RoomState; playerId: string; matchedExisting: boolean }>
   ) => void;
 
-  /** Create a private solo training room and immediately start a training match */
+  /** Create a private solo training room in waiting lobby state */
   'room:start_training': (
     payload: StartTrainingPayload,
-    ack: AckCallback<{
-      room: RoomState;
-      playerId: string;
-      field: FieldConfig;
-      snapshot: MatchSnapshot;
-    }>
+    ack: AckCallback<{ room: RoomState; playerId: string }>
   ) => void;
 
   /** Leave the current room */

@@ -12,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.5';
+export const APP_VERSION = 'v0.9.6';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -71,6 +71,8 @@ export const COSMETIC_IDS: readonly CosmeticId[] = [
   'glasses',
   'crown',
   'angry_brows',
+  'short_hair',
+  'curly_hair',
 ] as const;
 
 /** Duration of post-goal celebration before resetting for kickoff (seconds) */
@@ -93,8 +95,8 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
     format: '1v1',
     width: 960,
     height: 540,
-    goalWidth: 168,
-    goalDepth: 48,
+    goalWidth: 176.4,
+    goalDepth: 50.4,
     cornerRadius: 56,
     postRadius: 9,
     centerCircleRadius: 72,
@@ -105,8 +107,8 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
     format: '2v2',
     width: 1180,
     height: 660,
-    goalWidth: 196,
-    goalDepth: 52,
+    goalWidth: 205.8,
+    goalDepth: 54.6,
     cornerRadius: 68,
     postRadius: 10,
     centerCircleRadius: 88,
@@ -117,8 +119,8 @@ export const FIELD_PRESETS: Record<MatchFormat, FieldConfig> = {
     format: '3v3',
     width: 1400,
     height: 780,
-    goalWidth: 224,
-    goalDepth: 56,
+    goalWidth: 235.2,
+    goalDepth: 58.8,
     cornerRadius: 80,
     postRadius: 11,
     centerCircleRadius: 104,
@@ -156,7 +158,7 @@ export const PHYSICS = {
 
   /** Kick (Shoot / Pass) parameters */
   /** Max center-to-center distance between player and ball for a kick to connect */
-  kickRange: 45,
+  kickRange: 32,
   /** Base shot speed applied along (ball - player) vector (px/s) */
   kickImpulse: 471.2,
   /** Fraction of player's own velocity added to the shot */
@@ -164,9 +166,9 @@ export const PHYSICS = {
   /** Cooldown between kicks (ms) */
   kickCooldownMs: 280,
 
-  /** Dash (Atılma) parameters: 3 charges, 5s recharge per charge */
+  /** Dash (Atılma) parameters: 3 charges, 8s recharge per charge */
   dashMaxCharges: 3,
-  dashRechargeMs: 5000,
+  dashRechargeMs: 8000,
   /** Instantaneous dash burst speed (px/s) */
   dashImpulse: 347.13,
   /** Active dash burst window (ms) */

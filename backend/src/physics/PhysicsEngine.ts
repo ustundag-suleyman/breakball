@@ -678,7 +678,7 @@ export class PhysicsEngine {
 
       player.kickActive = allowActions && kick;
 
-      // Dash rising-edge trigger (3 charges, 5s recharge)
+      // Dash rising-edge trigger (3 charges, 8s recharge)
       if (
         allowActions &&
         dash &&

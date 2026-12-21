@@ -64,7 +64,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       status: string;
     };
     expect(healthJson.service).toBe('breakball');
-    expect(healthJson.version).toBe('v0.9.5');
+    expect(healthJson.version).toBe('v0.9.6');
     expect(healthJson.version).toBe(APP_VERSION);
     expect(healthJson.status).toBe('ok');
 
@@ -656,7 +656,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     hostPlayer.vx = 0;
     hostPlayer.vy = 0;
     hostPlayer.kickCooldownMs = 0;
-    debug.ball.x = 335;
+    debug.ball.x = 300 + 31.8;
     debug.ball.y = 270;
     debug.ball.vx = 0;
     debug.ball.vy = 0;
@@ -911,7 +911,7 @@ describe('Breakball Express + Socket.IO integration', () => {
     expect(finalSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
   });
 
-  it('supports v0.9 solo training via room:start_training and match:start_training over Socket.IO', async () => {
+  it('supports v0.9.6 solo training waiting lobby via room:start_training then match:start_training over Socket.IO', async () => {
     server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
     const port = await server.start(0);
 
@@ -920,27 +920,22 @@ describe('Breakball Express + Socket.IO integration', () => {
     const lobbyHost = await connectClient(port);
     clients.push(soloClient, otherClient, lobbyHost);
 
-    // 1. Direct solo training from home screen via room:start_training
-    const trainRes = await new Promise<
-      AckResponse<{
-        room: RoomState;
-        playerId: string;
-        field: FieldConfig;
-        snapshot: MatchSnapshot;
-      }>
-    >((resolve) => {
-      soloClient.emit(
-        'room:start_training',
-        { nickname: 'AntrenmanPro', format: '1v1', fieldType: 'ice' },
-        resolve
-      );
-    });
+    // 1. Solo training from home screen opens a private waiting lobby first (status: 'waiting', isTraining: true)
+    const trainRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        soloClient.emit(
+          'room:start_training',
+          { nickname: 'AntrenmanPro', format: '1v1', fieldType: 'ice' },
+          resolve
+        );
+      }
+    );
     expect(trainRes.ok).toBe(true);
     if (!trainRes.ok) return;
 
     const trainCode = trainRes.data.room.code;
     expect(trainRes.data.room.isTraining).toBe(true);
-    expect(trainRes.data.room.status).toBe('playing');
+    expect(trainRes.data.room.status).toBe('waiting');
     expect(trainRes.data.room.name).toBe('Antrenman');
     expect(trainRes.data.room.settings).toEqual({
       format: '1v1',
@@ -949,10 +944,16 @@ describe('Breakball Express + Socket.IO integration', () => {
       fieldType: 'ice',
       superPowersEnabled: true,
     });
-    expect(trainRes.data.field.format).toBe('1v1');
-    expect(trainRes.data.snapshot.players).toHaveLength(1);
+    expect(trainRes.data.room.field.format).toBe('1v1');
+    expect(trainRes.data.room.players).toHaveLength(1);
+    expect(
+      trainRes.data.room.chatHistory.some(
+        (m) => m.senderRole === 'system' && m.text === 'AntrenmanPro antrenman lobisini oluşturdu.'
+      )
+    ).toBe(true);
+    expect(server.roomManager.getRoomEngine(trainCode)).toBeNull();
 
-    // Private training room is hidden from REST /api/rooms, rooms:list, and skipped by room:quick_match
+    // Private training lobby is hidden from REST /api/rooms, rooms:list, and skipped by room:quick_match
     const apiRoomsRes = await fetch(`http://127.0.0.1:${port}/api/rooms`);
     const apiRoomsJson = (await apiRoomsRes.json()) as { rooms: RoomSummary[] };
     expect(apiRoomsJson.rooms.some((r) => r.code === trainCode)).toBe(false);
@@ -972,6 +973,27 @@ describe('Breakball Express + Socket.IO integration', () => {
     });
     expect(qmSkipTraining.ok).toBe(false);
     if (!qmSkipTraining.ok) expect(qmSkipTraining.error.code).toBe('NO_AVAILABLE_ROOM');
+
+    // Player can customize cosmetic in training lobby, then launch match via match:start_training
+    const cosmeticAck = await new Promise<AckResponse<{ cosmetic: CosmeticId }>>((resolve) => {
+      soloClient.emit('player:set_cosmetic', { cosmetic: 'short_hair' }, resolve);
+    });
+    expect(cosmeticAck.ok).toBe(true);
+
+    const soloStartedPromise = new Promise<{ field: FieldConfig; snapshot: MatchSnapshot }>(
+      (resolve) => {
+        soloClient.once('match:started', resolve);
+      }
+    );
+    const startTrainAck = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      soloClient.emit('match:start_training', resolve);
+    });
+    expect(startTrainAck.ok).toBe(true);
+
+    const soloStarted = await soloStartedPromise;
+    expect(soloStarted.field.format).toBe('1v1');
+    expect(soloStarted.snapshot.players).toHaveLength(1);
+    expect(soloStarted.snapshot.players[0].cosmetic).toBe('short_hair');
 
     // Stream snapshots, score a goal in solo training, verify no kickoff lock, then finish & solo rematch
     const soloSnapshots: MatchSnapshot[] = [];
@@ -1024,6 +1046,15 @@ describe('Breakball Express + Socket.IO integration', () => {
     }
     const restarted = await rematchStartedPromise;
     expect(restarted.snapshot.score).toEqual({ A: 0, B: 0 });
+
+    // Returning from solo training match returns to the same private training waiting lobby (isTraining: true)
+    const soloReturnAck = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      soloClient.emit('match:return_to_lobby', resolve);
+    });
+    expect(soloReturnAck.ok).toBe(true);
+    const afterSoloReturn = server.roomManager.getRoomState(trainCode)!;
+    expect(afterSoloReturn.status).toBe('waiting');
+    expect(afterSoloReturn.isTraining).toBe(true);
 
     // 2. Waiting lobby solo training via match:start_training while normal match:start stays blocked
     const createLobbyRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
@@ -1125,23 +1156,20 @@ describe('Breakball Express + Socket.IO integration', () => {
       )
     ).toBe(true);
 
-    // Solo training also supports 'desert' and 'parquet'
-    const parquetTrain = await new Promise<
-      AckResponse<{
-        room: RoomState;
-        playerId: string;
-        field: FieldConfig;
-        snapshot: MatchSnapshot;
-      }>
-    >((resolve) => {
-      trainClient.emit(
-        'room:start_training',
-        { nickname: 'ParkeTek', format: '1v1', fieldType: 'parquet' },
-        resolve
-      );
-    });
+    // Solo training lobby also supports 'desert' and 'parquet'
+    const parquetTrain = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        trainClient.emit(
+          'room:start_training',
+          { nickname: 'ParkeTek', format: '1v1', fieldType: 'parquet' },
+          resolve
+        );
+      }
+    );
     expect(parquetTrain.ok).toBe(true);
     if (parquetTrain.ok) {
+      expect(parquetTrain.data.room.status).toBe('waiting');
+      expect(parquetTrain.data.room.isTraining).toBe(true);
       expect(parquetTrain.data.room.settings.fieldType).toBe('parquet');
     }
 
@@ -1284,23 +1312,19 @@ describe('Breakball Express + Socket.IO integration', () => {
       'light_grass'
     );
 
-    // 3. Start solo training with 'light_grass'
-    const trainRes = await new Promise<
-      AckResponse<{
-        room: RoomState;
-        playerId: string;
-        field: FieldConfig;
-        snapshot: MatchSnapshot;
-      }>
-    >((resolve) => {
-      trainClient.emit(
-        'room:start_training',
-        { nickname: 'AcikCimTek', format: '1v1', fieldType: 'light_grass' },
-        resolve
-      );
-    });
+    // 3. Create solo training lobby with 'light_grass'
+    const trainRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        trainClient.emit(
+          'room:start_training',
+          { nickname: 'AcikCimTek', format: '1v1', fieldType: 'light_grass' },
+          resolve
+        );
+      }
+    );
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
+      expect(trainRes.data.room.status).toBe('waiting');
       expect(trainRes.data.room.isTraining).toBe(true);
       expect(trainRes.data.room.settings.fieldType).toBe('light_grass');
     }
@@ -1449,38 +1473,41 @@ describe('Breakball Express + Socket.IO integration', () => {
       )
     ).toBe(true);
 
-    // 7. Solo training carries cosmetic ('angry_brows') and single superPowersEnabled toggle
-    const trainRes = await new Promise<
-      AckResponse<{
-        room: RoomState;
-        playerId: string;
-        field: FieldConfig;
-        snapshot: MatchSnapshot;
-      }>
-    >((resolve) => {
-      trainClient.emit(
-        'room:start_training',
-        {
-          nickname: 'KizginKasTek',
-          format: '1v1',
-          cosmetic: 'angry_brows',
-          superPowersEnabled: false,
-        },
-        resolve
-      );
-    });
+    // 7. Solo training lobby carries new hair cosmetic ('curly_hair') and single superPowersEnabled toggle into active match
+    const trainRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        trainClient.emit(
+          'room:start_training',
+          {
+            nickname: 'KivircikTek',
+            format: '1v1',
+            cosmetic: 'curly_hair',
+            superPowersEnabled: false,
+          },
+          resolve
+        );
+      }
+    );
     expect(trainRes.ok).toBe(true);
     if (trainRes.ok) {
+      expect(trainRes.data.room.status).toBe('waiting');
+      expect(trainRes.data.room.isTraining).toBe(true);
       expect(trainRes.data.room.settings.superPowersEnabled).toBe(false);
-      expect(trainRes.data.room.players[0].cosmetic).toBe('angry_brows');
-      expect(trainRes.data.snapshot.players[0].cosmetic).toBe('angry_brows');
+      expect(trainRes.data.room.players[0].cosmetic).toBe('curly_hair');
       const trainCode = trainRes.data.room.code;
+
+      const trainStartAck = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+        trainClient.emit('match:start_training', resolve);
+      });
+      expect(trainStartAck.ok).toBe(true);
+
       server.roomManager.stepRoomSimulation(
         trainCode,
         Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE),
         50_000
       );
       const trainSnap = server.roomManager.getRoomEngine(trainCode)!.getSnapshot();
+      expect(trainSnap.players[0].cosmetic).toBe('curly_hair');
       expect(trainSnap.powerShotPickup).toBeNull();
       expect(trainSnap.superKeeperPickup).toBeNull();
       expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });

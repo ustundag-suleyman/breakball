@@ -1,6 +1,13 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CloseIcon } from './Icons.tsx';
+
+function getModalPortalTarget(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  return document.fullscreenElement instanceof HTMLElement
+    ? document.fullscreenElement
+    : document.body;
+}
 
 interface ModalProps {
   open: boolean;
@@ -32,9 +39,22 @@ export function Modal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const disableCloseRef = useRef(disableClose);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(() => getModalPortalTarget());
 
   onCloseRef.current = onClose;
   disableCloseRef.current = disableClose;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncPortalTarget = () => {
+      setPortalTarget(getModalPortalTarget());
+    };
+    syncPortalTarget();
+    document.addEventListener('fullscreenchange', syncPortalTarget);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncPortalTarget);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -89,6 +109,9 @@ export function Modal({
 
   if (!open || typeof document === 'undefined') return null;
 
+  const target =
+    portalTarget && portalTarget.isConnected ? portalTarget : getModalPortalTarget() ?? document.body;
+
   return createPortal(
     <div
       className="modal-backdrop"
@@ -125,6 +148,6 @@ export function Modal({
         {footer && <div className="modal-footer">{footer}</div>}
       </div>
     </div>,
-    document.body
+    target
   );
 }

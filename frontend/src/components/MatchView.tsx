@@ -130,7 +130,7 @@ export function MatchView({
       if (document.fullscreenElement) {
         await document.exitFullscreen();
       } else {
-        await (containerRef.current ?? document.documentElement).requestFullscreen();
+        await document.documentElement.requestFullscreen();
       }
     } catch {
       pushToast('Tam ekran modu bu tarayıcıda açılamadı.', 'warning');
@@ -690,7 +690,9 @@ export function MatchView({
             </span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Atılma (3 şarj · 5 sn)</span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              Atılma ({PHYSICS.dashMaxCharges} şarj · {Math.round(PHYSICS.dashRechargeMs / 1000)} sn)
+            </span>
             <span>
               <kbd className="kbd">Shift</kbd> / <kbd className="kbd">B</kbd> /{' '}
               <kbd className="kbd">Sağ Tık</kbd>

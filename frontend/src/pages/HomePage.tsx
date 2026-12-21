@@ -16,7 +16,7 @@ import { useSound } from '../context/SoundContext.tsx';
 import { useToast } from '../context/ToastContext.tsx';
 import { CreateLobbyModal } from '../components/CreateLobbyModal.tsx';
 import { PasswordPromptModal } from '../components/PasswordPromptModal.tsx';
-import { ControlsFooterBar } from '../components/ControlsFooterBar.tsx';
+import { HowToPlayCard } from '../components/HowToPlayCard.tsx';
 import { BrandMark } from '../components/BrandMark.tsx';
 import { SegmentedControl } from '../components/SegmentedControl.tsx';
 import {
@@ -472,7 +472,7 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
               {startingTraining ? (
                 <>
                   <span className="spinner" aria-hidden="true" />
-                  Antrenman açılıyor...
+                  Antrenman lobisi açılıyor...
                 </>
               ) : (
                 <>
@@ -536,8 +536,9 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
           </form>
         </section>
 
-        {/* Right Panel: Live Open Rooms */}
-        <section className="panel rooms-panel" aria-label="Açık odalar listesi">
+        {/* Right Column: Live Open Rooms + How to Play */}
+        <div className="home-right-col">
+          <section className="panel rooms-panel" aria-label="Açık odalar listesi">
           <div className="panel-header" style={{ flexWrap: 'wrap' }}>
             <h2 className="panel-title">
               <span>Açık Odalar</span>
@@ -695,10 +696,11 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
               })
             )}
           </div>
-        </section>
-      </main>
+          </section>
 
-      <ControlsFooterBar />
+          <HowToPlayCard />
+        </div>
+      </main>
 
       <CreateLobbyModal
         open={createOpen}

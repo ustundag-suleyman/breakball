@@ -12,6 +12,8 @@ export const COSMETIC_LABELS: Record<CosmeticId, string> = {
   glasses: 'Gözlük',
   crown: 'Taç',
   angry_brows: 'Kızgın Kaş',
+  short_hair: 'Kısa Saç',
+  curly_hair: 'Kıvırcık Saç',
 };
 
 export const COSMETIC_OPTIONS: readonly CosmeticOption[] = COSMETIC_IDS.map((id) => ({
@@ -29,11 +31,71 @@ export function getCosmeticTopClearance(cosmetic: CosmeticId, playerRadiusPx: nu
       return playerRadiusPx * 0.34;
     case 'cap':
       return playerRadiusPx * 0.16;
+    case 'curly_hair':
+      return playerRadiusPx * 0.14;
+    case 'short_hair':
+      return playerRadiusPx * 0.10;
     case 'angry_brows':
       return 0;
     default:
       return 0;
   }
+}
+
+// Static normalized (dx, dy, radius) puffs for compact curly hair (zero per-frame allocation)
+const CURLY_PUFFS: readonly (readonly [number, number, number])[] = [
+  [-0.76, -0.56, 0.20],
+  [-0.48, -0.82, 0.21],
+  [-0.25, -0.88, 0.20],
+  [0.0, -0.91, 0.22],
+  [0.25, -0.88, 0.20],
+  [0.48, -0.82, 0.21],
+  [0.76, -0.56, 0.20],
+  [-0.52, -0.60, 0.175],
+  [-0.18, -0.66, 0.185],
+  [0.18, -0.66, 0.185],
+  [0.52, -0.60, 0.175],
+];
+
+// Subtle warm curl highlight arcs inside puffs: [dx, dy, radius, startAngle, endAngle]
+const CURLY_HIGHLIGHTS: readonly (readonly [number, number, number, number, number])[] = [
+  [-0.50, -0.83, 0.105, Math.PI * 1.15, Math.PI * 1.75],
+  [0.0, -0.92, 0.115, Math.PI * 1.15, Math.PI * 1.78],
+  [0.46, -0.83, 0.105, Math.PI * 1.18, Math.PI * 1.80],
+  [-0.52, -0.60, 0.085, Math.PI * 1.12, Math.PI * 1.72],
+  [-0.18, -0.66, 0.095, Math.PI * 1.12, Math.PI * 1.75],
+  [0.18, -0.66, 0.095, Math.PI * 1.15, Math.PI * 1.78],
+  [0.52, -0.60, 0.085, Math.PI * 1.18, Math.PI * 1.78],
+];
+
+function traceShortHairPath(
+  ctx: CanvasRenderingContext2D,
+  hx: number,
+  hy: number,
+  r: number
+): void {
+  ctx.beginPath();
+  ctx.moveTo(hx - r * 0.88, hy - r * 0.44);
+  ctx.bezierCurveTo(
+    hx - r * 0.92,
+    hy - r * 0.96,
+    hx - r * 0.34,
+    hy - r * 1.08,
+    hx + r * 0.08,
+    hy - r * 1.07
+  );
+  ctx.bezierCurveTo(
+    hx + r * 0.56,
+    hy - r * 1.05,
+    hx + r * 0.94,
+    hy - r * 0.84,
+    hx + r * 0.89,
+    hy - r * 0.44
+  );
+  ctx.quadraticCurveTo(hx + r * 0.62, hy - r * 0.58, hx + r * 0.26, hy - r * 0.50);
+  ctx.quadraticCurveTo(hx - r * 0.08, hy - r * 0.43, hx - r * 0.38, hy - r * 0.55);
+  ctx.quadraticCurveTo(hx - r * 0.68, hy - r * 0.60, hx - r * 0.88, hy - r * 0.44);
+  ctx.closePath();
 }
 
 function traceWayfarerFrame(
@@ -426,6 +488,81 @@ export function drawPlayerCosmetic(
 
       ctx.fillStyle = '#0b0f17';
       ctx.fill();
+    }
+  } else if (cosmetic === 'short_hair') {
+    // Neat sporty short hair hugging the crown with a slight side sweep (keeps eyes fully clear)
+    // Subtle bright outer contrast rim so dark espresso hair stays visible on dark jerseys
+    traceShortHairPath(ctx, hx, hy, r);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = Math.max(1.8, 2.35 * scale);
+    ctx.stroke();
+
+    // Espresso hair body
+    traceShortHairPath(ctx, hx, hy, r);
+    ctx.fillStyle = '#2b1e17';
+    ctx.fill();
+
+    // Soft side-swept highlight strand
+    ctx.beginPath();
+    ctx.moveTo(hx - r * 0.48, hy - r * 0.82);
+    ctx.quadraticCurveTo(hx - r * 0.02, hy - r * 0.95, hx + r * 0.44, hy - r * 0.78);
+    ctx.quadraticCurveTo(hx + r * 0.06, hy - r * 0.78, hx - r * 0.34, hy - r * 0.68);
+    ctx.closePath();
+    ctx.fillStyle = '#4a3428';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(hx - r * 0.18, hy - r * 0.66);
+    ctx.quadraticCurveTo(hx + r * 0.18, hy - r * 0.70, hx + r * 0.52, hy - r * 0.60);
+    ctx.strokeStyle = '#4a3428';
+    ctx.lineWidth = Math.max(1.0, 1.35 * scale);
+    ctx.stroke();
+
+    // Crisp dark outline
+    traceShortHairPath(ctx, hx, hy, r);
+    ctx.strokeStyle = '#140d09';
+    ctx.lineWidth = Math.max(0.9, 1.15 * scale);
+    ctx.stroke();
+  } else if (cosmetic === 'curly_hair') {
+    // Compact short curly hair hugging the crown & upper forehead (zero per-frame allocation)
+    const haloPad = Math.max(1.25, 1.55 * scale);
+    const borderPad = Math.max(0.65, 0.8 * scale);
+
+    // 1) Subtle light outer contrast halo for readability on dark jerseys
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    for (let i = 0; i < CURLY_PUFFS.length; i++) {
+      const puff = CURLY_PUFFS[i];
+      ctx.beginPath();
+      ctx.arc(hx + puff[0] * r, hy + puff[1] * r, puff[2] * r + haloPad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2) Crisp dark outer silhouette border
+    ctx.fillStyle = '#120c09';
+    for (let i = 0; i < CURLY_PUFFS.length; i++) {
+      const puff = CURLY_PUFFS[i];
+      ctx.beginPath();
+      ctx.arc(hx + puff[0] * r, hy + puff[1] * r, puff[2] * r + borderPad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3) Deep warm espresso/charcoal curly fill
+    ctx.fillStyle = '#231a16';
+    for (let i = 0; i < CURLY_PUFFS.length; i++) {
+      const puff = CURLY_PUFFS[i];
+      ctx.beginPath();
+      ctx.arc(hx + puff[0] * r, hy + puff[1] * r, puff[2] * r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4) Subtle warm brown curl highlight arcs inside puffs
+    ctx.strokeStyle = '#3f2e25';
+    ctx.lineWidth = Math.max(1.0, 1.3 * scale);
+    for (let i = 0; i < CURLY_HIGHLIGHTS.length; i++) {
+      const hi = CURLY_HIGHLIGHTS[i];
+      ctx.beginPath();
+      ctx.arc(hx + hi[0] * r, hy + hi[1] * r, hi[2] * r, hi[3], hi[4]);
+      ctx.stroke();
     }
   }
 
