@@ -12,7 +12,7 @@ import type {
   TeamId,
 } from './types.js';
 
-export const APP_VERSION = 'v0.9.6';
+export const APP_VERSION = 'v0.9.7';
 
 export const DEFAULT_SERVER_PORT = 3001;
 
@@ -158,7 +158,7 @@ export const PHYSICS = {
 
   /** Kick (Shoot / Pass) parameters */
   /** Max center-to-center distance between player and ball for a kick to connect */
-  kickRange: 32,
+  kickRange: 45,
   /** Base shot speed applied along (ball - player) vector (px/s) */
   kickImpulse: 471.2,
   /** Fraction of player's own velocity added to the shot */
@@ -166,9 +166,9 @@ export const PHYSICS = {
   /** Cooldown between kicks (ms) */
   kickCooldownMs: 280,
 
-  /** Dash (Atılma) parameters: 3 charges, 8s recharge per charge */
+  /** Dash (Atılma) parameters: 3 charges, 6s recharge per charge */
   dashMaxCharges: 3,
-  dashRechargeMs: 8000,
+  dashRechargeMs: 6000,
   /** Instantaneous dash burst speed (px/s) */
   dashImpulse: 347.13,
   /** Active dash burst window (ms) */
