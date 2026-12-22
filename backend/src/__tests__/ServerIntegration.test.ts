@@ -1467,9 +1467,10 @@ describe('Breakball Express + Socket.IO integration', () => {
         (s) =>
           s.powerShotPickup === null &&
           s.superKeeperPickup === null &&
+          s.superSpeedPickup === null &&
           s.superKeeperRemaining.A === 0 &&
           s.superKeeperRemaining.B === 0 &&
-          s.players.every((p) => p.powerShotRemaining === 0)
+          s.players.every((p) => p.powerShotRemaining === 0 && p.superSpeedRemaining === 0)
       )
     ).toBe(true);
 
@@ -1510,6 +1511,7 @@ describe('Breakball Express + Socket.IO integration', () => {
       expect(trainSnap.players[0].cosmetic).toBe('curly_hair');
       expect(trainSnap.powerShotPickup).toBeNull();
       expect(trainSnap.superKeeperPickup).toBeNull();
+      expect(trainSnap.superSpeedPickup).toBeNull();
       expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     }
   });
@@ -1574,5 +1576,84 @@ describe('Breakball Express + Socket.IO integration', () => {
     c2.disconnect();
     expect(await pDown1C1).toBe(1);
     expect((await measurePing(c1)).onlineCount).toBe(1);
+  });
+
+  it('streams SuperSpeed pickup spawn, superspeed_pickup event, superSpeedRemaining, and expiry over Socket.IO', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const hostClient = await connectClient(port);
+    const guestClient = await connectClient(port);
+    clients.push(hostClient, guestClient);
+
+    const createRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        hostClient.emit(
+          'room:create',
+          { nickname: 'HizliA', name: 'SuperSpeed Arena', format: '1v1' },
+          resolve
+        );
+      }
+    );
+    expect(createRes.ok).toBe(true);
+    if (!createRes.ok) return;
+    const roomCode = createRes.data.room.code;
+
+    const joinRes = await new Promise<AckResponse<{ room: RoomState; playerId: string }>>(
+      (resolve) => {
+        guestClient.emit('room:join', { nickname: 'RakipB', code: roomCode }, resolve);
+      }
+    );
+    expect(joinRes.ok).toBe(true);
+
+    const receivedSnapshots: MatchSnapshot[] = [];
+    guestClient.on('match:snapshot', (snap) => receivedSnapshots.push(snap));
+
+    const startRes = await new Promise<AckResponse<{ ok: true }>>((resolve) => {
+      hostClient.emit('match:start', resolve);
+    });
+    expect(startRes.ok).toBe(true);
+
+    // Advance past 3s countdown + 15.1s of open play so SuperSpeed is guaranteed to spawn
+    server.roomManager.stepRoomSimulation(
+      roomCode,
+      Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE) + 2,
+      10_000
+    );
+    server.roomManager.stepRoomSimulation(roomCode, Math.ceil(15.1 * TICK_RATE), 20_000);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const spawnSnap = receivedSnapshots.find((s) => s.superSpeedPickup !== null);
+    expect(spawnSnap).toBeDefined();
+    expect(spawnSnap?.superSpeedPickup?.radius).toBe(PHYSICS.superSpeedRadius);
+
+    const engine = server.roomManager.getRoomEngine(roomCode)!;
+    const debug = engine.getDebugState();
+    const ssPickup = debug.superSpeedPickup!;
+    expect(ssPickup).not.toBeNull();
+    const hostPlayer = debug.players.get(hostClient.id!)!;
+    hostPlayer.x = ssPickup.x;
+    hostPlayer.y = ssPickup.y;
+    hostPlayer.vx = 0;
+    hostPlayer.vy = 0;
+
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 1, 45_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const collectSnap = receivedSnapshots.find((s) =>
+      s.events.some((e) => e.type === 'superspeed_pickup')
+    );
+    expect(collectSnap).toBeDefined();
+    expect(collectSnap?.superSpeedPickup).toBeNull();
+    expect(collectSnap?.players.find((p) => p.id === hostClient.id)?.superSpeedRemaining).toBe(5);
+
+    // Advance 300 ticks (5s) -> SuperSpeed buff expires cleanly over WebSocket
+    receivedSnapshots.length = 0;
+    server.roomManager.stepRoomSimulation(roomCode, 305, 50_000);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const finalSnap = receivedSnapshots[receivedSnapshots.length - 1];
+    expect(finalSnap.players.find((p) => p.id === hostClient.id)?.superSpeedRemaining).toBe(0);
   });
 });

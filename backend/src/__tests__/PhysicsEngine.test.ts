@@ -456,6 +456,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(PHYSICS.superKeeperFirstSpawnMaxMs).toBe(18_000);
     expect(PHYSICS.superKeeperRespawnMinMs).toBe(22_000);
     expect(PHYSICS.superKeeperRespawnMaxMs).toBe(30_000);
+    expect(PHYSICS.superSpeedRadius).toBe(11.73);
+    expect(PHYSICS.superSpeedDurationMs).toBe(5_000);
+    expect(PHYSICS.superSpeedMultiplier).toBe(1.15);
+    expect(PHYSICS.superSpeedFirstSpawnMinMs).toBe(10_000);
+    expect(PHYSICS.superSpeedFirstSpawnMaxMs).toBe(15_000);
+    expect(PHYSICS.superSpeedRespawnMinMs).toBe(20_000);
+    expect(PHYSICS.superSpeedRespawnMaxMs).toBe(26_000);
     expect(KICKOFF_LOCK_TIMEOUT_SECONDS).toBe(10);
     expect(EMOTE_TYPES).toEqual(['laugh', 'angry', 'surprised']);
     expect(EMOTE_DURATION_MS).toBe(3_000);
@@ -1149,7 +1156,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       twoPlayers,
       deterministicRng
     );
-    expect(rngCalls).toBe(2);
+    expect(rngCalls).toBe(3);
 
     // 1. No pickup during countdown
     expect(engine.getSnapshot().powerShotPickup).toBeNull();
@@ -1353,6 +1360,7 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const rngSequence = [
       0, // PowerShot initial timer = 8s
       0, // SuperKeeper initial timer = 12s
+      1, // SuperSpeed initial timer = 15s (after PowerShot & SuperKeeper spawn checks)
       0, 0, // PowerShot spawn @ (minX, minY)
       0, 0, // SuperKeeper attempt 0 @ (minX, minY) -> rejected because PowerShot is there!
       1, 1, // SuperKeeper attempt 1 @ (maxX, maxY) -> accepted!
@@ -1625,13 +1633,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(finishedSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
   });
 
-  it('controls both PowerShot and SuperKeeper via single superPowersEnabled flag (incl. solo training) and carries cosmetics in snapshots', () => {
+  it('controls PowerShot, SuperKeeper, and SuperSpeed via single superPowersEnabled flag (incl. solo training) and carries cosmetics in snapshots', () => {
     const cosmeticPlayers: MatchParticipant[] = [
       { id: 'pA', nickname: 'OyuncuA', team: 'A', cosmetic: 'crown' },
       { id: 'pB', nickname: 'OyuncuB', team: 'B' },
     ];
 
-    // 1. superPowersEnabled: false -> neither spawns over 35s of open play, buffs/shields stay inactive, cosmetics present
+    // 1. superPowersEnabled: false -> none spawn over 35s of open play, buffs/shields stay inactive, cosmetics present
     const powersOff = new PhysicsEngine(
       { ...defaultSettings, superPowersEnabled: false },
       cosmeticPlayers,
@@ -1646,14 +1654,18 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       const snap = powersOff.step(FIXED_DT, 10_000 + i * 16);
       expect(snap.powerShotPickup).toBeNull();
       expect(snap.superKeeperPickup).toBeNull();
+      expect(snap.superSpeedPickup).toBeNull();
       expect(snap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
-      expect(snap.players.every((p) => p.powerShotRemaining === 0)).toBe(true);
+      expect(snap.players.every((p) => p.powerShotRemaining === 0 && p.superSpeedRemaining === 0)).toBe(
+        true
+      );
     }
 
-    // Even if debug timers are injected while superPowersEnabled is false, PowerShot boost & SuperKeeper shield do not activate
+    // Even if debug timers are injected while superPowersEnabled is false, PowerShot, SuperKeeper & SuperSpeed do not activate
     const debugOff = powersOff.getDebugState();
     const pAOff = debugOff.players.get('pA')!;
     pAOff.powerShotRemainingMs = 5_000;
+    pAOff.superSpeedRemainingMs = 5_000;
     pAOff.x = 300;
     pAOff.y = 270;
     pAOff.vx = 0;
@@ -1671,9 +1683,23 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(offKickSnap.events.some((e) => e.type === 'kick')).toBe(true);
     expect(offKickSnap.events.some((e) => e.type === 'powershot_kick')).toBe(false);
     expect(offKickSnap.players.find((p) => p.id === 'pA')?.powerShotRemaining).toBe(0);
+    expect(offKickSnap.players.find((p) => p.id === 'pA')?.superSpeedRemaining).toBe(0);
     expect(offKickSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
 
-    // 2. superPowersEnabled: true -> both PowerShot and SuperKeeper spawn during open play
+    // Moving with injected superSpeedRemainingMs while superPowersEnabled is false stays at normal speed
+    pAOff.superSpeedRemainingMs = 5_000;
+    pAOff.x = 120;
+    pAOff.y = 120;
+    pAOff.vx = 0;
+    pAOff.vy = 0;
+    powersOff.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+    const offWalkSnap = advanceTicks(powersOff, 60);
+    expect(offWalkSnap.players.find((p) => p.id === 'pA')!.vx).toBeLessThanOrEqual(
+      PHYSICS.playerMaxSpeed + 0.5
+    );
+    expect(offWalkSnap.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(0);
+
+    // 2. superPowersEnabled: true -> PowerShot, SuperKeeper, and SuperSpeed spawn during open play
     const powersOn = new PhysicsEngine(
       { ...defaultSettings, superPowersEnabled: true },
       cosmeticPlayers,
@@ -1684,8 +1710,9 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const onSnap = powersOn.getSnapshot();
     expect(onSnap.powerShotPickup).not.toBeNull();
     expect(onSnap.superKeeperPickup).not.toBeNull();
+    expect(onSnap.superSpeedPickup).not.toBeNull();
 
-    // 3. Solo training (1 player) with superPowersEnabled: false -> neither spawns
+    // 3. Solo training (1 player) with superPowersEnabled: false -> none spawn
     const soloOff = new PhysicsEngine(
       { ...defaultSettings, scoreLimit: 0, durationSeconds: 300, superPowersEnabled: false },
       [{ id: 'solo', nickname: 'Antrenor', team: 'A', cosmetic: 'cap' }],
@@ -1696,12 +1723,14 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     const soloOffSnap = soloOff.getSnapshot();
     expect(soloOffSnap.powerShotPickup).toBeNull();
     expect(soloOffSnap.superKeeperPickup).toBeNull();
+    expect(soloOffSnap.superSpeedPickup).toBeNull();
     expect(soloOffSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     expect(soloOffSnap.players[0].powerShotRemaining).toBe(0);
+    expect(soloOffSnap.players[0].superSpeedRemaining).toBe(0);
     expect(soloOffSnap.players[0].cosmetic).toBe('cap');
   });
 
-  it('scales character, dash, kick, PowerShot, ball max speeds and super power durations by format (1v1 base, 2v2 +5% & 12s/7s, 3v3 +10% & 15s/10s)', () => {
+  it('scales character, dash, kick, PowerShot, ball max speeds and super power durations by format (1v1 base, 2v2 +5% & 12s/6s/7s, 3v3 +10% & 15s/7s/10s)', () => {
     const p1 = getFormatPhysics('1v1');
     const p2 = getFormatPhysics('2v2');
     const p3 = getFormatPhysics('3v3');
@@ -1710,16 +1739,22 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       speedMultiplier: 1,
       powerShotDurationMs: 10_000,
       superKeeperDurationMs: 5_000,
+      superSpeedDurationMs: 5_000,
+      superSpeedMultiplier: 1.15,
     });
     expect(FORMAT_PHYSICS_OVERRIDES['2v2']).toEqual({
       speedMultiplier: 1.05,
       powerShotDurationMs: 12_000,
-      superKeeperDurationMs: 7_000,
+      superKeeperDurationMs: 6_000,
+      superSpeedDurationMs: 7_000,
+      superSpeedMultiplier: 1.2,
     });
     expect(FORMAT_PHYSICS_OVERRIDES['3v3']).toEqual({
       speedMultiplier: 1.1,
       powerShotDurationMs: 15_000,
-      superKeeperDurationMs: 10_000,
+      superKeeperDurationMs: 7_000,
+      superSpeedDurationMs: 10_000,
+      superSpeedMultiplier: 1.25,
     });
 
     // 1v1 stays completely unchanged from base PHYSICS
@@ -1732,11 +1767,13 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(p1.ballMaxSpeed).toBe(PHYSICS.ballMaxSpeed);
     expect(p1.powerShotDurationMs).toBe(10_000);
     expect(p1.superKeeperDurationMs).toBe(5_000);
+    expect(p1.superSpeedDurationMs).toBe(5_000);
+    expect(p1.superSpeedMultiplier).toBe(1.15);
 
     // 2v2 (+5%) and 3v3 (+10%) profile checks
-    for (const [profile, mult, psMs, skMs] of [
-      [p2, 1.05, 12_000, 7_000],
-      [p3, 1.1, 15_000, 10_000],
+    for (const [profile, mult, psMs, skMs, ssMs, ssMult] of [
+      [p2, 1.05, 12_000, 6_000, 7_000, 1.2],
+      [p3, 1.1, 15_000, 7_000, 10_000, 1.25],
     ] as const) {
       expect(profile.speedMultiplier).toBe(mult);
       expect(profile.playerAcceleration).toBeCloseTo(PHYSICS.playerAcceleration * mult, 6);
@@ -1747,6 +1784,8 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
       expect(profile.ballMaxSpeed).toBeCloseTo(PHYSICS.ballMaxSpeed * mult, 6);
       expect(profile.powerShotDurationMs).toBe(psMs);
       expect(profile.superKeeperDurationMs).toBe(skMs);
+      expect(profile.superSpeedDurationMs).toBe(ssMs);
+      expect(profile.superSpeedMultiplier).toBe(ssMult);
     }
 
     const measureFormatBehavior = (format: MatchFormat) => {
@@ -1941,7 +1980,271 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(m3.powerShotDurationSec).toBeCloseTo(15, 2);
 
     expect(m1.superKeeperDurationSec).toBeCloseTo(5, 2);
-    expect(m2.superKeeperDurationSec).toBeCloseTo(7, 2);
-    expect(m3.superKeeperDurationSec).toBeCloseTo(10, 2);
+    expect(m2.superKeeperDurationSec).toBeCloseTo(6, 2);
+    expect(m3.superKeeperDurationSec).toBeCloseTo(7, 2);
+  });
+
+  it('spawns SuperSpeed safely with mutual pickup clearance, boosts speed per format (1v1 5s/+15%, 2v2 7s/+20%, 3v3 10s/+25%), freezes across goal/countdown/kickoff, and reverts on expiry', () => {
+    // 1. Safe spawn clearance against PowerShot and SuperKeeper
+    // Initial timers: PowerShot=8s (0), SuperKeeper=12s (0), SuperSpeed=15s (1)
+    // PowerShot spawns @ (0, 0) -> (minX, minY)
+    // SuperKeeper attempt 0 @ (0, 0) rejected -> attempt 1 @ (1, 0) -> (maxX, minY)
+    // SuperSpeed attempt 0 @ (0, 0) rejected (PowerShot), attempt 1 @ (1, 0) rejected (SuperKeeper), attempt 2 @ (1, 1) -> (maxX, maxY) accepted!
+    const rngSequence = [
+      0, // PowerShot initial timer = 8s
+      0, // SuperKeeper initial timer = 12s
+      1, // SuperSpeed initial timer = 15s
+      0, 0, // PowerShot spawn @ (minX, minY)
+      0, 0, // SuperKeeper attempt 0 @ (minX, minY) -> rejected
+      1, 0, // SuperKeeper attempt 1 @ (maxX, minY) -> accepted
+      0, 0, // SuperSpeed attempt 0 @ (minX, minY) -> rejected (PowerShot)
+      1, 0, // SuperSpeed attempt 1 @ (maxX, minY) -> rejected (SuperKeeper)
+      1, 1, // SuperSpeed attempt 2 @ (maxX, maxY) -> accepted
+    ];
+    let rngIdx = 0;
+    const seqRng = () => (rngIdx < rngSequence.length ? rngSequence[rngIdx++] : 0);
+
+    const engine = new PhysicsEngine(
+      { ...defaultSettings, format: '1v1', durationSeconds: 180, scoreLimit: 5, fieldType: 'classic' },
+      twoPlayers,
+      seqRng
+    );
+
+    expect(engine.getSnapshot().superSpeedPickup).toBeNull();
+    expect(engine.getDebugState().superSpeedSpawnTimerMs).toBe(PHYSICS.superSpeedFirstSpawnMaxMs);
+
+    advanceTicks(engine, Math.ceil(KICKOFF_COUNTDOWN_SECONDS * TICK_RATE));
+    expect(engine.getSnapshot().phase).toBe('playing');
+
+    // Advance 14.983s (899 ticks) -> PowerShot & SuperKeeper are active, SuperSpeed not yet spawned
+    advanceTicks(engine, 899);
+    const beforeSpawn = engine.getSnapshot();
+    expect(beforeSpawn.powerShotPickup).not.toBeNull();
+    expect(beforeSpawn.superKeeperPickup).not.toBeNull();
+    expect(beforeSpawn.superSpeedPickup).toBeNull();
+
+    // Tick 900 (exact 15.0s) -> SuperSpeed spawns inside safe bounds with >= r1 + r2 + 60 clearance from both pickups
+    const spawnSnap = engine.step(FIXED_DT);
+    const ssPickup = spawnSnap.superSpeedPickup;
+    const psPickup = spawnSnap.powerShotPickup;
+    const skPickup = spawnSnap.superKeeperPickup;
+    expect(ssPickup).not.toBeNull();
+    if (!ssPickup || !psPickup || !skPickup) return;
+
+    const minX = engine.field.penaltyAreaWidth * 0.85;
+    const maxX = engine.field.width - minX;
+    expect(ssPickup.id).toBe(1);
+    expect(ssPickup.radius).toBe(PHYSICS.superSpeedRadius);
+    expect(ssPickup.x).toBeGreaterThanOrEqual(minX);
+    expect(ssPickup.x).toBeLessThanOrEqual(maxX);
+    expect(ssPickup.y).toBeGreaterThanOrEqual(70);
+    expect(ssPickup.y).toBeLessThanOrEqual(engine.field.height - 70);
+    expect(Math.hypot(ssPickup.x - psPickup.x, ssPickup.y - psPickup.y)).toBeGreaterThanOrEqual(
+      PHYSICS.powerShotRadius + PHYSICS.superSpeedRadius + 60 - 0.05
+    );
+    expect(Math.hypot(ssPickup.x - skPickup.x, ssPickup.y - skPickup.y)).toBeGreaterThanOrEqual(
+      PHYSICS.superKeeperRadius + PHYSICS.superSpeedRadius + 60 - 0.05
+    );
+
+    // 2. Closest player collects SuperSpeed -> grants 5s in 1v1 and emits superspeed_pickup event
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      const pB = debug.players.get('pB')!;
+      pA.x = ssPickup.x - 2;
+      pA.y = ssPickup.y;
+      pA.vx = 0;
+      pA.vy = 0;
+      pB.x = ssPickup.x - 25;
+      pB.y = ssPickup.y;
+      pB.vx = 0;
+      pB.vy = 0;
+    }
+    const collectSnap = engine.step(FIXED_DT);
+    expect(collectSnap.superSpeedPickup).toBeNull();
+    expect(collectSnap.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(5);
+    expect(collectSnap.players.find((p) => p.id === 'pB')!.superSpeedRemaining).toBe(0);
+    expect(collectSnap.events.find((e) => e.type === 'superspeed_pickup')).toMatchObject({
+      type: 'superspeed_pickup',
+      x: ssPickup.x,
+      y: ssPickup.y,
+      team: 'A',
+    });
+    expect(engine.getDebugState().superSpeedSpawnTimerMs).toBe(PHYSICS.superSpeedRespawnMinMs);
+
+    // 3. Score a goal while pA has SuperSpeed -> freezes across celebration, countdown, and kickoff lock
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+      debug.ball.lastTouchedBy = 'pA';
+      debug.ball.lastTouchedTeam = 'A';
+    }
+    const goalSnap = engine.step(FIXED_DT);
+    expect(goalSnap.phase).toBe('goal_scored');
+    const frozenRemaining = goalSnap.players.find((p) => p.id === 'pA')!.superSpeedRemaining;
+    expect(frozenRemaining).toBeGreaterThan(4.9);
+
+    const afterCel = advanceTicks(engine, Math.ceil(GOAL_CELEBRATION_SECONDS * TICK_RATE) + 1);
+    expect(afterCel.phase).toBe('countdown');
+    expect(afterCel.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(frozenRemaining);
+
+    const afterCd = advancePastCountdown(engine);
+    expect(afterCd.phase).toBe('playing');
+    expect(afterCd.kickoffTeam).toBe('B');
+    expect(afterCd.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(frozenRemaining);
+
+    const duringLock = advanceTicks(engine, 120);
+    expect(duringLock.kickoffTeam).toBe('B');
+    expect(duringLock.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(frozenRemaining);
+
+    // Unlock kickoff by having Team B kick
+    {
+      const debug = engine.getDebugState();
+      const pB = debug.players.get('pB')!;
+      pB.x = engine.field.width / 2 + PHYSICS.kickRange - 6;
+      pB.y = engine.field.height / 2;
+      pB.vx = 0;
+      pB.vy = 0;
+      pB.kickCooldownMs = 0;
+    }
+    engine.setPlayerInput('pB', createBaseInput({ kick: true }));
+    engine.step(FIXED_DT);
+    engine.setPlayerInput('pB', createBaseInput({ kick: false }));
+
+    // 4. Advance past 5s -> SuperSpeed expires cleanly and speed reverts to normal
+    const afterExpire = advanceTicks(engine, 305);
+    expect(afterExpire.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(0);
+
+    {
+      const debug = engine.getDebugState();
+      const pA = debug.players.get('pA')!;
+      pA.x = 120;
+      pA.y = 120;
+      pA.vx = 0;
+      pA.vy = 0;
+      debug.ball.x = engine.field.width / 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 0;
+      debug.ball.vy = 0;
+    }
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+    const revertedWalkSnap = advanceTicks(engine, 60);
+    expect(revertedWalkSnap.players.find((p) => p.id === 'pA')!.vx).toBeCloseTo(
+      PHYSICS.playerMaxSpeed,
+      0
+    );
+    engine.setPlayerInput('pA', createBaseInput({ moveX: 0 }));
+
+    // 5. Respawn after 20s -> goal clears uncollected SuperSpeed pickup and resets spawn timer
+    {
+      const debug = engine.getDebugState();
+      debug.players.get('pA')!.x = engine.field.width / 2 - 120;
+      debug.players.get('pA')!.y = engine.field.height / 2;
+      debug.players.get('pB')!.x = engine.field.width / 2 + 120;
+      debug.players.get('pB')!.y = engine.field.height / 2;
+    }
+    const respawned = advanceTicks(engine, 900);
+    expect(respawned.superSpeedPickup).not.toBeNull();
+    expect(respawned.superSpeedPickup?.id).toBe(2);
+
+    {
+      const debug = engine.getDebugState();
+      debug.ball.x = engine.field.width + PHYSICS.ballRadius + 2;
+      debug.ball.y = engine.field.height / 2;
+      debug.ball.vx = 100;
+      debug.ball.vy = 0;
+    }
+    const goalCleared = engine.step(FIXED_DT);
+    expect(goalCleared.phase).toBe('goal_scored');
+    expect(goalCleared.superSpeedPickup).toBeNull();
+    expect(engine.getDebugState().superSpeedSpawnTimerMs).toBe(PHYSICS.superSpeedFirstSpawnMinMs);
+
+    // 6. Format-specific SuperSpeed durations & movement speed multipliers:
+    // 1v1: 5s / +15%, 2v2: 7s / +20%, 3v3: 10s / +25%
+    const cases: Array<{ format: MatchFormat; durationSec: number; mult: number }> = [
+      { format: '1v1', durationSec: 5, mult: 1.15 },
+      { format: '2v2', durationSec: 7, mult: 1.2 },
+      { format: '3v3', durationSec: 10, mult: 1.25 },
+    ];
+
+    for (const { format, durationSec, mult } of cases) {
+      const fmtEngine = new PhysicsEngine(
+        { ...defaultSettings, format, superPowersEnabled: true },
+        twoPlayers,
+        () => 0
+      );
+      advancePastCountdown(fmtEngine);
+
+      // Baseline steady-state movement speed without SuperSpeed
+      {
+        const debug = fmtEngine.getDebugState();
+        const pA = debug.players.get('pA')!;
+        const pB = debug.players.get('pB')!;
+        pA.x = 120;
+        pA.y = 120;
+        pA.vx = 0;
+        pA.vy = 0;
+        pB.x = fmtEngine.field.width - 120;
+        pB.y = fmtEngine.field.height - 120;
+      }
+      fmtEngine.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+      const baseWalkSnap = advanceTicks(fmtEngine, 60);
+      const baseSpeed = baseWalkSnap.players.find((p) => p.id === 'pA')!.vx;
+      fmtEngine.setPlayerInput('pA', createBaseInput({ moveX: 0 }));
+
+      // Wait until SuperSpeed spawns (10s = 600 ticks with rng() => 0)
+      let ssSnap = fmtEngine.getSnapshot();
+      for (let i = 0; i < 600 && !ssSnap.superSpeedPickup; i++) {
+        ssSnap = fmtEngine.step(FIXED_DT);
+      }
+      expect(ssSnap.superSpeedPickup).not.toBeNull();
+      const fmtPickup = ssSnap.superSpeedPickup!;
+
+      // Collect with pA -> check format duration
+      {
+        const debug = fmtEngine.getDebugState();
+        const pA = debug.players.get('pA')!;
+        pA.x = fmtPickup.x;
+        pA.y = fmtPickup.y;
+        pA.vx = 0;
+        pA.vy = 0;
+      }
+      const pickedSnap = fmtEngine.step(FIXED_DT);
+      expect(pickedSnap.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(durationSec);
+
+      // Measure steady-state movement speed with active SuperSpeed
+      {
+        const debug = fmtEngine.getDebugState();
+        const pA = debug.players.get('pA')!;
+        pA.x = 120;
+        pA.y = 120;
+        pA.vx = 0;
+        pA.vy = 0;
+      }
+      fmtEngine.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+      const boostedWalkSnap = advanceTicks(fmtEngine, 60);
+      const boostedSpeed = boostedWalkSnap.players.find((p) => p.id === 'pA')!.vx;
+      expect(boostedSpeed / baseSpeed).toBeCloseTo(mult, 3);
+
+      // Advance past duration -> expires and returns to baseline speed
+      fmtEngine.setPlayerInput('pA', createBaseInput({ moveX: 0 }));
+      const expiredSnap = advanceTicks(fmtEngine, durationSec * TICK_RATE);
+      expect(expiredSnap.players.find((p) => p.id === 'pA')!.superSpeedRemaining).toBe(0);
+
+      {
+        const debug = fmtEngine.getDebugState();
+        const pA = debug.players.get('pA')!;
+        pA.x = 120;
+        pA.y = 120;
+        pA.vx = 0;
+        pA.vy = 0;
+      }
+      fmtEngine.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+      const postExpireWalkSnap = advanceTicks(fmtEngine, 60);
+      expect(postExpireWalkSnap.players.find((p) => p.id === 'pA')!.vx).toBeCloseTo(baseSpeed, 1);
+    }
   });
 });

@@ -2505,7 +2505,8 @@ button {
   .golden-goal-badge,
   .kickoff-hud-dot,
   .powershot-hud-badge.is-ending,
-  .superkeeper-hud-badge.is-ending {
+  .superkeeper-hud-badge.is-ending,
+  .superspeed-hud-badge.is-ending {
     animation: none;
   }
 }
@@ -2977,6 +2978,83 @@ button {
 @keyframes superKeeperEndingPulse {
   0%, 100% { border-color: rgba(45, 212, 191, 0.58); }
   50% { border-color: rgba(207, 250, 254, 0.96); }
+}
+
+/* SuperSpeed Active Boost HUD */
+.superspeed-hud-badge {
+  min-width: 212px;
+  padding: 7px 14px 8px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, rgba(236, 72, 153, 0.24), var(--bg-glass));
+  backdrop-filter: var(--blur-glass);
+  border: 1px solid rgba(244, 114, 182, 0.6);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 18px rgba(236, 72, 153, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.superspeed-hud-badge.is-ending {
+  animation: superSpeedEndingPulse 0.65s ease-in-out infinite;
+}
+
+.superspeed-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  line-height: 1.1;
+}
+
+.superspeed-hud-icon {
+  color: #f9a8d4;
+  flex-shrink: 0;
+}
+
+.superspeed-hud-label {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fbcfe8;
+  white-space: nowrap;
+}
+
+.superspeed-hud-sep {
+  color: rgba(251, 207, 232, 0.6);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.superspeed-hud-timer {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  min-width: 34px;
+  text-align: right;
+  margin-left: auto;
+}
+
+.superspeed-hud-track {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.superspeed-hud-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, #ec4899, #f9a8d4);
+  transition: width 260ms linear;
+}
+
+@keyframes superSpeedEndingPulse {
+  0%, 100% { border-color: rgba(244, 114, 182, 0.6); }
+  50% { border-color: rgba(253, 242, 248, 0.96); }
 }
 
 @media (max-width: 1140px) {
@@ -3734,7 +3812,8 @@ button {
   }
 
   .powershot-hud-badge,
-  .superkeeper-hud-badge {
+  .superkeeper-hud-badge,
+  .superspeed-hud-badge {
     min-width: 176px;
     padding: 6px 11px 7px;
   }

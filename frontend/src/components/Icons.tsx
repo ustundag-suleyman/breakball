@@ -31,6 +31,26 @@ export function ShieldIcon({ size = 16, ...props }: IconProps) {
   );
 }
 
+export function SpeedIcon({ size = 16, ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <polyline points="5 6 11 12 5 18" />
+      <polyline points="13 6 19 12 13 18" />
+    </svg>
+  );
+}
+
 export function ChevronDownIcon({ size = 12, ...props }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>

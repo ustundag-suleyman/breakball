@@ -28,6 +28,7 @@ import {
   MenuIcon,
   RefreshIcon,
   ShieldIcon,
+  SpeedIcon,
   StarIcon,
   TargetIcon,
   VolumeOffIcon,
@@ -338,7 +339,16 @@ export function MatchView({
     Math.max(0, (mySuperKeeperSec / maxSuperKeeperSec) * 100)
   );
   const showSuperKeeperHud = !endSummary && mySuperKeeperSec > 0;
-  const showPowerupHudStack = showPowerShotHud || showSuperKeeperHud;
+
+  const mySuperSpeedSec = hud?.mySuperSpeedSec ?? 0;
+  const maxSuperSpeedSec = Math.max(1, Math.round(formatPhysics.superSpeedDurationMs / 1000));
+  const superSpeedProgressPct = Math.min(
+    100,
+    Math.max(0, (mySuperSpeedSec / maxSuperSpeedSec) * 100)
+  );
+  const showSuperSpeedHud = !endSummary && mySuperSpeedSec > 0;
+
+  const showPowerupHudStack = showPowerShotHud || showSuperKeeperHud || showSuperSpeedHud;
 
   const fpsTier = fps !== null ? getFpsTier(fps) : 'good';
   const pingTier = pingMs !== null ? getPingTier(pingMs) : 'good';
@@ -589,7 +599,7 @@ export function MatchView({
         )}
       </div>
 
-      {/* Active Power-Up Countdown HUD Stack (Süper Şut & Süper Kalkan) */}
+      {/* Active Power-Up Countdown HUD Stack (Süper Şut, Süper Kalkan & Süper Hız) */}
       {showPowerupHudStack && (
         <div className="powerup-hud-stack" aria-label="Aktif güçlendirmeler">
           {showPowerShotHud && (
@@ -635,6 +645,30 @@ export function MatchView({
                 <div
                   className="superkeeper-hud-fill"
                   style={{ width: `${superKeeperProgressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {showSuperSpeedHud && (
+            <div
+              className={`superspeed-hud-badge${mySuperSpeedSec <= 2 ? ' is-ending' : ''}`}
+              role="status"
+              aria-live="polite"
+              aria-label={`Süper Hız aktif, kalan süre ${mySuperSpeedSec} saniye`}
+            >
+              <div className="superspeed-hud-top">
+                <SpeedIcon size={14} className="superspeed-hud-icon" />
+                <span className="superspeed-hud-label">SÜPER HIZ</span>
+                <span className="superspeed-hud-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span className="superspeed-hud-timer tabular-nums">{mySuperSpeedSec} sn</span>
+              </div>
+              <div className="superspeed-hud-track" aria-hidden="true">
+                <div
+                  className="superspeed-hud-fill"
+                  style={{ width: `${superSpeedProgressPct}%` }}
                 />
               </div>
             </div>

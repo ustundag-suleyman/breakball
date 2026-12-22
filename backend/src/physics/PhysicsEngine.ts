@@ -26,6 +26,7 @@ import {
   type PlayerPhysicsState,
   type PowerShotPickupState,
   type SuperKeeperPickupState,
+  type SuperSpeedPickupState,
   type TeamId,
 } from '@breakball/shared';
 
@@ -57,6 +58,7 @@ interface InternalPlayer {
   dashTriggered: boolean;
   prevDashPressed: boolean;
   powerShotRemainingMs: number;
+  superSpeedRemainingMs: number;
   activeEmote: EmoteType | null;
   emoteRemainingMs: number;
   input: NormalizedInput;
@@ -127,6 +129,11 @@ export class PhysicsEngine {
   private superKeeperCollectedThisTick = false;
   private superKeeperRemainingMs: { A: number; B: number } = { A: 0, B: 0 };
 
+  private superSpeedPickup: SuperSpeedPickupState | null = null;
+  private nextSuperSpeedId = 1;
+  private superSpeedSpawnTimerMs: number;
+  private superSpeedCollectedThisTick = false;
+
   private ball: BallState;
   private readonly participantRoster: MatchParticipant[];
   private players: Map<string, InternalPlayer> = new Map();
@@ -151,6 +158,10 @@ export class PhysicsEngine {
     this.superKeeperSpawnTimerMs = this.randomRange(
       PHYSICS.superKeeperFirstSpawnMinMs,
       PHYSICS.superKeeperFirstSpawnMaxMs
+    );
+    this.superSpeedSpawnTimerMs = this.randomRange(
+      PHYSICS.superSpeedFirstSpawnMinMs,
+      PHYSICS.superSpeedFirstSpawnMaxMs
     );
     this.ball = this.createCenterBall();
     this.participantRoster = participants.map((p) => ({ ...p }));
@@ -177,6 +188,7 @@ export class PhysicsEngine {
         dashTriggered: false,
         prevDashPressed: false,
         powerShotRemainingMs: 0,
+        superSpeedRemainingMs: 0,
         activeEmote: null,
         emoteRemainingMs: 0,
         input: { ...DEFAULT_INPUT },
@@ -316,6 +328,7 @@ export class PhysicsEngine {
     this.pendingKickoffTeam = null;
     this.powerShotPickup = null;
     this.superKeeperPickup = null;
+    this.superSpeedPickup = null;
     this.superKeeperRemainingMs = { A: 0, B: 0 };
     this.finishedEmitted = true;
     this.tickEvents.push({ type: 'whistle_end' });
@@ -450,6 +463,8 @@ export class PhysicsEngine {
     powerShotPickup: PowerShotPickupState | null;
     superKeeperPickup: SuperKeeperPickupState | null;
     superKeeperRemainingMs: { A: number; B: number };
+    superSpeedPickup: SuperSpeedPickupState | null;
+    superSpeedSpawnTimerMs: number;
   } {
     return {
       ball: this.ball,
@@ -458,6 +473,8 @@ export class PhysicsEngine {
       powerShotPickup: this.powerShotPickup,
       superKeeperPickup: this.superKeeperPickup,
       superKeeperRemainingMs: this.superKeeperRemainingMs,
+      superSpeedPickup: this.superSpeedPickup,
+      superSpeedSpawnTimerMs: this.superSpeedSpawnTimerMs,
     };
   }
 
@@ -469,6 +486,7 @@ export class PhysicsEngine {
     this.tickEvents = [];
     this.powerShotCollectedThisTick = false;
     this.superKeeperCollectedThisTick = false;
+    this.superSpeedCollectedThisTick = false;
 
     const dtMs = dt * 1000;
 
@@ -512,6 +530,7 @@ export class PhysicsEngine {
       this.durationPlayedSeconds += dt;
       this.tickActivePowerShotDurations(dtMs);
       this.tickActiveSuperKeeperDurations(dtMs);
+      this.tickActiveSuperSpeedDurations(dtMs);
     }
 
     this.stepActivePhysics(dt);
@@ -533,6 +552,7 @@ export class PhysicsEngine {
             this.endReason = 'time_up';
             this.powerShotPickup = null;
             this.superKeeperPickup = null;
+            this.superSpeedPickup = null;
             this.superKeeperRemainingMs = { A: 0, B: 0 };
             this.tickEvents.push({ type: 'whistle_end' });
           } else {
@@ -561,6 +581,14 @@ export class PhysicsEngine {
       !this.superKeeperCollectedThisTick
     ) {
       this.tickSuperKeeperSpawn(dtMs);
+    }
+
+    if (
+      (this.phase === 'playing' || this.phase === 'overtime') &&
+      this.kickoffTeam === null &&
+      !this.superSpeedCollectedThisTick
+    ) {
+      this.tickSuperSpeedSpawn(dtMs);
     }
 
     return this.buildSnapshot(serverTime);
@@ -643,6 +671,7 @@ export class PhysicsEngine {
         this.clearKickoffLock();
         this.powerShotPickup = null;
         this.superKeeperPickup = null;
+        this.superSpeedPickup = null;
         this.superKeeperRemainingMs = { A: 0, B: 0 };
         this.tickEvents.push({ type: 'whistle_end' });
         return;
@@ -710,11 +739,16 @@ export class PhysicsEngine {
       }
       player.prevDashPressed = dash;
 
+      const superSpeedMult =
+        this.settings.superPowersEnabled && player.superSpeedRemainingMs > 0
+          ? this.physics.superSpeedMultiplier
+          : 1;
+
       // Acceleration
       if (isMoving) {
         const speedFactor = player.kickActive ? PHYSICS.kickHoldSpeedFactor : 1;
-        player.vx += moveX * this.physics.playerAcceleration * speedFactor * dt;
-        player.vy += moveY * this.physics.playerAcceleration * speedFactor * dt;
+        player.vx += moveX * this.physics.playerAcceleration * speedFactor * superSpeedMult * dt;
+        player.vy += moveY * this.physics.playerAcceleration * speedFactor * superSpeedMult * dt;
       }
 
       // Damping
@@ -724,10 +758,11 @@ export class PhysicsEngine {
 
       // Speed cap (soft during normal play, hard cap at dashMaxSpeed)
       const speed = Math.hypot(player.vx, player.vy);
+      const effectivePlayerMaxSpeed = this.physics.playerMaxSpeed * superSpeedMult;
       const maxSpeed =
         player.dashTimerMs > 0
           ? this.physics.dashMaxSpeed
-          : Math.max(this.physics.playerMaxSpeed, speed);
+          : Math.max(effectivePlayerMaxSpeed, speed);
       const hardCap = Math.min(maxSpeed, this.physics.dashMaxSpeed);
       if (speed > hardCap && speed > 0) {
         const scale = hardCap / speed;
@@ -950,6 +985,47 @@ export class PhysicsEngine {
         });
       }
     }
+
+    // 7. SuperSpeed pickup collection during open play
+    if (
+      this.settings.superPowersEnabled &&
+      allowActions &&
+      this.kickoffTeam === null &&
+      this.superSpeedPickup !== null
+    ) {
+      const collectRadius = PHYSICS.playerRadius + PHYSICS.superSpeedRadius;
+      const collectRadiusSq = collectRadius * collectRadius;
+      let closestPlayer: InternalPlayer | null = null;
+      let closestDistSq = Infinity;
+
+      for (const player of playerList) {
+        const dx = player.x - this.superSpeedPickup.x;
+        const dy = player.y - this.superSpeedPickup.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= collectRadiusSq && distSq < closestDistSq) {
+          closestDistSq = distSq;
+          closestPlayer = player;
+        }
+      }
+
+      if (closestPlayer) {
+        const pickupX = this.superSpeedPickup.x;
+        const pickupY = this.superSpeedPickup.y;
+        closestPlayer.superSpeedRemainingMs = this.physics.superSpeedDurationMs;
+        this.superSpeedPickup = null;
+        this.superSpeedCollectedThisTick = true;
+        this.superSpeedSpawnTimerMs = this.randomRange(
+          PHYSICS.superSpeedRespawnMinMs,
+          PHYSICS.superSpeedRespawnMaxMs
+        );
+        this.tickEvents.push({
+          type: 'superspeed_pickup',
+          x: pickupX,
+          y: pickupY,
+          team: closestPlayer.team,
+        });
+      }
+    }
   }
 
   private randomRange(min: number, max: number): number {
@@ -999,6 +1075,7 @@ export class PhysicsEngine {
     const minPlayerDist = PHYSICS.playerRadius + PHYSICS.powerShotRadius + 40;
     const minBallDist = PHYSICS.ballRadius + PHYSICS.powerShotRadius + 30;
     const minSuperKeeperDist = PHYSICS.powerShotRadius + PHYSICS.superKeeperRadius + 60;
+    const minSuperSpeedDist = PHYSICS.powerShotRadius + PHYSICS.superSpeedRadius + 60;
     const playerList = Array.from(this.players.values());
 
     let bestCandidate: { x: number; y: number } = {
@@ -1024,6 +1101,19 @@ export class PhysicsEngine {
           minDistToEntities = superKeeperDist;
         }
         if (superKeeperDist < minSuperKeeperDist) {
+          isSafe = false;
+        }
+      }
+
+      if (this.superSpeedPickup !== null) {
+        const superSpeedDist = Math.hypot(
+          x - this.superSpeedPickup.x,
+          y - this.superSpeedPickup.y
+        );
+        if (superSpeedDist < minDistToEntities) {
+          minDistToEntities = superSpeedDist;
+        }
+        if (superSpeedDist < minSuperSpeedDist) {
           isSafe = false;
         }
       }
@@ -1100,6 +1190,7 @@ export class PhysicsEngine {
     const minPlayerDist = PHYSICS.playerRadius + PHYSICS.superKeeperRadius + 40;
     const minBallDist = PHYSICS.ballRadius + PHYSICS.superKeeperRadius + 30;
     const minPowerShotDist = PHYSICS.powerShotRadius + PHYSICS.superKeeperRadius + 60;
+    const minSuperSpeedDist = PHYSICS.superKeeperRadius + PHYSICS.superSpeedRadius + 60;
     const playerList = Array.from(this.players.values());
 
     let bestCandidate: { x: number; y: number } = {
@@ -1125,6 +1216,19 @@ export class PhysicsEngine {
           minDistToEntities = powerShotDist;
         }
         if (powerShotDist < minPowerShotDist) {
+          isSafe = false;
+        }
+      }
+
+      if (this.superSpeedPickup !== null) {
+        const superSpeedDist = Math.hypot(
+          x - this.superSpeedPickup.x,
+          y - this.superSpeedPickup.y
+        );
+        if (superSpeedDist < minDistToEntities) {
+          minDistToEntities = superSpeedDist;
+        }
+        if (superSpeedDist < minSuperSpeedDist) {
           isSafe = false;
         }
       }
@@ -1158,6 +1262,122 @@ export class PhysicsEngine {
       x: clampedX,
       y: clampedY,
       radius: PHYSICS.superKeeperRadius,
+    };
+  }
+
+  private tickActiveSuperSpeedDurations(dtMs: number): void {
+    if (!this.settings.superPowersEnabled) {
+      for (const player of this.players.values()) {
+        player.superSpeedRemainingMs = 0;
+      }
+      return;
+    }
+    for (const player of this.players.values()) {
+      if (player.superSpeedRemainingMs > 0) {
+        const next = player.superSpeedRemainingMs - dtMs;
+        player.superSpeedRemainingMs = next <= TIMER_EPSILON_MS ? 0 : next;
+      }
+    }
+  }
+
+  private tickSuperSpeedSpawn(dtMs: number): void {
+    if (!this.settings.superPowersEnabled) {
+      this.superSpeedPickup = null;
+      return;
+    }
+    if (this.superSpeedPickup !== null) return;
+    this.superSpeedSpawnTimerMs -= dtMs;
+    if (this.superSpeedSpawnTimerMs <= TIMER_EPSILON_MS) {
+      this.superSpeedSpawnTimerMs = 0;
+      this.spawnSuperSpeedPickup();
+    }
+  }
+
+  private spawnSuperSpeedPickup(): void {
+    if (!this.settings.superPowersEnabled) {
+      this.superSpeedPickup = null;
+      return;
+    }
+    const minX = this.field.penaltyAreaWidth * 0.85;
+    const maxX = this.field.width - minX;
+    const minY = 70;
+    const maxY = this.field.height - 70;
+
+    const minPlayerDist = PHYSICS.playerRadius + PHYSICS.superSpeedRadius + 40;
+    const minBallDist = PHYSICS.ballRadius + PHYSICS.superSpeedRadius + 30;
+    const minPowerShotDist = PHYSICS.powerShotRadius + PHYSICS.superSpeedRadius + 60;
+    const minSuperKeeperDist = PHYSICS.superKeeperRadius + PHYSICS.superSpeedRadius + 60;
+    const playerList = Array.from(this.players.values());
+
+    let bestCandidate: { x: number; y: number } = {
+      x: this.field.width / 2,
+      y: this.field.height / 2,
+    };
+    let bestClearance = -Infinity;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const x = this.randomRange(minX, maxX);
+      const y = this.randomRange(minY, maxY);
+
+      const ballDist = Math.hypot(x - this.ball.x, y - this.ball.y);
+      let minDistToEntities = ballDist;
+      let isSafe = ballDist >= minBallDist;
+
+      if (this.powerShotPickup !== null) {
+        const powerShotDist = Math.hypot(
+          x - this.powerShotPickup.x,
+          y - this.powerShotPickup.y
+        );
+        if (powerShotDist < minDistToEntities) {
+          minDistToEntities = powerShotDist;
+        }
+        if (powerShotDist < minPowerShotDist) {
+          isSafe = false;
+        }
+      }
+
+      if (this.superKeeperPickup !== null) {
+        const superKeeperDist = Math.hypot(
+          x - this.superKeeperPickup.x,
+          y - this.superKeeperPickup.y
+        );
+        if (superKeeperDist < minDistToEntities) {
+          minDistToEntities = superKeeperDist;
+        }
+        if (superKeeperDist < minSuperKeeperDist) {
+          isSafe = false;
+        }
+      }
+
+      for (const player of playerList) {
+        const playerDist = Math.hypot(x - player.x, y - player.y);
+        if (playerDist < minDistToEntities) {
+          minDistToEntities = playerDist;
+        }
+        if (playerDist < minPlayerDist) {
+          isSafe = false;
+        }
+      }
+
+      if (isSafe) {
+        bestCandidate = { x, y };
+        break;
+      }
+
+      if (minDistToEntities > bestClearance) {
+        bestClearance = minDistToEntities;
+        bestCandidate = { x, y };
+      }
+    }
+
+    const clampedX = Math.max(minX, Math.min(maxX, Math.round(bestCandidate.x * 100) / 100));
+    const clampedY = Math.max(minY, Math.min(maxY, Math.round(bestCandidate.y * 100) / 100));
+
+    this.superSpeedPickup = {
+      id: this.nextSuperSpeedId++,
+      x: clampedX,
+      y: clampedY,
+      radius: PHYSICS.superSpeedRadius,
     };
   }
 
@@ -1639,6 +1859,13 @@ export class PhysicsEngine {
         PHYSICS.superKeeperFirstSpawnMaxMs
       );
     }
+    if (this.superSpeedPickup !== null) {
+      this.superSpeedPickup = null;
+      this.superSpeedSpawnTimerMs = this.randomRange(
+        PHYSICS.superSpeedFirstSpawnMinMs,
+        PHYSICS.superSpeedFirstSpawnMaxMs
+      );
+    }
     if (wasOvertime) {
       this.winner = scoringTeam;
       this.pendingEndReason = 'golden_goal';
@@ -1687,6 +1914,9 @@ export class PhysicsEngine {
         powerShotRemaining: this.settings.superPowersEnabled
           ? Math.max(0, Number((p.powerShotRemainingMs / 1000).toFixed(2)))
           : 0,
+        superSpeedRemaining: this.settings.superPowersEnabled
+          ? Math.max(0, Number((p.superSpeedRemainingMs / 1000).toFixed(2)))
+          : 0,
         activeEmote: p.activeEmote,
         emoteRemaining: Math.max(0, Number((p.emoteRemainingMs / 1000).toFixed(2))),
       });
@@ -1708,6 +1938,10 @@ export class PhysicsEngine {
       superKeeperPickup:
         this.settings.superPowersEnabled && this.superKeeperPickup
           ? { ...this.superKeeperPickup }
+          : null,
+      superSpeedPickup:
+        this.settings.superPowersEnabled && this.superSpeedPickup
+          ? { ...this.superSpeedPickup }
           : null,
       superKeeperRemaining: this.settings.superPowersEnabled
         ? {

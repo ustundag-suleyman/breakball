@@ -355,7 +355,7 @@ export function CreateLobbyModal({ open, onClose, nickname, onSubmit }: CreateLo
             disabled={submitting}
           />
           <span className="field-hint">
-            Süper Şut ve Süper Kalkan güçlendirmelerini açar/kapatır.
+            Süper Şut, Süper Kalkan ve Süper Hız güçlendirmelerini açar/kapatır.
           </span>
         </div>
 

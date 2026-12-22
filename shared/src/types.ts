@@ -146,6 +146,8 @@ export interface PlayerPhysicsState {
   dashTriggered: boolean;
   /** Remaining PowerShot buff duration in seconds (0 when inactive) */
   powerShotRemaining: number;
+  /** Remaining SuperSpeed buff duration in seconds (0 when inactive) */
+  superSpeedRemaining: number;
   /** Active in-match character emote, or null when none */
   activeEmote: EmoteType | null;
   /** Remaining emote duration in seconds (0..3, 0 when inactive) */
@@ -160,6 +162,13 @@ export interface PowerShotPickupState {
 }
 
 export interface SuperKeeperPickupState {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface SuperSpeedPickupState {
   id: number;
   x: number;
   y: number;
@@ -181,6 +190,7 @@ export type GameSoundEventType =
   | 'powershot_pickup'
   | 'superkeeper_pickup'
   | 'superkeeper_block'
+  | 'superspeed_pickup'
   | 'dash'
   | 'bounce_wall'
   | 'bounce_post'
@@ -232,6 +242,8 @@ export interface MatchSnapshot {
   powerShotPickup: PowerShotPickupState | null;
   /** Active SuperKeeper pickup on the pitch, or null when none is spawned */
   superKeeperPickup: SuperKeeperPickupState | null;
+  /** Active SuperSpeed pickup on the pitch, or null when none is spawned */
+  superSpeedPickup: SuperSpeedPickupState | null;
   /** Remaining SuperKeeper goal shield duration in seconds per team (0 when inactive) */
   superKeeperRemaining: {
     A: number;

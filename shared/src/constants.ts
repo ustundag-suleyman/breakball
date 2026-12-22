@@ -198,6 +198,15 @@ export const PHYSICS = {
   superKeeperFirstSpawnMaxMs: 18_000,
   superKeeperRespawnMinMs: 22_000,
   superKeeperRespawnMaxMs: 30_000,
+
+  /** SuperSpeed (Süper Hız) pickup & buff parameters */
+  superSpeedRadius: 11.73,
+  superSpeedDurationMs: 5_000,
+  superSpeedMultiplier: 1.15,
+  superSpeedFirstSpawnMinMs: 10_000,
+  superSpeedFirstSpawnMaxMs: 15_000,
+  superSpeedRespawnMinMs: 20_000,
+  superSpeedRespawnMaxMs: 26_000,
 } as const;
 
 export interface FormatPhysicsProfile {
@@ -210,6 +219,8 @@ export interface FormatPhysicsProfile {
   ballMaxSpeed: number;
   powerShotDurationMs: number;
   superKeeperDurationMs: number;
+  superSpeedDurationMs: number;
+  superSpeedMultiplier: number;
 }
 
 export const FORMAT_PHYSICS_OVERRIDES: Record<
@@ -218,22 +229,30 @@ export const FORMAT_PHYSICS_OVERRIDES: Record<
     speedMultiplier: number;
     powerShotDurationMs: number;
     superKeeperDurationMs: number;
+    superSpeedDurationMs: number;
+    superSpeedMultiplier: number;
   }
 > = {
   '1v1': {
     speedMultiplier: 1,
     powerShotDurationMs: PHYSICS.powerShotDurationMs,
     superKeeperDurationMs: PHYSICS.superKeeperDurationMs,
+    superSpeedDurationMs: PHYSICS.superSpeedDurationMs,
+    superSpeedMultiplier: PHYSICS.superSpeedMultiplier,
   },
   '2v2': {
     speedMultiplier: 1.05,
     powerShotDurationMs: 12_000,
-    superKeeperDurationMs: 7_000,
+    superKeeperDurationMs: 6_000,
+    superSpeedDurationMs: 7_000,
+    superSpeedMultiplier: 1.2,
   },
   '3v3': {
     speedMultiplier: 1.1,
     powerShotDurationMs: 15_000,
-    superKeeperDurationMs: 10_000,
+    superKeeperDurationMs: 7_000,
+    superSpeedDurationMs: 10_000,
+    superSpeedMultiplier: 1.25,
   },
 } as const;
 
@@ -250,6 +269,8 @@ export function getFormatPhysics(format: MatchFormat): FormatPhysicsProfile {
     ballMaxSpeed: PHYSICS.ballMaxSpeed * m,
     powerShotDurationMs: override.powerShotDurationMs,
     superKeeperDurationMs: override.superKeeperDurationMs,
+    superSpeedDurationMs: override.superSpeedDurationMs,
+    superSpeedMultiplier: override.superSpeedMultiplier,
   };
 }
 

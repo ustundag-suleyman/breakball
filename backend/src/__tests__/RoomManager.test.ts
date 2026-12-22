@@ -355,6 +355,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       kickoffLockRemaining: 7.456,
       powerShotPickup: { id: 3, x: 512.46, y: 269.84, radius: 11.73 },
       superKeeperPickup: { id: 2, x: 318.74, y: 190.26, radius: 11.73 },
+      superSpeedPickup: { id: 4, x: 640.16, y: 310.84, radius: 11.73 },
       superKeeperRemaining: { A: 4.986, B: 0.004 },
       score: { A: 1, B: 2 },
       lastGoal: null,
@@ -386,6 +387,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
           isDashing: false,
           dashTriggered: false,
           powerShotRemaining: 14.346,
+          superSpeedRemaining: 6.784,
           activeEmote: 'laugh',
           emoteRemaining: 2.456,
         },
@@ -403,6 +405,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.kickoffLockRemaining).toBe(7.46);
     expect(compacted.powerShotPickup).toEqual({ id: 3, x: 512.5, y: 269.8, radius: 11.73 });
     expect(compacted.superKeeperPickup).toEqual({ id: 2, x: 318.7, y: 190.3, radius: 11.73 });
+    expect(compacted.superSpeedPickup).toEqual({ id: 4, x: 640.2, y: 310.8, radius: 11.73 });
     expect(compacted.superKeeperRemaining).toEqual({ A: 4.99, B: 0 });
     expect(compacted.ball.x).toBe(480.5);
     expect(Object.is(compacted.ball.y, 0)).toBe(true);
@@ -417,6 +420,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     expect(compacted.players[0].facingY).toBe(-0.71);
     expect(compacted.players[0].dashRechargeProgress).toBe(0.67);
     expect(compacted.players[0].powerShotRemaining).toBe(14.35);
+    expect(compacted.players[0].superSpeedRemaining).toBe(6.78);
     expect(compacted.players[0].activeEmote).toBe('laugh');
     expect(compacted.players[0].emoteRemaining).toBe(2.46);
     expect(compacted.events[0]).toEqual({
@@ -1693,6 +1697,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     const afterPlaySnap = engine.getSnapshot();
     expect(afterPlaySnap.powerShotPickup).toBeNull();
     expect(afterPlaySnap.superKeeperPickup).toBeNull();
+    expect(afterPlaySnap.superSpeedPickup).toBeNull();
     expect(afterPlaySnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
 
     // 6. Finish match and vote rematch -> cosmetics & superPowersEnabled preserved in rematch snapshot
@@ -1710,6 +1715,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
     manager.stepRoomSimulation(code, Math.ceil((KICKOFF_COUNTDOWN_SECONDS + 25) * TICK_RATE), 50_000);
     expect(rematchEngine.getSnapshot().powerShotPickup).toBeNull();
     expect(rematchEngine.getSnapshot().superKeeperPickup).toBeNull();
+    expect(rematchEngine.getSnapshot().superSpeedPickup).toBeNull();
 
     // 7. Solo training lobby supports superPowersEnabled (false and true) and new hair cosmetics
     const trainRes = manager.startTraining('solo', 'Antrenor', {
@@ -1734,6 +1740,7 @@ describe('RoomManager (lobby, passwords, capacity, host transfer, cleanup)', () 
       expect(trainSnap.players[0].cosmetic).toBe('curly_hair');
       expect(trainSnap.powerShotPickup).toBeNull();
       expect(trainSnap.superKeeperPickup).toBeNull();
+      expect(trainSnap.superSpeedPickup).toBeNull();
       expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     }
   });

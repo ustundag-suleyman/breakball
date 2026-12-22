@@ -239,6 +239,17 @@ export const ARENA_PALETTE = {
   superKeeperBadgeBorder: 'rgba(45, 212, 191, 0.78)',
   superKeeperBadgeText: '#d1fae5',
 
+  // SuperSpeed (Süper Hız) Elektrik Magenta / Parlak Pembe Renkleri (shadowBlur YOK)
+  superSpeedPrimary: '#ec4899',
+  superSpeedBright: '#f472b6',
+  superSpeedCore: '#fdf2f8',
+  superSpeedDeep: '#9d174d',
+  superSpeedHalo: 'rgba(236, 72, 153, 0.28)',
+  superSpeedTrack: 'rgba(244, 114, 182, 0.20)',
+  superSpeedStreak: 'rgba(249, 168, 212, 0.86)',
+  superSpeedArrowFill: '#ffffff',
+  superSpeedArrowStroke: '#831843',
+
   // Santra Bariyeri Renkleri (6 saha temasında yüksek kontrast, shadowBlur YOK)
   kickoffBarrierBacking: 'rgba(5, 10, 14, 0.44)',
   kickoffLockedFill: 'rgba(6, 12, 18, 0.28)',

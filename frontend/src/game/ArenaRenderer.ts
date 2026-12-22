@@ -15,6 +15,7 @@ import {
   type PlayerPhysicsState,
   type PowerShotPickupState,
   type SuperKeeperPickupState,
+  type SuperSpeedPickupState,
   type TeamColorPreset,
   type TeamId,
 } from '@breakball/shared';
@@ -59,6 +60,12 @@ interface SuperKeeperEffect {
   createdAt: number;
   kind: 'pickup' | 'block';
   team?: TeamId;
+}
+
+interface SuperSpeedBurst {
+  x: number;
+  y: number;
+  createdAt: number;
 }
 
 interface RocketSpark {
@@ -130,6 +137,7 @@ interface RenderPlayer {
   dashRechargeProgress: number;
   isDashing: boolean;
   powerShotRemaining: number;
+  superSpeedRemaining: number;
   activeEmote: EmoteType | null;
   emoteRemaining: number;
 }
@@ -307,6 +315,7 @@ export class ArenaRenderer {
   private ballShadingSprite: CachedSprite | null = null;
   private powerShotSprite: CachedSprite | null = null;
   private superKeeperSprite: CachedSprite | null = null;
+  private superSpeedSprite: CachedSprite | null = null;
   private emoteSpriteLaugh: CachedSprite | null = null;
   private emoteSpriteAngry: CachedSprite | null = null;
   private emoteSpriteSurprised: CachedSprite | null = null;
@@ -338,6 +347,7 @@ export class ArenaRenderer {
   private readonly kickShockwaves: KickShockwave[] = [];
   private readonly powerShotBursts: PowerShotBurst[] = [];
   private readonly superKeeperEffects: SuperKeeperEffect[] = [];
+  private readonly superSpeedBursts: SuperSpeedBurst[] = [];
   private readonly postFlashes: PostFlash[] = [];
   private readonly ballTrail: BallTrailPoint[] = [];
   private goalFlash: GoalFlash | null = null;
@@ -370,6 +380,7 @@ export class ArenaRenderer {
   private readonly emptyDash: number[] = [];
   private powerShotDurationSec = PHYSICS.powerShotDurationMs / 1000;
   private superKeeperDurationSec = PHYSICS.superKeeperDurationMs / 1000;
+  private superSpeedDurationSec = PHYSICS.superSpeedDurationMs / 1000;
 
   constructor(
     field: FieldConfig,
@@ -456,6 +467,7 @@ export class ArenaRenderer {
     const formatPhysics = getFormatPhysics(this.field.format);
     this.powerShotDurationSec = Math.max(0.001, formatPhysics.powerShotDurationMs / 1000);
     this.superKeeperDurationSec = Math.max(0.001, formatPhysics.superKeeperDurationMs / 1000);
+    this.superSpeedDurationSec = Math.max(0.001, formatPhysics.superSpeedDurationMs / 1000);
   }
 
   public setField(field: FieldConfig): void {
@@ -749,6 +761,12 @@ export class ArenaRenderer {
             kind: 'block',
             team: evt.team,
           });
+        } else if (evt.type === 'superspeed_pickup') {
+          this.superSpeedBursts.push({
+            x: evt.x ?? snapshot.ball.x,
+            y: evt.y ?? snapshot.ball.y,
+            createdAt: nowMs,
+          });
         } else if (evt.type === 'bounce_net') {
           const refX = evt.x ?? snapshot.ball.x;
           const side: 'left' | 'right' = refX < this.field.width * 0.5 ? 'left' : 'right';
@@ -1005,9 +1023,10 @@ export class ArenaRenderer {
     this.compactByAge(this.kickShockwaves, nowMs, 165);
     this.compactByAge(this.powerShotBursts, nowMs, 360);
     this.compactByAge(this.superKeeperEffects, nowMs, 400);
+    this.compactByAge(this.superSpeedBursts, nowMs, 360);
     this.compactByAge(this.postFlashes, nowMs, 220);
 
-    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, PowerShot & SuperKeeper bursts, ball trail)
+    // Z6: Ground Effects (dash ghosts, compact kick shockwaves, PowerShot/SuperKeeper/SuperSpeed bursts, ball trail)
     this.drawGroundEffects(ctx, m, nowMs);
 
     // Z7: Ground Shadows
@@ -1023,11 +1042,19 @@ export class ArenaRenderer {
       this.drawSuperKeeperPickup(ctx, m, snap.superKeeperPickup, nowMs);
     }
 
+    // Z7.7: Active SuperSpeed Pickup Orb on pitch (ball-sized, electric-magenta double-arrow sphere)
+    if (snap.superSpeedPickup) {
+      this.drawSuperSpeedPickup(ctx, m, snap.superSpeedPickup, nowMs);
+    }
+
     // Z8: Prominent Tight 3-Layer Active Kick Rings (no shadowBlur)
     this.drawKickRings(ctx, m, players, nowMs);
 
-    // Z8.2: Active PowerShot Player Aura & 10s Circular Countdown Arc
+    // Z8.2: Active PowerShot Player Aura & Circular Countdown Arc
     this.drawPowerShotAuras(ctx, m, players, nowMs);
+
+    // Z8.3: Active SuperSpeed Slipstream Lines & Circular Countdown Arc
+    this.drawSuperSpeedAuras(ctx, m, players, nowMs);
 
     // Z9: Pre-rendered Player Discs & Expressive Animated Eyes
     this.drawPlayers(ctx, m, players, ball, nowMs, dt);
@@ -1127,6 +1154,7 @@ export class ArenaRenderer {
         dashRechargeProgress: p.dashRechargeProgress,
         isDashing: p.isDashing,
         powerShotRemaining: p.powerShotRemaining ?? 0,
+        superSpeedRemaining: p.superSpeedRemaining ?? 0,
         activeEmote: p.activeEmote ?? null,
         emoteRemaining: p.emoteRemaining ?? 0,
       };
@@ -1147,6 +1175,7 @@ export class ArenaRenderer {
       target.dashRechargeProgress = p.dashRechargeProgress;
       target.isDashing = p.isDashing;
       target.powerShotRemaining = p.powerShotRemaining ?? 0;
+      target.superSpeedRemaining = p.superSpeedRemaining ?? 0;
       target.activeEmote = p.activeEmote ?? null;
       target.emoteRemaining = p.emoteRemaining ?? 0;
     }
@@ -1780,6 +1809,7 @@ export class ArenaRenderer {
       this.ballShadingSprite &&
       this.powerShotSprite &&
       this.superKeeperSprite &&
+      this.superSpeedSprite &&
       this.emoteSpriteLaugh &&
       this.emoteSpriteAngry &&
       this.emoteSpriteSurprised
@@ -1795,6 +1825,7 @@ export class ArenaRenderer {
     this.ballShadingSprite = this.createBallShadingSprite(m.scale, m.dpr, theme.ballStroke, isLight);
     this.powerShotSprite = this.createPowerShotSprite(m.scale, m.dpr, theme.ballStroke);
     this.superKeeperSprite = this.createSuperKeeperSprite(m.scale, m.dpr, theme.ballStroke);
+    this.superSpeedSprite = this.createSuperSpeedSprite(m.scale, m.dpr, theme.ballStroke);
     this.emoteSpriteLaugh = this.createEmoteSprite(m.scale, m.dpr, 'laugh');
     this.emoteSpriteAngry = this.createEmoteSprite(m.scale, m.dpr, 'angry');
     this.emoteSpriteSurprised = this.createEmoteSprite(m.scale, m.dpr, 'surprised');
@@ -2046,6 +2077,81 @@ export class ArenaRenderer {
     ctx.moveTo(cx - ss * 0.34, cy - ss * 0.02);
     ctx.lineTo(cx + ss * 0.34, cy - ss * 0.02);
     ctx.stroke();
+
+    return { canvas, logicalSize, halfSize };
+  }
+
+  private createSuperSpeedSprite(
+    scale: number,
+    dpr: number,
+    outerStroke: string
+  ): CachedSprite | null {
+    const r = PHYSICS.superSpeedRadius * scale;
+    const strokeW = Math.max(1.3, 1.65 * scale);
+    const pad = Math.ceil(strokeW + 3 * scale + 2);
+    const halfSize = Math.ceil(r + pad);
+    const logicalSize = halfSize * 2;
+    const pixelSize = Math.max(2, Math.round(logicalSize * dpr));
+    const effectiveScale = pixelSize / logicalSize;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = pixelSize;
+    canvas.height = pixelSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.setTransform(effectiveScale, 0, 0, effectiveScale, 0, 0);
+    const cx = halfSize;
+    const cy = halfSize;
+
+    // Electric magenta-pink energy sphere (clearly distinct from golden PowerShot & emerald SuperKeeper)
+    const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, ARENA_PALETTE.superSpeedCore);
+    grad.addColorStop(0.38, ARENA_PALETTE.superSpeedBright);
+    grad.addColorStop(0.78, ARENA_PALETTE.superSpeedPrimary);
+    grad.addColorStop(1, ARENA_PALETTE.superSpeedDeep);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Inner bright pink-white rim
+    ctx.lineWidth = Math.max(1.1, 1.35 * scale);
+    ctx.strokeStyle = ARENA_PALETTE.superSpeedCore;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1, r - 1.1 * scale), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Outer separation border
+    ctx.lineWidth = strokeW;
+    ctx.strokeStyle = outerStroke;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp centered double forward speed arrows (>>)
+    const as = r * 0.56;
+    const drawChevron = (ox: number) => {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox - as * 0.44, cy - as * 0.82);
+      ctx.lineTo(cx + ox + as * 0.12, cy - as * 0.82);
+      ctx.lineTo(cx + ox + as * 0.68, cy);
+      ctx.lineTo(cx + ox + as * 0.12, cy + as * 0.82);
+      ctx.lineTo(cx + ox - as * 0.44, cy + as * 0.82);
+      ctx.lineTo(cx + ox + as * 0.12, cy);
+      ctx.closePath();
+
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(1.15, 1.45 * scale);
+      ctx.strokeStyle = ARENA_PALETTE.superSpeedArrowStroke;
+      ctx.stroke();
+      ctx.fillStyle = ARENA_PALETTE.superSpeedArrowFill;
+      ctx.fill();
+    };
+
+    drawChevron(-as * 0.44);
+    drawChevron(as * 0.36);
 
     return { canvas, logicalSize, halfSize };
   }
@@ -2873,6 +2979,36 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
+    // Z6.4 SuperSpeed pickup electric-magenta shockwave bursts (NO shadowBlur)
+    for (let i = 0; i < this.superSpeedBursts.length; i++) {
+      const burst = this.superSpeedBursts[i];
+      const progress = clamp((nowMs - burst.createdAt) / 360, 0, 1);
+      if (progress >= 1) continue;
+      const easeOut = 1 - (1 - progress) * (1 - progress);
+      const sx = this.worldToScreenX(burst.x, m);
+      const sy = this.worldToScreenY(burst.y, m);
+      const outerR = lerp(PHYSICS.superSpeedRadius, PHYSICS.playerRadius + 30, easeOut) * s;
+      const innerR = outerR * 0.72;
+      const alpha = (1 - progress) * 0.88;
+      if (alpha <= 0.01) continue;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.48;
+      ctx.strokeStyle = ARENA_PALETTE.superSpeedPrimary;
+      ctx.lineWidth = Math.max(2.0, lerp(6.0, 1.5, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = ARENA_PALETTE.superSpeedCore;
+      ctx.lineWidth = Math.max(1.2, lerp(2.6, 0.9, progress) * s);
+      ctx.beginPath();
+      ctx.arc(sx, sy, innerR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Ball speed trail (turns golden-amber after a PowerShot kick)
     const ballR = PHYSICS.ballRadius * s;
     const trailLen = this.ballTrail.length;
@@ -3097,6 +3233,83 @@ export class ArenaRenderer {
   }
 
   /**
+   * Z7.7 SuperSpeed Pickup Orb on the pitch (radius = 11.73, ball-sized).
+   * Pre-rendered electric-magenta double-arrow sphere + pulsing orbital halo (zero shadowBlur).
+   */
+  private drawSuperSpeedPickup(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    pickup: SuperSpeedPickupState,
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const sx = this.worldToScreenX(pickup.x, m);
+    const sy = this.worldToScreenY(pickup.y, m);
+    const r = pickup.radius * s;
+    const reduced = this.reducedMotion;
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowMs * 0.0058 + 2.2);
+    const bobY = reduced ? 0 : Math.sin(nowMs * 0.0048 + 1.5) * 1.55 * s;
+    const orbY = sy + bobY;
+
+    // Soft ground shadow
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    ctx.fillStyle = isLight ? ARENA_PALETTE.shadowLightSurface : ARENA_PALETTE.shadow;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 3.0 * s, r * (0.94 - pulse * 0.08), r * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Electric magenta pulsing outer aura + brisk rotating velocity arcs
+    ctx.save();
+    const softAuraR = r + (6.2 + pulse * 3.2) * s;
+    ctx.globalAlpha = reduced ? 0.16 : 0.1 + (1 - pulse) * 0.16;
+    ctx.fillStyle = ARENA_PALETTE.superSpeedBright;
+    ctx.beginPath();
+    ctx.arc(sx, orbY, softAuraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    const haloR = r + (3.6 + pulse * 2.8) * s;
+    ctx.globalAlpha = reduced ? 0.42 : 0.24 + (1 - pulse) * 0.3;
+    ctx.strokeStyle = ARENA_PALETTE.superSpeedPrimary;
+    ctx.lineWidth = Math.max(2.2, 3.0 * s);
+    ctx.beginPath();
+    ctx.arc(sx, orbY, haloR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const orbitR = r + 4.5 * s;
+    const rot = reduced ? 0.85 : nowMs * 0.0031;
+    ctx.globalAlpha = 0.88;
+    ctx.strokeStyle = ARENA_PALETTE.superSpeedCore;
+    ctx.lineWidth = Math.max(1.4, 1.75 * s);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot, rot + 1.0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx, orbY, orbitR, rot + Math.PI, rot + Math.PI + 1.0);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pre-rendered electric-magenta double-arrow sphere
+    if (this.superSpeedSprite) {
+      const ratio = pickup.radius / PHYSICS.superSpeedRadius;
+      const drawSize = this.superSpeedSprite.logicalSize * ratio;
+      const drawHalf = this.superSpeedSprite.halfSize * ratio;
+      ctx.drawImage(
+        this.superSpeedSprite.canvas,
+        sx - drawHalf,
+        orbY - drawHalf,
+        drawSize,
+        drawSize
+      );
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, orbY, r, 0, Math.PI * 2);
+      ctx.fillStyle = ARENA_PALETTE.superSpeedPrimary;
+      ctx.fill();
+    }
+  }
+
+  /**
    * Z8.2 Golden-amber PowerShot aura and smooth circular countdown arc around powered-up players.
    * Cleanly sits outside both localRing and kickRing, zero shadowBlur.
    */
@@ -3154,6 +3367,126 @@ export class ArenaRenderer {
       // Crisp golden countdown arc
       ctx.globalAlpha = urgencyAlpha;
       ctx.strokeStyle = ARENA_PALETTE.powerShotBright;
+      ctx.lineWidth = arcW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, startAngle, endAngle);
+      ctx.stroke();
+    }
+
+    if (touched) {
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Z8.3 Electric-magenta SuperSpeed aura, circular countdown arc & directional slipstream lines.
+   * Sits cleanly outside PowerShot arc when both buffs are active; zero shadowBlur, zero allocations.
+   */
+  private drawSuperSpeedAuras(
+    ctx: CanvasRenderingContext2D,
+    m: LayoutMetrics,
+    players: RenderPlayer[],
+    nowMs: number
+  ): void {
+    const s = m.scale;
+    const playerR = PHYSICS.playerRadius * s;
+    const baseAuraR = (PHYSICS.playerRadius + 6.8) * s;
+    const dualAuraR = (PHYSICS.playerRadius + 11.2) * s;
+    const trackW = Math.max(2.0, 2.4 * s);
+    const haloW = Math.max(4.4, 5.4 * s);
+    const arcW = Math.max(2.0, 2.5 * s);
+    const startAngle = -Math.PI * 0.5;
+    const superSpeedDurationSec = Math.max(0.001, this.superSpeedDurationSec);
+    const isLight = Boolean(getFieldTheme(this.fieldType).isLightSurface);
+    const reduced = this.reducedMotion;
+    let touched = false;
+
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (p.superSpeedRemaining <= 0) continue;
+      const frac = clamp(p.superSpeedRemaining / superSpeedDurationSec, 0, 1);
+      if (frac <= 0.002) continue;
+
+      if (!touched) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        touched = true;
+      }
+
+      const sx = this.worldToScreenX(p.x, m);
+      const sy = this.worldToScreenY(p.y, m);
+      const hasPowerShot = p.powerShotRemaining > 0;
+      const auraR = hasPowerShot ? dualAuraR : baseAuraR;
+      const endAngle = startAngle + frac * Math.PI * 2;
+      const urgencyAlpha =
+        p.superSpeedRemaining <= 2 && !reduced
+          ? 0.6 + 0.4 * Math.abs(Math.sin(nowMs * 0.013))
+          : 1;
+
+      // Crisp directional slipstream speed lines trailing opposite to velocity (skipped under reducedMotion)
+      if (!reduced) {
+        const speed = Math.hypot(p.vx, p.vy);
+        if (speed > 45) {
+          const ux = p.vx / speed;
+          const uy = p.vy / speed;
+          const px = -uy;
+          const py = ux;
+          const speedFactor = clamp((speed - 45) / (PHYSICS.playerMaxSpeed * 0.9), 0.25, 1);
+          const phase = nowMs * 0.018 + i * 2.1;
+
+          for (let lane = -1; lane <= 1; lane++) {
+            const latOff = lane * playerR * 0.58;
+            const shimmer = 0.5 + 0.5 * Math.sin(phase + lane * 1.9);
+            const startDist = auraR + (2.0 + shimmer * 3.0) * s;
+            const lenScale = lane === 0 ? 1.15 : 0.82;
+            const lineLen = playerR * (0.58 + 0.68 * speedFactor) * lenScale;
+
+            const x0 = sx - ux * startDist + px * latOff;
+            const y0 = sy - uy * startDist + py * latOff;
+            const x1 = x0 - ux * lineLen;
+            const y1 = y0 - uy * lineLen;
+
+            // Subtle dark contrast backing on bright surfaces so slipstream stays legible
+            if (isLight) {
+              ctx.globalAlpha = (0.36 + 0.22 * shimmer) * speedFactor * urgencyAlpha;
+              ctx.strokeStyle = ARENA_PALETTE.superSpeedArrowStroke;
+              ctx.lineWidth = Math.max(2.4, 3.0 * s);
+              ctx.beginPath();
+              ctx.moveTo(x0, y0);
+              ctx.lineTo(x1, y1);
+              ctx.stroke();
+            }
+
+            ctx.globalAlpha = (0.52 + 0.34 * shimmer) * speedFactor * urgencyAlpha;
+            ctx.strokeStyle = lane === 0 ? ARENA_PALETTE.superSpeedCore : ARENA_PALETTE.superSpeedStreak;
+            ctx.lineWidth = Math.max(1.3, (lane === 0 ? 2.0 : 1.55) * s);
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Dim background track circle
+      ctx.globalAlpha = 0.9 * urgencyAlpha;
+      ctx.strokeStyle = isLight ? ARENA_PALETTE.superSpeedArrowStroke : ARENA_PALETTE.superSpeedTrack;
+      ctx.lineWidth = isLight ? trackW + 0.6 : trackW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Soft electric-magenta outer aura behind active arc
+      ctx.globalAlpha = 0.88 * urgencyAlpha;
+      ctx.strokeStyle = ARENA_PALETTE.superSpeedHalo;
+      ctx.lineWidth = haloW;
+      ctx.beginPath();
+      ctx.arc(sx, sy, auraR, startAngle, endAngle);
+      ctx.stroke();
+
+      // Crisp bright magenta-pink countdown arc
+      ctx.globalAlpha = urgencyAlpha;
+      ctx.strokeStyle = isLight ? ARENA_PALETTE.superSpeedPrimary : ARENA_PALETTE.superSpeedBright;
       ctx.lineWidth = arcW;
       ctx.beginPath();
       ctx.arc(sx, sy, auraR, startAngle, endAngle);
@@ -4240,8 +4573,15 @@ export class ArenaRenderer {
       const sy = this.worldToScreenY(p.y, m);
       const isLocal = p.id === this.localPlayerId;
 
-      // Nickname above disc (extra clearance when PowerShot arc or tall head cosmetic is active)
-      const auraClearance = p.powerShotRemaining > 0 ? Math.max(2.4, playerR * 0.16) : 0;
+      // Nickname above disc (extra clearance when PowerShot/SuperSpeed arc or tall head cosmetic is active)
+      const hasPowerShot = p.powerShotRemaining > 0;
+      const hasSuperSpeed = p.superSpeedRemaining > 0;
+      const auraClearance =
+        hasPowerShot && hasSuperSpeed
+          ? Math.max(5.2, playerR * 0.34)
+          : hasPowerShot || hasSuperSpeed
+            ? Math.max(2.4, playerR * 0.16)
+            : 0;
       const cosmeticClearance = getCosmeticTopClearance(p.cosmetic, playerR);
       const nameY =
         sy - playerR - Math.max(7.5, playerR * 0.41) - Math.max(auraClearance, cosmeticClearance);
@@ -4364,18 +4704,29 @@ export class ArenaRenderer {
         floatY = Math.sin(nowMs * 0.0062 + i * 1.7) * 1.35 * s;
       }
 
+      const hasPowerShot = p.powerShotRemaining > 0;
+      const hasSuperSpeed = p.superSpeedRemaining > 0;
+      const auraClearance =
+        hasPowerShot && hasSuperSpeed
+          ? Math.max(5.2, playerR * 0.34)
+          : hasPowerShot || hasSuperSpeed
+            ? Math.max(2.4, playerR * 0.16)
+            : 0;
+      const effOffX = offX + auraClearance * 0.65;
+      const effOffY = offY + auraClearance * 0.75;
+
       // Default top-right placement; flip inward when close to right/top pitch or viewport edges
       let sideX = 1;
       let sideY = -1;
-      if (sx + offX + bubbleR > Math.min(safeMaxX, pitchRight)) {
+      if (sx + effOffX + bubbleR > Math.min(safeMaxX, pitchRight)) {
         sideX = -1;
       }
-      if (sy - offY - bubbleR < Math.max(safeMinY, pitchTop - m.wallMargin * s * 0.45)) {
+      if (sy - effOffY - bubbleR < Math.max(safeMinY, pitchTop - m.wallMargin * s * 0.45)) {
         sideY = 1;
       }
 
-      const bx = clamp(sx + sideX * offX, safeMinX, safeMaxX);
-      const by = clamp(sy + sideY * offY + floatY, safeMinY, safeMaxY);
+      const bx = clamp(sx + sideX * effOffX, safeMinX, safeMaxX);
+      const by = clamp(sy + sideY * effOffY + floatY, safeMinY, safeMaxY);
 
       // Compute pointer tail direction from bubble center toward player center
       const dx = sx - bx;

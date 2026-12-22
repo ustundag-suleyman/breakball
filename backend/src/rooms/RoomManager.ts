@@ -122,6 +122,14 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
           radius: round2(snapshot.superKeeperPickup.radius),
         }
       : null,
+    superSpeedPickup: snapshot.superSpeedPickup
+      ? {
+          id: snapshot.superSpeedPickup.id,
+          x: round1(snapshot.superSpeedPickup.x),
+          y: round1(snapshot.superSpeedPickup.y),
+          radius: round2(snapshot.superSpeedPickup.radius),
+        }
+      : null,
     superKeeperRemaining: {
       A: round2(snapshot.superKeeperRemaining.A),
       B: round2(snapshot.superKeeperRemaining.B),
@@ -158,6 +166,7 @@ export function compactSnapshotForNetwork(snapshot: MatchSnapshot): MatchSnapsho
       isDashing: p.isDashing,
       dashTriggered: p.dashTriggered,
       powerShotRemaining: round2(p.powerShotRemaining),
+      superSpeedRemaining: round2(p.superSpeedRemaining),
       activeEmote: p.activeEmote,
       emoteRemaining: round2(p.emoteRemaining),
     })),
@@ -212,7 +221,9 @@ interface InternalRoom {
   lastBroadcastKickoffTeam: TeamId | null;
   lastBroadcastPowerShotPickupId: number | null;
   lastBroadcastSuperKeeperPickupId: number | null;
+  lastBroadcastSuperSpeedPickupId: number | null;
   lastBroadcastSuperKeeperActive: { A: boolean; B: boolean } | null;
+  lastBroadcastSuperSpeedActive: string | null;
   lastBroadcastEmotes: string | null;
   pendingEmoteBroadcast: boolean;
   pendingEvents: GameSoundEvent[];
@@ -348,7 +359,9 @@ export class RoomManager {
       lastBroadcastKickoffTeam: null,
       lastBroadcastPowerShotPickupId: null,
       lastBroadcastSuperKeeperPickupId: null,
+      lastBroadcastSuperSpeedPickupId: null,
       lastBroadcastSuperKeeperActive: null,
+      lastBroadcastSuperSpeedActive: null,
       lastBroadcastEmotes: null,
       pendingEmoteBroadcast: false,
       pendingEvents: [],
@@ -567,7 +580,9 @@ export class RoomManager {
       lastBroadcastKickoffTeam: null,
       lastBroadcastPowerShotPickupId: null,
       lastBroadcastSuperKeeperPickupId: null,
+      lastBroadcastSuperSpeedPickupId: null,
       lastBroadcastSuperKeeperActive: null,
+      lastBroadcastSuperSpeedActive: null,
       lastBroadcastEmotes: null,
       pendingEmoteBroadcast: false,
       pendingEvents: [],
@@ -997,7 +1012,9 @@ export class RoomManager {
     room.lastBroadcastKickoffTeam = null;
     room.lastBroadcastPowerShotPickupId = null;
     room.lastBroadcastSuperKeeperPickupId = null;
+    room.lastBroadcastSuperSpeedPickupId = null;
     room.lastBroadcastSuperKeeperActive = null;
+    room.lastBroadcastSuperSpeedActive = null;
     room.lastBroadcastEmotes = null;
     room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
@@ -1337,10 +1354,12 @@ export class RoomManager {
     room.lastBroadcastKickoffTeam = initialSnapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = initialSnapshot.powerShotPickup?.id ?? null;
     room.lastBroadcastSuperKeeperPickupId = initialSnapshot.superKeeperPickup?.id ?? null;
+    room.lastBroadcastSuperSpeedPickupId = initialSnapshot.superSpeedPickup?.id ?? null;
     room.lastBroadcastSuperKeeperActive = {
       A: initialSnapshot.superKeeperRemaining.A > 0,
       B: initialSnapshot.superKeeperRemaining.B > 0,
     };
+    room.lastBroadcastSuperSpeedActive = this.serializeSuperSpeedActive(initialSnapshot);
     room.lastBroadcastEmotes = this.serializeEmotes(initialSnapshot);
     room.pendingEmoteBroadcast = false;
     room.pendingEvents.length = 0;
@@ -1455,6 +1474,10 @@ export class RoomManager {
     return snapshot.players.map((p) => `${p.id}:${p.activeEmote ?? ''}`).join('|');
   }
 
+  private serializeSuperSpeedActive(snapshot: MatchSnapshot): string {
+    return snapshot.players.map((p) => `${p.id}:${p.superSpeedRemaining > 0 ? 1 : 0}`).join('|');
+  }
+
   private flushOutboundSnapshot(room: InternalRoom, snapshot: MatchSnapshot): MatchSnapshot {
     const merged: MatchSnapshot = {
       ...snapshot,
@@ -1476,10 +1499,12 @@ export class RoomManager {
     room.lastBroadcastKickoffTeam = snapshot.kickoffTeam;
     room.lastBroadcastPowerShotPickupId = snapshot.powerShotPickup?.id ?? null;
     room.lastBroadcastSuperKeeperPickupId = snapshot.superKeeperPickup?.id ?? null;
+    room.lastBroadcastSuperSpeedPickupId = snapshot.superSpeedPickup?.id ?? null;
     room.lastBroadcastSuperKeeperActive = {
       A: snapshot.superKeeperRemaining.A > 0,
       B: snapshot.superKeeperRemaining.B > 0,
     };
+    room.lastBroadcastSuperSpeedActive = this.serializeSuperSpeedActive(snapshot);
     room.lastBroadcastEmotes = this.serializeEmotes(snapshot);
 
     return compactSnapshotForNetwork(merged);
@@ -1529,12 +1554,17 @@ export class RoomManager {
       (snapshot.powerShotPickup?.id ?? null) !== room.lastBroadcastPowerShotPickupId;
     const superKeeperPickupChanged =
       (snapshot.superKeeperPickup?.id ?? null) !== room.lastBroadcastSuperKeeperPickupId;
+    const superSpeedPickupChanged =
+      (snapshot.superSpeedPickup?.id ?? null) !== room.lastBroadcastSuperSpeedPickupId;
     const superKeeperActiveA = snapshot.superKeeperRemaining.A > 0;
     const superKeeperActiveB = snapshot.superKeeperRemaining.B > 0;
     const superKeeperStateChanged =
       room.lastBroadcastSuperKeeperActive !== null &&
       (superKeeperActiveA !== room.lastBroadcastSuperKeeperActive.A ||
         superKeeperActiveB !== room.lastBroadcastSuperKeeperActive.B);
+    const superSpeedStateChanged =
+      room.lastBroadcastSuperSpeedActive !== null &&
+      this.serializeSuperSpeedActive(snapshot) !== room.lastBroadcastSuperSpeedActive;
     const emoteChanged =
       room.pendingEmoteBroadcast ||
       (room.lastBroadcastEmotes !== null &&
@@ -1551,7 +1581,9 @@ export class RoomManager {
       kickoffChanged ||
       pickupChanged ||
       superKeeperPickupChanged ||
+      superSpeedPickupChanged ||
       superKeeperStateChanged ||
+      superSpeedStateChanged ||
       emoteChanged
     ) {
       const outbound = this.flushOutboundSnapshot(room, snapshot);

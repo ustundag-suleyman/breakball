@@ -61,6 +61,9 @@ export class SoundEngine {
       case 'superkeeper_block':
         this.playSuperKeeperBlock(ctx, now, clampedIntensity);
         break;
+      case 'superspeed_pickup':
+        this.playSuperSpeedPickup(ctx, now);
+        break;
       case 'bounce_wall':
       case 'bounce_player':
         this.playBounce(ctx, now, clampedIntensity, type === 'bounce_player');
@@ -430,6 +433,72 @@ export class SoundEngine {
     nGain.connect(ctx.destination);
     noise.start(now);
     noise.stop(now + 0.105);
+  }
+
+  private playSuperSpeedPickup(ctx: AudioContext, now: number): void {
+    // Energetic upward acceleration sweep + crisp wind whoosh (distinct from PowerShot & SuperKeeper)
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.82, now);
+    master.connect(ctx.destination);
+
+    // 1. Crisp upward velocity glide (A4 -> A5 -> E6)
+    const glide = ctx.createOscillator();
+    const glideGain = ctx.createGain();
+    glide.type = 'triangle';
+    glide.frequency.setValueAtTime(440, now);
+    glide.frequency.exponentialRampToValueAtTime(880, now + 0.085);
+    glide.frequency.exponentialRampToValueAtTime(1318.51, now + 0.21);
+
+    glideGain.gain.setValueAtTime(0.001, now);
+    glideGain.gain.linearRampToValueAtTime(0.14, now + 0.015);
+    glideGain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+
+    glide.connect(glideGain);
+    glideGain.connect(master);
+    glide.start(now);
+    glide.stop(now + 0.24);
+
+    // 2. Quick bright double-chevron chime (F#5 -> B5 -> D#6)
+    const notes = [739.99, 987.77, 1244.51];
+    notes.forEach((freq, idx) => {
+      const start = now + 0.02 + idx * 0.036;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.06, start + 0.11);
+
+      const peak = idx === notes.length - 1 ? 0.14 : 0.105;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
+
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start(start);
+      osc.stop(start + 0.14);
+    });
+
+    // 3. Smooth upward aerodynamic rush (filtered noise 700Hz -> 2400Hz)
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(700, now);
+    band.frequency.exponentialRampToValueAtTime(2400, now + 0.18);
+    band.Q.setValueAtTime(2.0, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.105, now + 0.03);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+
+    noise.connect(band);
+    band.connect(nGain);
+    nGain.connect(master);
+    noise.start(now);
+    noise.stop(now + 0.22);
   }
 
   private playBounce(
