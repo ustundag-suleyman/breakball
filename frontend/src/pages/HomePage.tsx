@@ -26,6 +26,7 @@ import {
   PlusIcon,
   RefreshIcon,
   TargetIcon,
+  UsersIcon,
   VolumeOffIcon,
   VolumeOnIcon,
   ZapIcon,
@@ -48,6 +49,7 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
   const {
     connectionStatus,
     pingMs,
+    onlineCount,
     rooms,
     roomsLoaded,
     reconnectNow,
@@ -332,6 +334,17 @@ export function HomePage({ nickname, cosmetic, onNicknameChange, onNavigateRoom 
             <span className="badge badge-danger">
               <span className="status-dot" />
               Çevrimdışı
+            </span>
+          )}
+
+          {connectionStatus === 'connected' && onlineCount !== null && (
+            <span
+              className="badge badge-online tabular-nums"
+              title={`Şu an ${onlineCount} çevrimiçi oyuncu`}
+              aria-label={`Şu an ${onlineCount} çevrimiçi oyuncu`}
+            >
+              <UsersIcon size={12} className="badge-online-icon" />
+              {onlineCount} çevrimiçi
             </span>
           )}
 

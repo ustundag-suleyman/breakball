@@ -173,10 +173,10 @@ export interface ClientToServerEvents {
     ack?: AckCallback<{ message: ChatMessage }>
   ) => void;
 
-  /** RTT ping measurement echo */
+  /** RTT ping measurement echo (also returns current online player count) */
   'ping:measure': (
     payload: { clientTime: number },
-    ack: (res: { clientTime: number; serverTime: number }) => void
+    ack: (res: { clientTime: number; serverTime: number; onlineCount?: number }) => void
   ) => void;
 
   /** Report client-calculated RTT ping (ms) so lobby/HUD displays live ping */
@@ -184,6 +184,9 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  /** Broadcast to all connected clients when total online player count changes */
+  'presence:updated': (payload: { onlineCount: number }) => void;
+
   /** Broadcast to lobby browsers when the open room list changes */
   'rooms:updated': (rooms: RoomSummary[]) => void;
 

@@ -1513,4 +1513,66 @@ describe('Breakball Express + Socket.IO integration', () => {
       expect(trainSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     }
   });
+
+  it('broadcasts live presence:updated onlineCount on connect/disconnect and includes onlineCount in ping:measure ack', async () => {
+    server = createBreakballServer({ port: 0, corsOrigin: true, enableGameLoop: false });
+    const port = await server.start(0);
+
+    const waitForPresence = (client: TestClient, expectedCount: number): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          client.off('presence:updated', onPresence);
+          reject(new Error(`Timed out waiting for presence:updated onlineCount=${expectedCount}`));
+        }, 2000);
+        const onPresence = (payload: { onlineCount: number }) => {
+          if (payload.onlineCount === expectedCount) {
+            clearTimeout(timer);
+            client.off('presence:updated', onPresence);
+            resolve(payload.onlineCount);
+          }
+        };
+        client.on('presence:updated', onPresence);
+      });
+
+    const measurePing = (client: TestClient) =>
+      new Promise<{ clientTime: number; serverTime: number; onlineCount?: number }>((resolve) => {
+        client.emit('ping:measure', { clientTime: 4242 }, resolve);
+      });
+
+    // 1. First client connects -> onlineCount = 1
+    const c1 = await connectClient(port);
+    clients.push(c1);
+    const ping1 = await measurePing(c1);
+    expect(ping1.clientTime).toBe(4242);
+    expect(ping1.serverTime).toBeGreaterThan(0);
+    expect(ping1.onlineCount).toBe(1);
+
+    // 2. Second client connects -> c1 receives presence:updated(2), ping confirms 2
+    const p2Promise = waitForPresence(c1, 2);
+    const c2 = await connectClient(port);
+    clients.push(c2);
+    expect(await p2Promise).toBe(2);
+    expect((await measurePing(c2)).onlineCount).toBe(2);
+
+    // 3. Third client connects -> c1 & c2 receive presence:updated(3)
+    const p3C1 = waitForPresence(c1, 3);
+    const p3C2 = waitForPresence(c2, 3);
+    const c3 = await connectClient(port);
+    clients.push(c3);
+    expect(await Promise.all([p3C1, p3C2])).toEqual([3, 3]);
+    expect((await measurePing(c1)).onlineCount).toBe(3);
+
+    // 4. Third client disconnects -> c1 & c2 receive presence:updated(2)
+    const pDown2C1 = waitForPresence(c1, 2);
+    const pDown2C2 = waitForPresence(c2, 2);
+    c3.disconnect();
+    expect(await Promise.all([pDown2C1, pDown2C2])).toEqual([2, 2]);
+    expect((await measurePing(c1)).onlineCount).toBe(2);
+
+    // 5. Second client disconnects -> c1 receives presence:updated(1)
+    const pDown1C1 = waitForPresence(c1, 1);
+    c2.disconnect();
+    expect(await pDown1C1).toBe(1);
+    expect((await measurePing(c1)).onlineCount).toBe(1);
+  });
 });

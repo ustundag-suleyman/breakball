@@ -200,6 +200,59 @@ export const PHYSICS = {
   superKeeperRespawnMaxMs: 30_000,
 } as const;
 
+export interface FormatPhysicsProfile {
+  speedMultiplier: number;
+  playerAcceleration: number;
+  playerMaxSpeed: number;
+  dashImpulse: number;
+  dashMaxSpeed: number;
+  kickImpulse: number;
+  ballMaxSpeed: number;
+  powerShotDurationMs: number;
+  superKeeperDurationMs: number;
+}
+
+export const FORMAT_PHYSICS_OVERRIDES: Record<
+  MatchFormat,
+  {
+    speedMultiplier: number;
+    powerShotDurationMs: number;
+    superKeeperDurationMs: number;
+  }
+> = {
+  '1v1': {
+    speedMultiplier: 1,
+    powerShotDurationMs: PHYSICS.powerShotDurationMs,
+    superKeeperDurationMs: PHYSICS.superKeeperDurationMs,
+  },
+  '2v2': {
+    speedMultiplier: 1.05,
+    powerShotDurationMs: 12_000,
+    superKeeperDurationMs: 7_000,
+  },
+  '3v3': {
+    speedMultiplier: 1.1,
+    powerShotDurationMs: 15_000,
+    superKeeperDurationMs: 10_000,
+  },
+} as const;
+
+export function getFormatPhysics(format: MatchFormat): FormatPhysicsProfile {
+  const override = FORMAT_PHYSICS_OVERRIDES[format] ?? FORMAT_PHYSICS_OVERRIDES['1v1'];
+  const m = override.speedMultiplier;
+  return {
+    speedMultiplier: m,
+    playerAcceleration: PHYSICS.playerAcceleration * m,
+    playerMaxSpeed: PHYSICS.playerMaxSpeed * m,
+    dashImpulse: PHYSICS.dashImpulse * m,
+    dashMaxSpeed: PHYSICS.dashMaxSpeed * m,
+    kickImpulse: PHYSICS.kickImpulse * m,
+    ballMaxSpeed: PHYSICS.ballMaxSpeed * m,
+    powerShotDurationMs: override.powerShotDurationMs,
+    superKeeperDurationMs: override.superKeeperDurationMs,
+  };
+}
+
 export const VALIDATION = {
   nicknameMinLength: 2,
   nicknameMaxLength: 16,

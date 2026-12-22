@@ -5,6 +5,7 @@ import {
   DEFAULT_TEAM_NAMES,
   PHYSICS,
   VALIDATION,
+  getFormatPhysics,
   getTeamColorPreset,
   type ChatMessage,
   type EmoteType,
@@ -323,13 +324,15 @@ export function MatchView({
       ? 'Topa dokunarak başlat'
       : 'Rakip santrası bekleniyor';
 
+  const formatPhysics = getFormatPhysics(field.format);
+
   const myPowerShotSec = hud?.myPowerShotSec ?? 0;
-  const maxPowerShotSec = Math.max(1, Math.round(PHYSICS.powerShotDurationMs / 1000));
+  const maxPowerShotSec = Math.max(1, Math.round(formatPhysics.powerShotDurationMs / 1000));
   const powerShotProgressPct = Math.min(100, Math.max(0, (myPowerShotSec / maxPowerShotSec) * 100));
   const showPowerShotHud = !endSummary && myPowerShotSec > 0;
 
   const mySuperKeeperSec = hud?.mySuperKeeperSec ?? 0;
-  const maxSuperKeeperSec = Math.max(1, Math.round(PHYSICS.superKeeperDurationMs / 1000));
+  const maxSuperKeeperSec = Math.max(1, Math.round(formatPhysics.superKeeperDurationMs / 1000));
   const superKeeperProgressPct = Math.min(
     100,
     Math.max(0, (mySuperKeeperSec / maxSuperKeeperSec) * 100)

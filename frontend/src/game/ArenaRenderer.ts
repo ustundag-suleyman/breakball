@@ -5,6 +5,7 @@ import {
   EMOTE_DURATION_MS,
   PHYSICS,
   SNAPSHOT_RATE,
+  getFormatPhysics,
   getTeamColorPreset,
   type CosmeticId,
   type EmoteType,
@@ -191,8 +192,6 @@ const NET_FLASH_DURATION_SEC = 0.42;
 const EYE_BLINK_DURATION_MS = 130;
 const EYE_BLINK_MIN_PERIOD_MS = 3200;
 const EYE_BLINK_PERIOD_RANGE_MS = 1600;
-const POWERSHOT_DURATION_SEC = PHYSICS.powerShotDurationMs / 1000;
-const SUPERKEEPER_DURATION_SEC = PHYSICS.superKeeperDurationMs / 1000;
 const SUPERKEEPER_ENDING_WARN_SEC = 1.2;
 const ROCKET_FLAME_DURATION_MS = 1250;
 const ROCKET_SPARK_POOL_SIZE = 24;
@@ -369,6 +368,8 @@ export class ArenaRenderer {
   private readonly kickoffDashArc: [number, number] = [8, 6];
   private readonly shieldDashLine: [number, number] = [10, 8];
   private readonly emptyDash: number[] = [];
+  private powerShotDurationSec = PHYSICS.powerShotDurationMs / 1000;
+  private superKeeperDurationSec = PHYSICS.superKeeperDurationMs / 1000;
 
   constructor(
     field: FieldConfig,
@@ -379,6 +380,7 @@ export class ArenaRenderer {
     fieldType: FieldType = DEFAULT_FIELD_TYPE
   ) {
     this.field = field;
+    this.syncFormatDurations();
     this.fieldType = fieldType;
     this.localPlayerId = localPlayerId;
     this.reducedMotion = reducedMotion;
@@ -450,6 +452,12 @@ export class ArenaRenderer {
     }
   }
 
+  private syncFormatDurations(): void {
+    const formatPhysics = getFormatPhysics(this.field.format);
+    this.powerShotDurationSec = Math.max(0.001, formatPhysics.powerShotDurationMs / 1000);
+    this.superKeeperDurationSec = Math.max(0.001, formatPhysics.superKeeperDurationMs / 1000);
+  }
+
   public setField(field: FieldConfig): void {
     if (
       this.field.format !== field.format ||
@@ -457,6 +465,7 @@ export class ArenaRenderer {
       this.field.height !== field.height
     ) {
       this.field = field;
+      this.syncFormatDurations();
       this.pitchCacheKey = '';
       this.resetNets();
       this.clearGoalBanner();
@@ -3088,7 +3097,7 @@ export class ArenaRenderer {
   }
 
   /**
-   * Z8.2 Golden-amber PowerShot aura and smooth 10s circular countdown arc around powered-up players.
+   * Z8.2 Golden-amber PowerShot aura and smooth circular countdown arc around powered-up players.
    * Cleanly sits outside both localRing and kickRing, zero shadowBlur.
    */
   private drawPowerShotAuras(
@@ -3103,12 +3112,13 @@ export class ArenaRenderer {
     const haloW = Math.max(4.4, 5.4 * s);
     const arcW = Math.max(2.0, 2.5 * s);
     const startAngle = -Math.PI * 0.5;
+    const powerShotDurationSec = Math.max(0.001, this.powerShotDurationSec);
     let touched = false;
 
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (p.powerShotRemaining <= 0) continue;
-      const frac = clamp(p.powerShotRemaining / POWERSHOT_DURATION_SEC, 0, 1);
+      const frac = clamp(p.powerShotRemaining / powerShotDurationSec, 0, 1);
       if (frac <= 0.002) continue;
 
       if (!touched) {
@@ -3936,7 +3946,8 @@ export class ArenaRenderer {
     ctx.stroke();
 
     // Subtle remaining-time progress bar inlaid subtly along outer edge of goal line
-    const timeFrac = clamp(remainingSec / SUPERKEEPER_DURATION_SEC, 0, 1);
+    const superKeeperDurationSec = Math.max(0.001, this.superKeeperDurationSec);
+    const timeFrac = clamp(remainingSec / superKeeperDurationSec, 0, 1);
     const halfActive = (gw * 0.5) * timeFrac;
     const midY = goalTop + gw * 0.5;
     ctx.globalAlpha = 0.95 * blinkMult;

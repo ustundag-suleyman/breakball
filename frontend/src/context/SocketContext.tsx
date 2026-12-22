@@ -62,6 +62,7 @@ type SnapshotListener = (snapshot: MatchSnapshot) => void;
 interface SocketContextValue {
   connectionStatus: ConnectionStatus;
   pingMs: number | null;
+  onlineCount: number | null;
   playerId: string | null;
   rooms: RoomSummary[];
   roomsLoaded: boolean;
@@ -188,6 +189,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [pingMs, setPingMs] = useState<number | null>(null);
+  const [onlineCount, setOnlineCount] = useState<number | null>(null);
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [roomsLoaded, setRoomsLoaded] = useState(false);
@@ -285,13 +287,20 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     const measurePing = () => {
       if (!socket.connected) return;
       const sentAt = performance.now();
-      socket.emit('ping:measure', { clientTime: Date.now() }, () => {
+      socket.emit('ping:measure', { clientTime: Date.now() }, (res) => {
         const rtt = Math.max(1, Math.round(performance.now() - sentAt));
         setPingMs(rtt);
+        if (typeof res?.onlineCount === 'number') {
+          setOnlineCount(res.onlineCount);
+        }
         if (currentRoomCodeRef.current) {
           socket.emit('ping:report', { pingMs: rtt });
         }
       });
+    };
+
+    const handlePresenceUpdated = ({ onlineCount: nextOnlineCount }: { onlineCount: number }) => {
+      setOnlineCount(nextOnlineCount);
     };
 
     socket.on('connect', () => {
@@ -316,11 +325,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     socket.on('disconnect', () => {
       setConnectionStatus('disconnected');
+      setOnlineCount(null);
     });
 
     socket.on('connect_error', () => {
       setConnectionStatus('disconnected');
     });
+
+    socket.on('presence:updated', handlePresenceUpdated);
 
     socket.on('rooms:updated', (nextRooms) => {
       setRooms(nextRooms);
@@ -373,6 +385,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     return () => {
       window.clearInterval(pingInterval);
+      socket.off('presence:updated', handlePresenceUpdated);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -652,6 +665,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     () => ({
       connectionStatus,
       pingMs,
+      onlineCount,
       playerId,
       rooms,
       roomsLoaded,
@@ -691,6 +705,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     [
       connectionStatus,
       pingMs,
+      onlineCount,
       playerId,
       rooms,
       roomsLoaded,

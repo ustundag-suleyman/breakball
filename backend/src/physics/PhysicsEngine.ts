@@ -8,10 +8,12 @@ import {
   PHYSICS,
   TICK_RATE,
   getFieldConfig,
+  getFormatPhysics,
   type BallState,
   type CosmeticId,
   type EmoteType,
   type FieldConfig,
+  type FormatPhysicsProfile,
   type GameSoundEvent,
   type GoalRecord,
   type MatchEndReason,
@@ -91,6 +93,7 @@ const ASSIST_EPSILON_SECONDS = 1e-6;
 export class PhysicsEngine {
   public readonly field: FieldConfig;
   public readonly settings: MatchSettings;
+  public readonly physics: FormatPhysicsProfile;
 
   private tick = 0;
   private phase: MatchPhase = 'countdown';
@@ -138,6 +141,7 @@ export class PhysicsEngine {
   ) {
     this.settings = { ...settings };
     this.field = getFieldConfig(settings.format);
+    this.physics = getFormatPhysics(settings.format);
     this.timeRemaining = settings.durationSeconds;
     this.rng = rng;
     this.powerShotSpawnTimerMs = this.randomRange(
@@ -694,8 +698,8 @@ export class PhysicsEngine {
         const dirX = isMoving ? moveX / Math.hypot(moveX, moveY) : player.facingX;
         const dirY = isMoving ? moveY / Math.hypot(moveX, moveY) : player.facingY;
 
-        player.vx = dirX * PHYSICS.dashImpulse;
-        player.vy = dirY * PHYSICS.dashImpulse;
+        player.vx = dirX * this.physics.dashImpulse;
+        player.vy = dirY * this.physics.dashImpulse;
 
         this.tickEvents.push({
           type: 'dash',
@@ -709,8 +713,8 @@ export class PhysicsEngine {
       // Acceleration
       if (isMoving) {
         const speedFactor = player.kickActive ? PHYSICS.kickHoldSpeedFactor : 1;
-        player.vx += moveX * PHYSICS.playerAcceleration * speedFactor * dt;
-        player.vy += moveY * PHYSICS.playerAcceleration * speedFactor * dt;
+        player.vx += moveX * this.physics.playerAcceleration * speedFactor * dt;
+        player.vy += moveY * this.physics.playerAcceleration * speedFactor * dt;
       }
 
       // Damping
@@ -722,9 +726,9 @@ export class PhysicsEngine {
       const speed = Math.hypot(player.vx, player.vy);
       const maxSpeed =
         player.dashTimerMs > 0
-          ? PHYSICS.dashMaxSpeed
-          : Math.max(PHYSICS.playerMaxSpeed, speed);
-      const hardCap = Math.min(maxSpeed, PHYSICS.dashMaxSpeed);
+          ? this.physics.dashMaxSpeed
+          : Math.max(this.physics.playerMaxSpeed, speed);
+      const hardCap = Math.min(maxSpeed, this.physics.dashMaxSpeed);
       if (speed > hardCap && speed > 0) {
         const scale = hardCap / speed;
         player.vx *= scale;
@@ -743,8 +747,8 @@ export class PhysicsEngine {
     this.ball.vy *= ballDamping;
 
     const ballSpeed = Math.hypot(this.ball.vx, this.ball.vy);
-    if (ballSpeed > PHYSICS.ballMaxSpeed) {
-      const scale = PHYSICS.ballMaxSpeed / ballSpeed;
+    if (ballSpeed > this.physics.ballMaxSpeed) {
+      const scale = this.physics.ballMaxSpeed / ballSpeed;
       this.ball.vx *= scale;
       this.ball.vy *= scale;
     }
@@ -771,17 +775,17 @@ export class PhysicsEngine {
           const kickMult = isPowerShot ? PHYSICS.powerShotKickMultiplier : 1;
 
           this.ball.vx =
-            (nx * PHYSICS.kickImpulse + player.vx * PHYSICS.kickPlayerVelocityFactor) * kickMult;
+            (nx * this.physics.kickImpulse + player.vx * PHYSICS.kickPlayerVelocityFactor) * kickMult;
           this.ball.vy =
-            (ny * PHYSICS.kickImpulse + player.vy * PHYSICS.kickPlayerVelocityFactor) * kickMult;
+            (ny * this.physics.kickImpulse + player.vy * PHYSICS.kickPlayerVelocityFactor) * kickMult;
 
           const rawKickedSpeed = Math.hypot(this.ball.vx, this.ball.vy);
-          if (rawKickedSpeed > PHYSICS.ballMaxSpeed) {
-            const scale = PHYSICS.ballMaxSpeed / rawKickedSpeed;
+          if (rawKickedSpeed > this.physics.ballMaxSpeed) {
+            const scale = this.physics.ballMaxSpeed / rawKickedSpeed;
             this.ball.vx *= scale;
             this.ball.vy *= scale;
           }
-          const kickedSpeed = Math.min(rawKickedSpeed, PHYSICS.ballMaxSpeed);
+          const kickedSpeed = Math.min(rawKickedSpeed, this.physics.ballMaxSpeed);
 
           this.recordBallTouch(player);
           if (this.kickoffTeam !== null && player.team === this.kickoffTeam) {
@@ -794,7 +798,7 @@ export class PhysicsEngine {
             type: isPowerShot ? 'powershot_kick' : 'kick',
             x: this.ball.x,
             y: this.ball.y,
-            intensity: Math.min(1, kickedSpeed / PHYSICS.ballMaxSpeed),
+            intensity: Math.min(1, kickedSpeed / this.physics.ballMaxSpeed),
             team: player.team,
           });
         }
@@ -890,7 +894,7 @@ export class PhysicsEngine {
       if (closestPlayer) {
         const pickupX = this.powerShotPickup.x;
         const pickupY = this.powerShotPickup.y;
-        closestPlayer.powerShotRemainingMs = PHYSICS.powerShotDurationMs;
+        closestPlayer.powerShotRemainingMs = this.physics.powerShotDurationMs;
         this.powerShotPickup = null;
         this.powerShotCollectedThisTick = true;
         this.powerShotSpawnTimerMs = this.randomRange(
@@ -931,7 +935,7 @@ export class PhysicsEngine {
       if (closestPlayer) {
         const pickupX = this.superKeeperPickup.x;
         const pickupY = this.superKeeperPickup.y;
-        this.superKeeperRemainingMs[closestPlayer.team] = PHYSICS.superKeeperDurationMs;
+        this.superKeeperRemainingMs[closestPlayer.team] = this.physics.superKeeperDurationMs;
         this.superKeeperPickup = null;
         this.superKeeperCollectedThisTick = true;
         this.superKeeperSpawnTimerMs = this.randomRange(

@@ -4,11 +4,14 @@ import {
   EMOTE_TYPES,
   FIELD_PRESETS,
   FIXED_DT,
+  FORMAT_PHYSICS_OVERRIDES,
   GOAL_CELEBRATION_SECONDS,
   KICKOFF_COUNTDOWN_SECONDS,
   KICKOFF_LOCK_TIMEOUT_SECONDS,
   PHYSICS,
   TICK_RATE,
+  getFormatPhysics,
+  type MatchFormat,
   type MatchSettings,
   type PlayerInput,
 } from '@breakball/shared';
@@ -1696,5 +1699,249 @@ describe('PhysicsEngine (60 Hz server-authoritative)', () => {
     expect(soloOffSnap.superKeeperRemaining).toEqual({ A: 0, B: 0 });
     expect(soloOffSnap.players[0].powerShotRemaining).toBe(0);
     expect(soloOffSnap.players[0].cosmetic).toBe('cap');
+  });
+
+  it('scales character, dash, kick, PowerShot, ball max speeds and super power durations by format (1v1 base, 2v2 +5% & 12s/7s, 3v3 +10% & 15s/10s)', () => {
+    const p1 = getFormatPhysics('1v1');
+    const p2 = getFormatPhysics('2v2');
+    const p3 = getFormatPhysics('3v3');
+
+    expect(FORMAT_PHYSICS_OVERRIDES['1v1']).toEqual({
+      speedMultiplier: 1,
+      powerShotDurationMs: 10_000,
+      superKeeperDurationMs: 5_000,
+    });
+    expect(FORMAT_PHYSICS_OVERRIDES['2v2']).toEqual({
+      speedMultiplier: 1.05,
+      powerShotDurationMs: 12_000,
+      superKeeperDurationMs: 7_000,
+    });
+    expect(FORMAT_PHYSICS_OVERRIDES['3v3']).toEqual({
+      speedMultiplier: 1.1,
+      powerShotDurationMs: 15_000,
+      superKeeperDurationMs: 10_000,
+    });
+
+    // 1v1 stays completely unchanged from base PHYSICS
+    expect(p1.speedMultiplier).toBe(1);
+    expect(p1.playerAcceleration).toBe(PHYSICS.playerAcceleration);
+    expect(p1.playerMaxSpeed).toBe(PHYSICS.playerMaxSpeed);
+    expect(p1.dashImpulse).toBe(PHYSICS.dashImpulse);
+    expect(p1.dashMaxSpeed).toBe(PHYSICS.dashMaxSpeed);
+    expect(p1.kickImpulse).toBe(PHYSICS.kickImpulse);
+    expect(p1.ballMaxSpeed).toBe(PHYSICS.ballMaxSpeed);
+    expect(p1.powerShotDurationMs).toBe(10_000);
+    expect(p1.superKeeperDurationMs).toBe(5_000);
+
+    // 2v2 (+5%) and 3v3 (+10%) profile checks
+    for (const [profile, mult, psMs, skMs] of [
+      [p2, 1.05, 12_000, 7_000],
+      [p3, 1.1, 15_000, 10_000],
+    ] as const) {
+      expect(profile.speedMultiplier).toBe(mult);
+      expect(profile.playerAcceleration).toBeCloseTo(PHYSICS.playerAcceleration * mult, 6);
+      expect(profile.playerMaxSpeed).toBeCloseTo(PHYSICS.playerMaxSpeed * mult, 6);
+      expect(profile.dashImpulse).toBeCloseTo(PHYSICS.dashImpulse * mult, 6);
+      expect(profile.dashMaxSpeed).toBeCloseTo(PHYSICS.dashMaxSpeed * mult, 6);
+      expect(profile.kickImpulse).toBeCloseTo(PHYSICS.kickImpulse * mult, 6);
+      expect(profile.ballMaxSpeed).toBeCloseTo(PHYSICS.ballMaxSpeed * mult, 6);
+      expect(profile.powerShotDurationMs).toBe(psMs);
+      expect(profile.superKeeperDurationMs).toBe(skMs);
+    }
+
+    const measureFormatBehavior = (format: MatchFormat) => {
+      // 1. Steady-state walk speed
+      const walkEngine = new PhysicsEngine(
+        { ...defaultSettings, format, superPowersEnabled: false },
+        twoPlayers
+      );
+      advancePastCountdown(walkEngine);
+      {
+        const debug = walkEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        player.x = 120;
+        player.y = 120;
+        player.vx = 0;
+        player.vy = 0;
+      }
+      walkEngine.setPlayerInput('pA', createBaseInput({ moveX: 1 }));
+      const walkSnap = advanceTicks(walkEngine, 60);
+      const walkSpeed = walkSnap.players.find((p) => p.id === 'pA')!.vx;
+
+      // 2. Single-tick dash burst speed
+      const dashEngine = new PhysicsEngine(
+        { ...defaultSettings, format, superPowersEnabled: false },
+        twoPlayers
+      );
+      advancePastCountdown(dashEngine);
+      {
+        const debug = dashEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        player.x = 200;
+        player.y = 200;
+        player.vx = 0;
+        player.vy = 0;
+      }
+      dashEngine.setPlayerInput('pA', createBaseInput({ moveX: 1, dash: true }));
+      const dashSnap = dashEngine.step(FIXED_DT);
+      const dashSpeed = dashSnap.players.find((p) => p.id === 'pA')!.vx;
+
+      // 3. Normal kick, PowerShot pickup duration, PowerShot kick, ball max speed clamp, and SuperKeeper pickup duration
+      const powerEngine = new PhysicsEngine(
+        { ...defaultSettings, format, superPowersEnabled: true },
+        twoPlayers,
+        () => 0
+      );
+      advancePastCountdown(powerEngine);
+
+      // Stationary normal kick
+      {
+        const debug = powerEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        player.x = 300;
+        player.y = 270;
+        player.vx = 0;
+        player.vy = 0;
+        player.kickCooldownMs = 0;
+        debug.ball.x = 335;
+        debug.ball.y = 270;
+        debug.ball.vx = 0;
+        debug.ball.vy = 0;
+      }
+      powerEngine.setPlayerInput('pA', createBaseInput({ kick: true }));
+      const normalKickSnap = powerEngine.step(FIXED_DT);
+      const normalKickSpeed = normalKickSnap.ball.vx;
+      powerEngine.setPlayerInput('pA', createBaseInput({ kick: false }));
+
+      // Wait until PowerShot spawns (8s = 480 ticks with rng() => 0)
+      let psSnap = powerEngine.getSnapshot();
+      for (let i = 0; i < 600 && !psSnap.powerShotPickup; i++) {
+        psSnap = powerEngine.step(FIXED_DT);
+      }
+      expect(psSnap.powerShotPickup).not.toBeNull();
+      const psPickup = psSnap.powerShotPickup!;
+
+      // Collect PowerShot with pA
+      {
+        const debug = powerEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        const pB = debug.players.get('pB')!;
+        player.x = psPickup.x;
+        player.y = psPickup.y;
+        player.vx = 0;
+        player.vy = 0;
+        pB.x = powerEngine.field.width - 100;
+        pB.y = 100;
+      }
+      const collectedPsSnap = powerEngine.step(FIXED_DT);
+      const powerShotDurationSec = collectedPsSnap.players.find((p) => p.id === 'pA')!.powerShotRemaining;
+
+      // Stationary PowerShot kick
+      {
+        const debug = powerEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        player.x = 300;
+        player.y = 270;
+        player.vx = 0;
+        player.vy = 0;
+        player.kickCooldownMs = 0;
+        debug.ball.x = 335;
+        debug.ball.y = 270;
+        debug.ball.vx = 0;
+        debug.ball.vy = 0;
+      }
+      powerEngine.setPlayerInput('pA', createBaseInput({ kick: true }));
+      const powerShotKickSnap = powerEngine.step(FIXED_DT);
+      const powerShotKickSpeed = powerShotKickSnap.ball.vx;
+      powerEngine.setPlayerInput('pA', createBaseInput({ kick: false }));
+
+      // Ball max speed clamp verification (set excessive ball velocity and step 1 tick)
+      {
+        const debug = powerEngine.getDebugState();
+        debug.ball.x = 300;
+        debug.ball.y = 270;
+        debug.ball.vx = 2_000;
+        debug.ball.vy = 0;
+      }
+      const clampedBallSnap = powerEngine.step(FIXED_DT);
+      const clampedBallSpeed = clampedBallSnap.ball.vx;
+
+      // Stop ball safely in center so it does not roll into goal while waiting for SuperKeeper spawn
+      {
+        const debug = powerEngine.getDebugState();
+        debug.ball.x = powerEngine.field.width / 2;
+        debug.ball.y = powerEngine.field.height / 2;
+        debug.ball.vx = 0;
+        debug.ball.vy = 0;
+      }
+
+      // Wait until SuperKeeper spawns (12s total with rng() => 0)
+      let skSnap = powerEngine.getSnapshot();
+      for (let i = 0; i < 900 && !skSnap.superKeeperPickup; i++) {
+        skSnap = powerEngine.step(FIXED_DT);
+      }
+      expect(skSnap.superKeeperPickup).not.toBeNull();
+      const skPickup = skSnap.superKeeperPickup!;
+
+      // Collect SuperKeeper with pA
+      {
+        const debug = powerEngine.getDebugState();
+        const player = debug.players.get('pA')!;
+        const pB = debug.players.get('pB')!;
+        player.x = skPickup.x;
+        player.y = skPickup.y;
+        player.vx = 0;
+        player.vy = 0;
+        pB.x = powerEngine.field.width - 100;
+        pB.y = 100;
+      }
+      const collectedSkSnap = powerEngine.step(FIXED_DT);
+      const superKeeperDurationSec = collectedSkSnap.superKeeperRemaining.A;
+
+      return {
+        walkSpeed,
+        dashSpeed,
+        normalKickSpeed,
+        powerShotKickSpeed,
+        clampedBallSpeed,
+        powerShotDurationSec,
+        superKeeperDurationSec,
+      };
+    };
+
+    const m1 = measureFormatBehavior('1v1');
+    const m2 = measureFormatBehavior('2v2');
+    const m3 = measureFormatBehavior('3v3');
+
+    // Speed ratios relative to 1v1
+    expect(m2.walkSpeed / m1.walkSpeed).toBeCloseTo(1.05, 3);
+    expect(m3.walkSpeed / m1.walkSpeed).toBeCloseTo(1.1, 3);
+
+    expect(m2.dashSpeed / m1.dashSpeed).toBeCloseTo(1.05, 3);
+    expect(m3.dashSpeed / m1.dashSpeed).toBeCloseTo(1.1, 3);
+
+    expect(m1.normalKickSpeed).toBeCloseTo(PHYSICS.kickImpulse, 2);
+    expect(m2.normalKickSpeed / m1.normalKickSpeed).toBeCloseTo(1.05, 4);
+    expect(m3.normalKickSpeed / m1.normalKickSpeed).toBeCloseTo(1.1, 4);
+
+    expect(m1.powerShotKickSpeed).toBeCloseTo(
+      PHYSICS.kickImpulse * PHYSICS.powerShotKickMultiplier,
+      2
+    );
+    expect(m2.powerShotKickSpeed / m1.powerShotKickSpeed).toBeCloseTo(1.05, 4);
+    expect(m3.powerShotKickSpeed / m1.powerShotKickSpeed).toBeCloseTo(1.1, 4);
+
+    expect(m1.clampedBallSpeed).toBeCloseTo(PHYSICS.ballMaxSpeed, 2);
+    expect(m2.clampedBallSpeed).toBeCloseTo(PHYSICS.ballMaxSpeed * 1.05, 2);
+    expect(m3.clampedBallSpeed).toBeCloseTo(PHYSICS.ballMaxSpeed * 1.1, 2);
+
+    // Super power durations
+    expect(m1.powerShotDurationSec).toBeCloseTo(10, 2);
+    expect(m2.powerShotDurationSec).toBeCloseTo(12, 2);
+    expect(m3.powerShotDurationSec).toBeCloseTo(15, 2);
+
+    expect(m1.superKeeperDurationSec).toBeCloseTo(5, 2);
+    expect(m2.superKeeperDurationSec).toBeCloseTo(7, 2);
+    expect(m3.superKeeperDurationSec).toBeCloseTo(10, 2);
   });
 });

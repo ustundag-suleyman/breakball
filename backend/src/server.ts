@@ -72,6 +72,18 @@ export function createBreakballServer(
 
   const rateLimiter = new ClientRateLimiter();
 
+  const getOnlineCount = (excludeSocketId?: string): number => {
+    const sockets = io.sockets.sockets;
+    if (excludeSocketId && sockets.has(excludeSocketId)) {
+      return Math.max(0, sockets.size - 1);
+    }
+    return sockets.size;
+  };
+
+  const broadcastPresence = (excludeSocketId?: string): void => {
+    io.emit('presence:updated', { onlineCount: getOnlineCount(excludeSocketId) });
+  };
+
   const roomManager = new RoomManager({
     enableGameLoop: options.enableGameLoop ?? true,
     rateLimiter,
@@ -159,6 +171,7 @@ export function createBreakballServer(
 
       // Push initial open rooms list immediately on connect
       socket.emit('rooms:updated', roomManager.listRooms());
+      broadcastPresence();
 
       socket.on('player:set_nickname', (payload, ack) => {
         if (!rateLimiter.allowAction(socket.id)) {
@@ -511,6 +524,7 @@ export function createBreakballServer(
           ack({
             clientTime: typeof payload?.clientTime === 'number' ? payload.clientTime : Date.now(),
             serverTime: Date.now(),
+            onlineCount: getOnlineCount(),
           });
         }
       });
@@ -531,6 +545,7 @@ export function createBreakballServer(
       socket.on('disconnect', () => {
         roomManager.leaveRoom(socket.id);
         rateLimiter.removeClient(socket.id);
+        broadcastPresence(socket.id);
       });
     }
   );
