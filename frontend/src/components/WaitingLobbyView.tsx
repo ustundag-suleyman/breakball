@@ -858,8 +858,8 @@ export function WaitingLobbyView({
                       ? 'Ayarlarını ve aksesuarını seçip Antrenman Başlat ile sahaya çıkabilirsin.'
                       : 'Antrenman başlatmak için bir takıma katılmalısın.'
                     : canStartTraining
-                      ? 'Maç için iki takımda da oyuncu gerekir veya tek başına Antrenman başlatabilirsin'
-                      : 'Maç için iki takımda da oyuncu, antrenman için en az 1 aktif oyuncu gerekli'}
+                      ? 'Maç için iki takımda oyuncu gerekir veya Antrenman başlatabilirsin'
+                      : 'Maç için iki takımda oyuncu, antrenman için en az 1 oyuncu gerekli'}
                 </span>
               )}
               {canStartTraining && (

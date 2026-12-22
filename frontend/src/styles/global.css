@@ -3303,6 +3303,158 @@ button {
 .toast-info { border-color: var(--status-info-border); }
 
 /* === Responsive Breakpoints === */
+@media (min-width: 1400px) {
+  .lobby-footer {
+    flex-wrap: nowrap;
+    padding: 12px 18px;
+    gap: 12px;
+  }
+
+  .lobby-settings-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 8px 10px;
+    min-width: 0;
+  }
+
+  .lobby-settings-group .badge {
+    flex-shrink: 0;
+  }
+
+  .lobby-footer .lobby-setting-item {
+    gap: 5px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lobby-footer .lobby-setting-label {
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+
+  .lobby-footer .segmented {
+    grid-auto-columns: max-content;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .lobby-footer .lobby-setting-item .segmented-compact .segmented-btn {
+    height: 28px;
+    padding: 0 7px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .lobby-start-group {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    gap: 8px;
+    min-width: 0;
+    margin-left: auto;
+  }
+
+  .lobby-start-group .btn {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lobby-start-hint {
+    flex: 0 1 auto;
+    font-size: 11.5px;
+    line-height: 1.25;
+    text-align: right;
+    max-width: 220px;
+    min-width: 0;
+  }
+}
+
+@media (min-width: 1400px) and (max-width: 1599px) {
+  .lobby-footer {
+    padding: 11px 14px;
+    gap: 10px;
+  }
+
+  .lobby-settings-group {
+    gap: 6px 8px;
+  }
+
+  .lobby-footer .lobby-setting-item {
+    gap: 4px;
+  }
+
+  .lobby-footer .lobby-setting-label {
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .lobby-footer .segmented {
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .lobby-footer .lobby-setting-item .segmented-compact .segmented-btn {
+    height: 27px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  .lobby-start-group {
+    gap: 7px;
+  }
+
+  .lobby-start-group .btn {
+    height: 36px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    gap: 5px;
+  }
+
+  .lobby-start-hint {
+    font-size: 11px;
+    line-height: 1.22;
+    max-width: 185px;
+  }
+}
+
+@media (min-width: 1600px) {
+  .lobby-footer {
+    padding: 12px 24px;
+    gap: 16px;
+  }
+
+  .lobby-settings-group {
+    gap: 8px 14px;
+  }
+
+  .lobby-footer .lobby-setting-item {
+    gap: 6px;
+  }
+
+  .lobby-footer .lobby-setting-item .segmented-compact .segmented-btn {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .lobby-start-group {
+    gap: 10px;
+  }
+
+  .lobby-start-group .btn {
+    height: 38px;
+    padding: 0 14px;
+    font-size: 13.5px;
+  }
+
+  .lobby-start-hint {
+    max-width: 240px;
+  }
+}
+
 @media (max-width: 1279px) {
   .home-main {
     grid-template-columns: 340px minmax(0, 1fr);
